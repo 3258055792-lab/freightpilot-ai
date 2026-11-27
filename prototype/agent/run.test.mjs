@@ -66,3 +66,21 @@ test('SOP lookup cites the synthetic intake section only for covered questions',
     assert.equal((await lookupSop(question)).status,'insufficient');
   await assert.rejects(lookupSop(' '));
 });
+
+test('external mode sends the configured model and credential only to the selected HTTPS endpoint',async()=>{
+ const {requestModel,publicSettings}=await import('./model-settings.mjs');
+ const config={mode:'external',baseUrl:'https://example.invalid/v1',model:'synthetic-model',apiKey:'synthetic-key'};
+ let calls=0;
+ await requestModel(config,{messages:[]},async(url,options)=>{
+  calls++;
+  assert.equal(url.href,'https://example.invalid/v1/chat/completions');
+  assert.equal(JSON.parse(options.body).model,config.model);
+  assert.equal(options.headers.Authorization,'Bearer synthetic-key');
+  assert.equal(options.redirect,'error');
+ });
+ assert.equal(calls,1);
+ assert.deepEqual(publicSettings(config),{mode:'external',baseUrl:config.baseUrl,model:config.model,hasKey:true});
+ for(const bad of [{...config,mode:'local'},{...config,baseUrl:'http://example.invalid/v1'}]){
+  await assert.rejects(requestModel(bad,{},()=>assert.fail('unexpected request')));
+ }
+});

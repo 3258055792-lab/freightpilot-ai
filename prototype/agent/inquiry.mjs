@@ -14,9 +14,7 @@ async function main() {
         return answer.trim() === '确认试算' ? 'allowed-once' : 'denied';
       }
     });
-    const result = await runAgent({prompt: inquiry, registry, customerInquiry:true,
-      model:process.env.FREIGHT_MODEL || 'qwen3.5-9b-mlx',
-      baseUrl:process.env.FREIGHT_MODEL_URL || 'http://127.0.0.1:1234/v1'});
+    const result = await runAgent({prompt: inquiry, registry, customerInquiry:true});
     if (result.estimate?.status === 'pending_review_estimate') {
       const quote = result.estimate;
       console.log('\n报价草稿（合成运价）\n基础运费：', quote.calculation);
@@ -24,7 +22,7 @@ async function main() {
       console.log('依据：', quote.source.file, quote.source.sheet, quote.source.price_cell);
       console.log('最终应付：待核定。', quote.unresolved.join('\n'));
     } else {
-      console.log('尚未生成报价草稿。', result.reason || (result.text ? '千问的询价反馈（待核对）：'+result.text : result.status));
+      console.log('尚未生成报价草稿。', result.reason || (result.text ? '模型的询价反馈（待核对）：'+result.text : result.status));
     }
   } finally {
     terminal.close();

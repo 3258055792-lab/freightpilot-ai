@@ -9,7 +9,7 @@ node prototype/agent/run.mjs "合成测试：塑料收纳盒发巴西，查询�
 node --test prototype/agent/run.test.mjs
 ```
 
-默认模型 `qwen3.5-9b-mlx`，地址 `http://127.0.0.1:1234/v1`；可用 `FREIGHT_MODEL` 与 `FREIGHT_MODEL_URL` 覆盖，URL只接受HTTP本机地址。未配置云端API密钥。stdout为结果JSON，stderr为过程事件；不要把真实客户询价或秘密日志提交Git。
+运行 `npm run workbench`，从首页打开「模型设置」。本地示例地址为 `http://127.0.0.1:1234/v1`，模型 ID 示例为 `qwen3.5-9b-mlx`。无已保存配置时，默认使用本地服务，可用 FREIGHT_MODEL 和 FREIGHT_MODEL_URL 设置初值。外部模式需主动选择，输入兼容服务的 HTTPS API 根地址和实际模型 ID。测试连接发送合成 ping 请求，单独报告工具能力。保存后，原文识别、模拟询价及 CLI 共用配置。密钥保存在用户目录 .freightpilot/model.json，只在服务端使用。
 
 ## 边界
 

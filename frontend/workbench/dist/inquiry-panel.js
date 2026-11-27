@@ -1,5 +1,5 @@
 const panel=document.createElement('dialog');
-panel.innerHTML='<h2>本地千问询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><button data-send>开始模拟询价</button> <button data-yes hidden>确认本次试算</button> <button data-no hidden>拒绝</button> <button data-close>关闭</button>';
+panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><button data-send>开始模拟询价</button> <button data-yes hidden>确认本次试算</button> <button data-no hidden>拒绝</button> <button data-close>关闭</button>';
 panel.style.cssText='width:min(600px,90vw);border:1px solid #ddd;border-radius:12px;padding:24px';
 document.body.append(panel);
 const field=panel.querySelector('textarea'),output=panel.querySelector('pre');
@@ -41,3 +41,32 @@ for(const [name,decision] of [['yes','approve'],['no','reject']]){
     catch(e){output.textContent=e.message;}
   };
 }
+
+const settingsPanel=document.createElement('dialog');
+settingsPanel.innerHTML='<h2>模型设置</h2><form><label>模式<select name="mode"><option value="local">本地模型</option><option value="external">外部模型（询价将发往所填地址）</option></select></label><label>API 地址<input name="baseUrl" type="url" required></label><label>模型 ID<input name="model" required></label><label>API 密钥（可选，同一地址留空沿用已存密钥）<input name="apiKey" type="password" autocomplete="off"></label><label><input type="checkbox" name="clearKey">清除已存密钥</label><p role="status"></p><button type="button" data-probe>测试连接</button> <button>保存设置</button> <button type="button" data-dismiss>关闭</button></form>';
+document.body.append(settingsPanel);
+const form=settingsPanel.querySelector('form');
+const statusText=settingsPanel.querySelector('[role=status]');
+document.addEventListener('click',async event=>{
+  if(!event.target.closest('#model-settings'))return;
+  form.reset();
+  settingsPanel.showModal();
+  try {
+    const saved=await api('/model-settings');
+    for(const key of ['mode','model','baseUrl'])form.elements[key].value=saved[key];
+    statusText.textContent=saved.hasKey?'当前配置已保存密钥。':'';
+  } catch(error){statusText.textContent=error.message;}
+});
+form.onsubmit=async event=>{
+  event.preventDefault();
+  try {await api('/model-settings',Object.fromEntries(new FormData(form)));form.elements.apiKey.value='';statusText.textContent='已保存，下次询价使用此配置。';}
+  catch(error){statusText.textContent=error.message;}
+};
+form.querySelector('[data-probe]').onclick=async()=>{
+  if(!form.reportValidity())return;
+  statusText.textContent='正在测试连接和工具调用…';
+  try {const result=await api('/model-probe',Object.fromEntries(new FormData(form)));statusText.textContent=result.tools?'连接成功，工具调用成功。':'连接成功，未验证工具调用。';}
+  catch(error){statusText.textContent=error.message;}
+};
+form.querySelector('[data-dismiss]').onclick=()=>settingsPanel.close();
+settingsPanel.onclose=()=>{form.elements.apiKey.value='';};

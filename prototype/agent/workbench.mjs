@@ -1,3 +1,4 @@
+import {settings,publicSettings,formSettings,saveSettings,probe} from './model-settings.mjs';
 import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:http';
@@ -50,6 +51,9 @@ createServer(async(req,res)=>{
   try {
     if(req.headers.host!=='127.0.0.1:'+port)return json(403,{error:'仅本机使用'});
     const path=new URL(req.url,origin).pathname;
+    if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));
+    if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req)));
+    if(path==='/model-probe' && req.method==='POST')return json(200,await probe(formSettings(await payload(req))));
     if(req.method==='POST' && path==='/sop-lookup'){
       const {question}=await payload(req);
       return json(200,await lookupSop(question));
@@ -74,7 +78,7 @@ createServer(async(req,res)=>{
       const {prompt}=await payload(req);
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
-      const job={id:randomUUID(),status:'running',detail:'本机千问正在读取客户询价'};
+      const job={id:randomUUID(),status:'running',detail:'本地模型正在读取客户询价'};
       jobs.set(job.id,job);void processInquiry(job,prompt);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
