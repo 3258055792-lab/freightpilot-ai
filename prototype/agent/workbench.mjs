@@ -12,6 +12,8 @@ const port=Number(process.env.FREIGHT_PORT || 4178);
 const origin='http://127.0.0.1:'+port;
 const jobs=new Map();
 const files=new Map(Object.entries({'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','core.js':'text/javascript','inquiry-panel.js':'text/javascript','demo-rates.json':'application/json'}));
+files.set('fx.html', 'text/html');
+files.set('fx.js', 'text/javascript');
 function snapshot(job) {
   const {id,status,detail}=job;
   return {id,status,detail};
@@ -54,6 +56,10 @@ createServer(async(req,res)=>{
     if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));
     if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req)));
     if(path==='/model-probe' && req.method==='POST')return json(200,await probe(formSettings(await payload(req))));
+    if(req.method==='GET' && (path==='/training' || path==='/training/')){
+      res.writeHead(302,{Location:'/'});
+      return res.end();
+    }
     if(req.method==='POST' && path==='/sop-lookup'){
       const {question}=await payload(req);
       return json(200,await lookupSop(question));

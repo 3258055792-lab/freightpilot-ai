@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>参考汇率换算 · FreightPilot</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar"><b>FreightPilot</b><a href="index.html">返回工作台首页</a></header>
+  <main class="content">
+    <h1>参考汇率换算</h1>
+    <p>金额仅在本页换算。原报价、应付金额和审批快照保持原值。</p>
+    <form id="converter" class="card spaced card-body">
+      <div class="form-grid">
+        <label>原币种<select id="base"></select></label>
+        <label>目标币种<select id="quote"></select></label>
+        <label>金额<input id="amount" type="number" min="0" step="any" value="100" required></label>
+      </div>
+      <button type="submit" class="primary spaced">查询并换算</button>
+      <div role="status" aria-live="polite">
+        <p id="result" class="price"></p>
+        <p id="details"></p>
+      </div>
+    </form>
+  </main>
+  <script type="module" src="fx.js"></script>
+</body>
+</html>
