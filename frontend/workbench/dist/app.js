@@ -204,6 +204,18 @@ async function draftCall(c,action,body={}){
  if(action==='read')syncRestoredForm(c,result);
  c.serverDraft=result;
 }
+function workbookButton(source){
+ if(!/^rate-[AB]-v1\.xlsx$/.test(source?.file) || !/^[a-f0-9]{64}$/.test(source.sha256))return '';
+ return '<button type="button" data-workbook="'+source.file+'" data-sha="'+source.sha256+'">下载引用原表 '+source.file+'</button>';
+}
+async function downloadWorkbook(button){
+ const {workbook,sha:digest}=button.dataset;
+ const response=await fetch('/sample-rates/'+digest+'/'+workbook);
+ if(!response.ok)throw Error('无法取得与此报价引用匹配的运价表，请核对版本。');
+ const bytes=await response.arrayBuffer();
+ if(await sha(bytes)!==digest)throw Error('文件与报价引用的摘要不符。');
+ download(workbook,bytes,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
 function quoteHistoryLines(draft){
  const labels={PENDING:'待审核',APPROVED:'已批准',CONSUMED:'已使用',REJECTED:'已拒绝',INVALIDATED:'已失效'};
  return (draft.quote_history||[]).map(record=>{
@@ -238,7 +250,7 @@ function draftCard(c){
  const modes=[...new Set([...CHANNELS,'其他',...(mode?[mode]:[])])];
  const routePicker='<label>按当前原文核对运输方式（目的国：'+esc(c.fields.country||'待补充')+'）<select id="draft-mode">'+selectOptions(modes,mode,'待核对')+'</select></label>';
  const history=quoteHistoryLines(d||{});
- return archive+card('后端分类试算审批（合成）',(intake?'<p>'+esc(intake.status)+'</p><details><summary>依据：SOP-01 §1</summary>'+esc(intake.sop)+'<p>'+esc(intake.file)+' · '+esc(intake.sha)+'</p></details>':'')+picker+routePicker+'<p>'+info+'</p>'+(d?.review_issue?'<p>'+esc(d.review_issue)+'</p>':'')+(d?.quote?'<p>基础运费 '+esc(d.quote.calculation)+' · '+esc(d.quote.source.file)+' / '+esc(d.quote.source.price_cell)+'</p><p>来源 SHA-256：'+esc(d.quote.source.sha256)+'</p><p>'+d.quote.unresolved.map(esc).join(' ')+'</p>':'')+'<p>'+ (a && a.case.version===d?.version?(a.scope==='internal_quote_review'?'内部草稿审核 · ':'试算许可 · '):'')+esc(statuses[activeApproval?.state] || '本版尚未申请')+'</p><div class="actions">'+controls.join('')+'</div>'+(history.length?'<details><summary>历版试算与审核（'+history.length+'）</summary>'+history.map(line=>'<pre>'+esc(line)+'</pre>').join('')+'</details>':'')+'<small>修改客户原文或试算资料后，请保存人工修改。请按当前原文核对目的国和运输方式。</small>');
+ return archive+card('后端分类试算审批（合成）',(intake?'<p>'+esc(intake.status)+'</p><details><summary>依据：SOP-01 §1</summary>'+esc(intake.sop)+'<p>'+esc(intake.file)+' · '+esc(intake.sha)+'</p></details>':'')+picker+routePicker+'<p>'+info+'</p>'+(d?.review_issue?'<p>'+esc(d.review_issue)+'</p>':'')+(d?.quote?'<p>基础运费 '+esc(d.quote.calculation)+' · '+esc(d.quote.source.file)+' / '+esc(d.quote.source.price_cell)+'</p><p>来源 SHA-256：'+esc(d.quote.source.sha256)+'</p>'+workbookButton(d.quote.source)+'<p>'+d.quote.unresolved.map(esc).join(' ')+'</p>':'')+'<p>'+ (a && a.case.version===d?.version?(a.scope==='internal_quote_review'?'内部草稿审核 · ':'试算许可 · '):'')+esc(statuses[activeApproval?.state] || '本版尚未申请')+'</p><div class="actions">'+controls.join('')+'</div>'+(history.length?'<details><summary>历版试算与审核（'+history.length+'）</summary>'+history.map((line,index)=>'<pre>'+esc(line)+'</pre>'+workbookButton(d.quote_history[index].source)).join('')+'</details>':'')+'<small>修改客户原文或试算资料后，请保存人工修改。请按当前原文核对目的国和运输方式。</small>');
 }
 async function saveBackend(c,fields,text,mode=selectedTransport(c,text)){
  const rate=$('#draft-source')?.value;
@@ -509,6 +521,7 @@ function bind(){
   mode.onchange=()=>{mode.confirmedText=inquiry.value;};
   inquiry.oninput=()=>{delete mode.confirmedText;mode.value=savedTransport(current(),inquiry.value);};
  }
+ document.querySelectorAll('[data-workbook]').forEach(button=>button.onclick=()=>downloadWorkbook(button).catch(err=>toast(err.message)));
  if($('#sop-search'))$('#sop-search').onsubmit=submitSop;document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>action(b.dataset.nav).catch(err=>toast(err.message)));document.querySelectorAll('[data-action]').forEach(b=>b.onclick=e=>{e.preventDefault();Promise.resolve(action(b.dataset.action)).catch(err=>toast(err.message))});document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{try{requireCurrentStorage();active=b.dataset.open;view='detail';render();}catch(err){toast(err.message);}});document.querySelectorAll('[data-clone]').forEach(b=>b.onclick=()=>{active=b.dataset.clone;action('clone').catch(e=>toast(e.message))});document.querySelectorAll('[data-filter]').forEach(e=>e.onchange=()=>{filter[e.dataset.filter]=e.value;render()});document.querySelectorAll('[name="channel"]').forEach(e=>e.onchange=async()=>{
  const c=current(),wasBase=selectedBase(c);
  try{

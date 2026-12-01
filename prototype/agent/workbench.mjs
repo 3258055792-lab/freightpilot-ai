@@ -2,7 +2,7 @@ import {settings,publicSettings,formSettings,saveSettings,probe} from './model-s
 import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:http';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {lookupSop} from './sop.mjs';
 import {caseIntake} from './case-intake.mjs';
@@ -70,6 +70,18 @@ createServer(async(req,res)=>{
     if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));
     if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req)));
     if(path==='/model-probe' && req.method==='POST')return json(200,await probe(formSettings(await payload(req))));
+    const workbook=req.method==='GET' && /^\/sample-rates\/([a-f0-9]{64})\/(rate-[AB]-v1\.xlsx)$/.exec(path);
+    if(workbook){
+      const [,digest,name]=workbook;
+      const samples=new URL('../../data/sample/fp01/',import.meta.url);
+      const manifest=await readFile(new URL('SHA256SUMS',samples),'utf8');
+      if(!manifest.split(/\r?\n/).includes(digest+'  '+name))return json(404,{error:'此处没有与该引用匹配的合成运价原表。'});
+      const bytes=await readFile(new URL(name,samples));
+      if(createHash('sha256').update(bytes).digest('hex')!==digest)return json(409,{error:'运价原表与报价记录的摘要不符。'});
+      res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition':'attachment; filename="'+name+'"','Cache-Control':'no-store'});
+      return res.end(bytes);
+    }
     if(req.method==='GET' && (path==='/training' || path==='/training/')){
       res.writeHead(302,{Location:'/'});
       return res.end();

@@ -313,3 +313,31 @@ test('uncommitted A/B source changes survive reads and cannot export the saved r
  assert.equal(picker.value,'B');
  assert.equal(c.serverDraft.version,2);
 });
+
+test('current and historical quote buttons address their own verified workbook',async()=>{
+ const {context}=harness();
+ const receipts=['A','B'].map(letter=>{
+  const file='rate-'+letter+'-v1.xlsx';
+  const sha256=new Map(readFileSync(new URL('../../../data/sample/fp01/SHA256SUMS',import.meta.url),'utf8').trim().split(/\r?\n/).map(line=>line.split('  ').reverse())).get(file);
+  return {file,sha256};
+ });
+ const files=[];
+ context.sent=[];
+ vm.runInContext('download=(name,bytes)=>sent.push({name,bytes})',context);
+ context.sha=async bytes=>context.digestOf(bytes);
+ const {createHash}=await import('node:crypto');
+ context.digestOf=bytes=>createHash('sha256').update(bytes).digest('hex');
+ for(const receipt of receipts){
+  const bytes=readFileSync(new URL('../../../data/sample/fp01/'+receipt.file,import.meta.url));
+  const binding={dataset:{workbook:receipt.file,sha:receipt.sha256}};
+  const markup=context.workbookButton(receipt);
+  assert.ok(markup.includes('data-workbook="'+receipt.file+'"')&&markup.includes('data-sha="'+receipt.sha256+'"'));
+  context.fetch=async path=>{files.push(path);return {ok:true,arrayBuffer:async()=>bytes}};
+  await context.downloadWorkbook(binding);
+  context.fetch=async()=>({ok:true,arrayBuffer:async()=>Buffer.from('different workbook')});
+  await assert.rejects(context.downloadWorkbook(binding),/摘要不符/);
+ }
+ assert.deepEqual(files,receipts.map(r=>'/sample-rates/'+r.sha256+'/'+r.file));
+ assert.deepEqual(context.sent.map(item=>item.name),receipts.map(r=>r.file));
+ assert.equal(context.workbookButton({file:'unrecognized.xlsx',sha256:receipts[0].sha256}),'');
+});
