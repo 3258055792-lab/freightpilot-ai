@@ -341,3 +341,16 @@ test('current and historical quote buttons address their own verified workbook',
  assert.deepEqual(context.sent.map(item=>item.name),receipts.map(r=>r.file));
  assert.equal(context.workbookButton({file:'unrecognized.xlsx',sha256:receipts[0].sha256}),'');
 });
+
+test('case filters use local calendar dates on both sides of midnight',()=>{
+ const {context}=harness();
+ const night=new Date(2026,11,1,23,59,59).toISOString();
+ const morning=new Date(2026,11,2,0,0,1).toISOString();
+ assert.equal(context.localDateKey(night),'2026-12-01');
+ assert.equal(context.localDateKey(morning),'2026-12-02');
+ assert.ok(context.inCreationRange(morning,'2026-12-02','2026-12-02'));
+ assert.ok(!context.inCreationRange(night,'2026-12-02',''));
+ assert.ok(!context.inCreationRange(morning,'','2026-12-01'));
+ assert.ok(context.inCreationRange('unavailable','',''));
+ assert.ok(!context.inCreationRange('unavailable','','2026-12-01'));
+});
