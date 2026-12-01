@@ -24,6 +24,24 @@ test('bounded model loop and no-tool reply are not reported as tool execution',a
  const m=model(call('freight_lookup',{}));assert.equal((await runAgent({prompt:'测试',maxRounds:1,...m})).status,'budget_exhausted');
  assert.equal((await runAgent({prompt:'测试',...model({content:'我已经完成'})})).status,'no_tool_call');
 });
+
+test('customer inquiry discards model-generated prices without a calculation, even after classification', async () => {
+  const fabricated = {content:'基础运费为 999999 USD'};
+  for (const replies of [[fabricated], [call('freight_classify', {product_name:'塑料收纳盒'}), fabricated]]) {
+    let approvalRequested = false;
+    const registry = toolRegistry({request: async () => {
+      approvalRequested = true;
+      return 'denied';
+    }});
+    const result = await runAgent({prompt:'合成询价', customerInquiry:true, registry, ...model(...replies)});
+    assert.equal(result.status, 'not_calculated');
+    assert.match(result.reason, /未试算/);
+    assert.equal(result.estimate, undefined);
+    assert.equal(result.text, undefined);
+    assert.equal(approvalRequested, false);
+  }
+});
+
 test('external endpoint is refused before sending inquiry',async()=>{
  await assert.rejects(runAgent({prompt:'测试',baseUrl:'https://example.com/v1',fetchImpl:()=>assert.fail()}),/local model/);
 });

@@ -27,7 +27,17 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
   emit({type:'model_response',round,model:data.model??config.model,usage:data.usage??null});
   const calls=answer.tool_calls??[];
   if(!Array.isArray(calls)||calls.length>4)throw Error('Invalid tool batch');
-  if(!calls.length)return {status:events.some(e=>e.type==='tool_result')?'completed':'no_tool_call',text:answer.content??'',events,elapsed_ms:Date.now()-started};
+  if(!calls.length) {
+   const elapsed_ms=Date.now()-started;
+   if(customerInquiry) {
+    return {
+     status:'not_calculated',
+     reason:'本次未试算。请核对目的国、运输方式、具体商品、总体积（CBM）及总重量（KG），并确认模型支持工具调用。',
+     events,elapsed_ms,
+    };
+   }
+   return {status:events.some(e=>e.type==='tool_result')?'completed':'no_tool_call',text:answer.content??'',events,elapsed_ms};
+  }
   messages.push({role:'assistant',content:answer.content??null,tool_calls:calls});
   for(const call of calls){
    if(call.type!=='function'||typeof call.id!=='string'||seen.has(call.id))throw Error('Invalid or duplicate tool call');

@@ -11,6 +11,7 @@ import {runAgent,toolRegistry} from './run.mjs';
 const port=Number(process.env.FREIGHT_PORT || 4178);
 const origin='http://127.0.0.1:'+port;
 const jobs=new Map();
+const inquiryRetryMessage='本次未试算。请检查模型连接和工具调用后重试。';
 const files=new Map(Object.entries({'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','core.js':'text/javascript','inquiry-panel.js':'text/javascript','demo-rates.json':'application/json'}));
 files.set('fx.html', 'text/html');
 files.set('fx.js', 'text/javascript');
@@ -37,9 +38,22 @@ async function processInquiry(job,prompt) {
   try {
     const r=await runAgent({prompt,customerInquiry:true,registry});
     const q=r.estimate;
-    job.status='done';
-    job.detail=q ? ['基础运费：'+q.calculation,'来源：'+q.source.file+' / '+q.source.sheet+' / '+q.source.price_cell,...q.selected_fees.map(f=>f.code+' '+f.amount+' '+f.currency),'最终应付：待核定',...q.unresolved].join('\n') : (r.reason || r.text || r.status);
-  } catch(error) {job.status='error';job.detail=error.message;}
+    if(q?.status==='pending_review_estimate' && q.classification_confirmed===true && q.base_freight_usd!=null) {
+      job.detail=['基础运费：'+q.calculation,'来源：'+q.source.file+' / '+q.source.sheet+' / '+q.source.price_cell,...q.selected_fees.map(f=>f.code+' '+f.amount+' '+f.currency),'最终应付：待核定',...q.unresolved].join('\n');
+      job.status='done';
+    } else if(r.status==='not_calculated') {
+      job.status='not_calculated';
+      job.detail=r.reason;
+    } else {
+      job.status=r.status==='error'?'error':'not_calculated';
+      job.detail=r.status==='blocked' && r.reason
+        ? '本次未试算。'+r.reason
+        : inquiryRetryMessage;
+    }
+  } catch {
+    job.status='error';
+    job.detail=inquiryRetryMessage;
+  }
   finally {setTimeout(()=>jobs.delete(job.id),30*60*1000).unref();}
 }
 async function payload(req) {
