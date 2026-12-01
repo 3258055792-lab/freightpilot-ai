@@ -58,6 +58,19 @@ def money(number):
     return format(number.quantize(Decimal('.01'), rounding=ROUND_HALF_UP), '.2f')
 
 
+def confirmed_service_fee(text, index, label, literal):
+    # The shipped synthetic B23 lists the three services in a fixed order.
+    # Other source notes must name the service and its full charge together.
+    separators = str.maketrans({'：': ':', '；': ';', '，': ',', '\n': ';'})
+    text = ''.join(text.translate(separators).split()).strip(';。')
+    if text.startswith('合成测试服务费:'):
+        positions = text.removeprefix('合成测试服务费:').split(';')
+        return len(positions) == 3 and positions[index] == literal
+    clauses = [part for part in re.split(r'[;,。]', text) if label in part]
+    expected = re.escape(label) + r'(?:费用|费)?(?:为|收取)?[:=]?' + re.escape(literal)
+    return len(clauses) == 1 and re.fullmatch(expected, clauses[0]) is not None
+
+
 class FreightTools:
     def __init__(self, database=DATABASE):
         self.db = sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)
@@ -175,7 +188,9 @@ class FreightTools:
         sid = self.db.execute('SELECT id FROM workbook_sheets WHERE workbook_id=? AND name=?',(v['id'],CHANNEL)).fetchone()
         if not sid:
             raise ValueError('此版本没有巴西海运工作表')
-        values = {r['coordinate']:r['value_text'] for r in self.db.execute('SELECT coordinate,value_text FROM workbook_cells WHERE sheet_id=?',(sid[0],))}
+        cells = {cell['coordinate']: cell for cell in self.db.execute(
+            'SELECT coordinate,value_text,formula,cell_type FROM workbook_cells WHERE sheet_id=?', (sid[0],))}
+        values = {coordinate: cell['value_text'] for coordinate, cell in cells.items()}
         confirmations = {r['rule_key']:json.loads(r['value_json']) for r in self.db.execute('SELECT rule_key,value_json FROM user_rule_confirmations WHERE workbook_id=? AND scope=?',(v['id'],CHANNEL))}
         required = {'cbm_boundary_assignment':{'5':'1-5CBM','10':'5-10CBM'},'pricing_method':'whole_shipment','minimum_billable_cbm':1}
         if any(confirmations.get(k)!=val for k,val in required.items()):
@@ -192,38 +207,61 @@ class FreightTools:
                   'source':basis,'base_freight_usd':None,'selected_fees':[], 'known_subtotals':{},'total_payable':None,
                   'unresolved':['运价仍未审核，未确认当前有效期。','未评估所有附加费，试算不代表最终应付总价。'],
                   'pricing_scope':'仅巴西海运单一明确类别；整票基础运费及明确选择的服务费。'}
-        if any(values.get(col+str(row)) in ('单寻','不走') for col in 'EFG') or not values.get('E'+str(row)):
-            output.update(status='blocked',reason='该类别需单独询价、不可承运或没有数值价格，不能按零元处理。')
-            return output
+        billed = max(volume, Decimal(1))
+        band, col = ('1-5CBM','E') if billed <= 5 else (('5-10CBM','F') if billed <= 10 else ('10+CBM','G'))
+        price_cell = col + str(row)
+        header_cell = col + '4'
+        basis.update(price_cell=price_cell, band_cell=header_cell, minimum_charge_cell='B19')
+
+        def blocked(coordinate, reason):
+            return {**output, 'status': 'blocked',
+                    'reason': f'{basis["file"]} / {CHANNEL}!{coordinate}：{reason}'}
+
+        for coordinate in (basis['category_cell'], basis['weight_rule_cell'], header_cell, price_cell):
+            if coordinate in cells and cells[coordinate]['formula'] is not None:
+                return blocked(coordinate, '计价依据是公式，缓存值未经核实，请人工核对。')
+        for column in 'EFG':
+            condition_cell = column + str(row)
+            if values.get(condition_cell) in ('单寻', '不走'):
+                return blocked(condition_cell, '该类别需单独询价或不可承运，请人工核对。')
+        if not values.get(price_cell):
+            return blocked(price_cell, f'{band} 档未列单价，请人工询价。')
+        if not values.get('E'+str(row)):
+            return blocked('E'+str(row), '该类别缺少首档基础资料，请人工核对。')
+        if cells[price_cell]['cell_type'] != 'n':
+            return blocked(price_cell, '该档单价不是数值单元格，请人工核对。')
         if values.get('H'+str(row)) != '1CBM:300KG':
-            output.update(status='blocked',reason='该类别体积重规则与当前支持规则不一致。')
-            return output
+            return blocked(basis['weight_rule_cell'], '该类别体积重规则与当前支持规则不一致。')
         if weight > volume * Decimal(300):
-            output.update(status='blocked',reason='实际密度超过300KG/CBM；表内未明确超限换算，不能推测重量/300作为计费方数。')
-            return output
-        billed = max(volume,Decimal(1))
-        band,col = ('1-5CBM','E') if billed <= 5 else (('5-10CBM','F') if billed <= 10 else ('10+CBM','G'))
-        compact=''.join((values.get(col+'4') or '').split())
-        if band not in compact or 'USD/CBM' not in compact:
-            raise ValueError('档位表头发生变化，停止计算')
-        rate=decimal_value(values.get(col+str(row)),'原表单价')
+            return blocked(basis['weight_rule_cell'], '实际密度超过300KG/CBM；表内未明确超限换算，不能推测重量/300作为计费方数。')
+        compact = ''.join((values.get(header_cell) or '').upper().split())
+        if compact not in (band+'USD/CBM', band+'(USD/CBM)', band+'（USD/CBM）'):
+            return blocked(header_cell, '档位表头发生变化，请人工核对档位、币种和单位。')
+        try:
+            rate = decimal_value(values[price_cell], '原表单价')
+        except ValueError as error:
+            return blocked(price_cell, str(error))
+        # The supported optional services have fixed fixture prices. An unrecognized
+        # rate is a reason to review the source; never infer a replacement charge.
+        fees=[('fumigation',1 if fumigation else 0,Decimal(800),'熏蒸商检','800CNY/票'),
+              ('hinges',hinge_count,Decimal(100),'合页','100CNY/件'),
+              ('pallet_feet',pallet_foot_count,Decimal(60),'卡脚','60CNY/件')]
+        fee_text = values.get('B23') or ''
+        selected = []
+        for index, (code, count, unit, label, literal) in enumerate(fees):
+            if count:
+                if ('B23' not in cells or cells['B23']['formula'] is not None
+                        or not confirmed_service_fee(fee_text, index, label, literal)):
+                    return blocked('B23', f'{label}费用原文未匹配已支持的单价和单位，请人工核对。')
+                selected.append((code, count, unit))
         base=billed*rate
         output.update(billable_cbm=str(billed),band=band,unit_price_usd_per_cbm=str(rate),base_freight_usd=money(base),
                       calculation=f'{billed} CBM × {rate} USD/CBM = {money(base)} USD')
-        basis.update(price_cell=col+str(row),band_cell=col+'4',minimum_charge_cell='B19')
-        # Amounts are source-derived estimates, never reviewed rates. Confirm each literal still exists.
-        fee_text=values.get('B23') or ''
-        fees=[('fumigation',1 if fumigation else 0,Decimal(800),'800CNY/票'),
-              ('hinges',hinge_count,Decimal(100),'100CNY/件'),
-              ('pallet_feet',pallet_foot_count,Decimal(60),'60CNY/件')]
         cny=Decimal(0)
-        for code,count,unit,literal in fees:
-            if count:
-                if literal not in fee_text:
-                    raise ValueError('来源费用原文已变化，停止计算：'+code)
-                subtotal=unit*count;cny+=subtotal
-                output['selected_fees'].append({'code':code,'quantity':count,'unit_price':money(unit),'currency':'CNY',
-                                               'amount':money(subtotal),'source_cell':'B23','status':'source_reference_pending_review'})
+        for code,count,unit in selected:
+            subtotal=unit*count;cny+=subtotal
+            output['selected_fees'].append({'code':code,'quantity':count,'unit_price':money(unit),'currency':'CNY',
+                                           'amount':money(subtotal),'source_cell':'B23','status':'source_reference_pending_review'})
         output['known_subtotals']={'USD':money(base),'CNY':money(cny)}
         output['fee_source_notes'] = [
             {'source_sha256': v['sha256'], 'sheet': CHANNEL, 'cell': cell, 'raw_text': values[cell]}
