@@ -161,11 +161,41 @@ function matchesDraftInput(form,input){
 function snapshotForm(c){
  return {text:c.text,fields:{...c.fields},evidence:{...c.evidence}};
 }
-function formFromDraft(draft,form){
+const browserTerms={
+ boxes:{label:/箱数|箱量|(?:\d+|[一二两三四五六七八九十百千]+)\s*(?:箱|cartons)/i},
+ days:{label:/时效|交期|运输天数|到货时间|\d+\s*天(?:内|左右)?(?:到货|送达|抵达|到港)|^\s*\d+\s*天\s*$/},
+ delivery:{label:/派送需求|派送方式|送货方式|提货方式|派送(?=\s*[：:尚仍暂还待未没不])|^(?:我们|客户)?(?:这次|本次)?(?:改为|改成|选择|需要)?(?:到门|自提)[？?]?$/,options:/到门|自提/g},
+ customs:{label:/清关需求|清关方式|清关安排|清关(?=\s*[：:尚仍暂还待未没不])|^(?:我们|客户)?(?:改为|改成|选择)?(?:代理清关|自行清关)[？?]?$/,options:/代理清关|自行清关/g},
+ tax:{label:/税费需求|税费条款|税费安排|贸易术语|税费(?=\s*[：:尚仍暂还待未没不])|^(?:改用|改为|改按|采用|按)?(?:DAP|DDP|双清包税)(?:报价|交付)?[？?]?$/i,options:/DAP|DDP|双清包税/gi},
+ category:{label:/货物类别|货物分类|货类|类别(?=\s*[：:尚仍暂还待未没不])/,options:/普货|敏感货|危险品/g},
+};
+function applyRevisedTerms(text,fields,evidence){
+ const parsed=extract(text);
+ const clauses=(text.match(/[^，,。；;！？!?\n]+[？?]?/g)||[]).flatMap(clause=>clause.split(/但是|不过|但|、/).map(part=>part.trim()));
+ const unknown=/待(?:定|补充|核实|核对|核验|复核|确认|提供|商定)|(?:未|没)(?:有)?(?:定|决定|确定|明确|核实|核对|确认|提供)|未知|暂缺|暂无|不详|不确定|不清楚|还在(?:复核|确认|核实)/;
+ for(const [field,{label,options}] of Object.entries(browserTerms)){
+  const mentions=clauses.filter(clause=>label.test(clause));
+  if(!mentions.length)continue;
+  const choices=options?[...new Set(mentions.flatMap(clause=>(clause.match(options)||[]).map(value=>value.toUpperCase())))]:[];
+  const uncertain=mentions.find(clause=>unknown.test(clause) || /[？?]|是否|能否|还是|不(?:要|用|是|接受|采用|选择)/.test(clause) ||
+   (field==='boxes' && /(?:每|单)(?:托盘|托|包|组)\s*\d+\s*箱/.test(clause)));
+  if(uncertain || choices.length>1){
+   fields[field]='';evidence[field]='修订原文待核对：'+(uncertain || mentions.join(' / '));
+  }else if(parsed.evidence[field]){
+   fields[field]=parsed.fields[field];evidence[field]=parsed.evidence[field];
+  }else if(choices.length || !mentions.every(clause=>/不变|沿用|照旧|同上|同前/.test(clause))){
+   fields[field]=choices.length===1?choices[0]:'';
+   evidence[field]=mentions.join(' / ');
+  }
+ }
+}
+function formFromDraft(draft,form,checkEarlierSync=false){
  const input=draft.input;
  const fields=Object.fromEntries(Object.keys(FIELDS).map(field=>[field,form?.fields?.[field]??'']));
  const text=input.inquiry_text??(matchesDraftInput(form,input)?form?.text??'':'');
- const evidence=sameInquiry(text,form?.text)?{...form.evidence}:{};
+ const sameText=sameInquiry(text,form?.text);
+ const evidence=sameText?{...form.evidence}:{};
+ if(typeof text==='string' && text && (!sameText || checkEarlierSync))applyRevisedTerms(text,fields,evidence);
  for(const [field,key] of Object.entries(draftFields)){
   const value=String(input[key]??'');
   if(fields[field]!==value)delete evidence[field];
@@ -181,8 +211,11 @@ function rememberLegacyForm(c){
 function syncRestoredForm(c,draft){
  if(c.locked || !c.archivedDrafts?.length || !draft?.input)return;
  rememberLegacyForm(c);
- const next=formFromDraft(draft,c);
- const changed=!sameInquiry(c.text,next.text) || !matchesDraftInput(c,draft.input);
+ // Earlier restores synchronized backend-owned fields while carrying every service term forward.
+ const earlierSync=c.logs.at(-1)?.action==='同步服务端草稿';
+ const next=formFromDraft(draft,c,earlierSync);
+ const changed=!sameInquiry(c.text,next.text) || !matchesDraftInput(c,draft.input) ||
+  Object.keys(browserTerms).some(field=>next.fields[field]!==c.fields[field]);
  if(changed){
   Object.assign(c,next);
   c.version++;c.classification='候选分类';c.selected='';

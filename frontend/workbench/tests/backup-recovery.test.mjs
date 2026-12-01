@@ -353,3 +353,60 @@ test('offline export keeps a pending local snapshot private and archives the las
  online=true;await ui.action('export');
  assert.ok(ui.run('reportTypes(current()).includes(liveReportType)'));
 });
+
+test('a revised inquiry restores the latest explicit carton count and service terms without changing the archive',async()=>{
+ const c=backendCase();
+ c.text='20箱，时效40天，派送需求：到门，税费需求：DAP';
+ Object.assign(c.fields,{boxes:'20',days:'40',delivery:'到门',tax:'DAP',customs:'代理清关'});
+ c.evidence={boxes:'20箱',tax:'税费需求：DAP'};
+ const oldRaw=c.text,old=structuredClone(c.serverDraft);
+ c.serverDraft.input.inquiry_text=oldRaw;
+ const raw='德国空运，4箱，时效7天，派送需求：自提，税费需求：DDP。总重560公斤，总体积5方。';
+ const live={...old,version:5,quote:null,approval:null,input:{...old.input,inquiry_text:raw,transport_mode:'空运',destination_country:'德国',volume_cbm:'5',weight_kg:'560'}};
+ const ui=page({},()=>live);
+ await ui.select(backup([c]));await ui.action('confirm-restore');await ui.action('export');
+ const synced=ui.state().cases[0];
+ assert.deepEqual([synced.fields.boxes,synced.fields.days,synced.fields.delivery,synced.fields.tax],['4','7','自提','DDP']);
+ assert.equal(synced.fields.customs,'代理清关');assert.equal(synced.evidence.boxes,'4箱');
+ ui.run("$('#report-type').value=liveReportType");await ui.action('clone');
+ const copy=ui.state().cases[0];assert.equal(copy.text,raw);assert.equal(copy.fields.boxes,'4');assert.equal(copy.fields.tax,'DDP');
+ ui.run('active='+JSON.stringify(c.id));await ui.action('detail');await ui.action('export-archive');await ui.action('clone');
+ const archiveCopy=ui.state().cases[0];assert.equal(archiveCopy.text,oldRaw);assert.equal(archiveCopy.fields.boxes,'20');assert.equal(archiveCopy.fields.tax,'DAP');
+});
+
+test('newly uncertain or conflicting terms clear the old answer and keep evidence for the operator',async()=>{
+ const c=backendCase();
+ c.text='20箱，时效40天，派送需求：到门，税费需求：DAP';
+ Object.assign(c.fields,{boxes:'20',days:'40',delivery:'到门',tax:'DAP',customs:'代理清关'});
+ c.serverDraft.input.inquiry_text=c.text;
+ const cases=[
+  ['原来20箱，新箱数还没核实，时效待定，派送需求：到门还是自提，税费需求：DAP 或 DDP。', ['boxes','days','delivery','tax']],
+  ['本次4箱，也有资料写8箱，时效7天；另一个资料是12天。清关方式已改为自行清关。', ['boxes','days']],
+  ['原报价的税费需求：DAP，新的税费条款尚未确定；总体积还在核实。', ['tax']],
+  ['箱数暂无、税费待定、清关待定、派送待定。', ['boxes','tax','customs','delivery']],
+ ];
+ for(const [text,unknown] of cases){
+  const live={...c.serverDraft,version:5,input:{...c.serverDraft.input,inquiry_text:text}};
+  const ui=page({},()=>live);
+  await ui.select(backup([c]));await ui.action('confirm-restore');await ui.action('export');
+  const restored=ui.state().cases[0];
+  for(const field of unknown){assert.equal(restored.fields[field],'',field);assert.ok(restored.evidence[field],field);}
+  if(text.startsWith('原报价'))assert.equal(restored.fields.boxes,'20');
+ }
+});
+
+test('upgrade repairs a previous automatic restore but keeps later manual edits and unrelated deadlines',async()=>{
+ const c=backendCase();
+ const old=structuredClone(c.serverDraft),raw='改为4箱。2天后再确认报价，派送方式沿用原安排，税费条款不要用DDP。';
+ c.text=raw;Object.assign(c.fields,{boxes:'20',days:'40',delivery:'到门',tax:'DAP'});
+ c.serverDraft.input.inquiry_text=raw;
+ c.archivedDrafts=[{source:'旧版测试归档',draft:old,form:{text:'原先20箱',fields:{...c.fields}}}];
+ core.log(c,'同步服务端草稿','工作台','采用后端原文');
+ const before=c.version;
+ const auto=page({value:JSON.stringify(backup([c]))}).state().cases[0];
+ assert.equal(auto.version,before+1);assert.equal(auto.fields.boxes,'4');assert.equal(auto.fields.days,'40');
+ assert.equal(auto.fields.delivery,'到门');assert.equal(auto.fields.tax,'');
+ c.fields.boxes='6';core.log(c,'人工修改','合成操作员','电话核实修正');
+ const manual=page({value:JSON.stringify(backup([c]))}).state().cases[0];
+ assert.equal(manual.fields.boxes,'6');assert.equal(manual.version,before);
+});
