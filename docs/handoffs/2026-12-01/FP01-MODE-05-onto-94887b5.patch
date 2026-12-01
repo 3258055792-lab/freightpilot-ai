@@ -1,0 +1,90 @@
+diff --git a/prototype/agent/run.mjs b/prototype/agent/run.mjs
+index 5e04023..caed9ae 100644
+--- a/prototype/agent/run.mjs
++++ b/prototype/agent/run.mjs
+@@ -27,7 +27,17 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
+   emit({type:'model_response',round,model:data.model??config.model,usage:data.usage??null});
+   const calls=answer.tool_calls??[];
+   if(!Array.isArray(calls)||calls.length>4)throw Error('Invalid tool batch');
+-  if(!calls.length)return {status:events.some(e=>e.type==='tool_result')?'completed':'no_tool_call',text:answer.content??'',events,elapsed_ms:Date.now()-started};
++  if(!calls.length) {
++   const elapsed_ms=Date.now()-started;
++   if(customerInquiry) {
++    return {
++     status:'not_calculated',
++     reason:'本次未试算。请核对目的国、运输方式、具体商品、总体积（CBM）及总重量（KG），并确认模型支持工具调用。',
++     events,elapsed_ms,
++    };
++   }
++   return {status:events.some(e=>e.type==='tool_result')?'completed':'no_tool_call',text:answer.content??'',events,elapsed_ms};
++  }
+   messages.push({role:'assistant',content:answer.content??null,tool_calls:calls});
+   for(const call of calls){
+    if(call.type!=='function'||typeof call.id!=='string'||seen.has(call.id))throw Error('Invalid or duplicate tool call');
+diff --git a/prototype/agent/run.test.mjs b/prototype/agent/run.test.mjs
+index 9515a70..379515e 100644
+--- a/prototype/agent/run.test.mjs
++++ b/prototype/agent/run.test.mjs
+@@ -24,6 +24,24 @@ test('bounded model loop and no-tool reply are not reported as tool execution',a
+  const m=model(call('freight_lookup',{}));assert.equal((await runAgent({prompt:'测试',maxRounds:1,...m})).status,'budget_exhausted');
+  assert.equal((await runAgent({prompt:'测试',...model({content:'我已经完成'})})).status,'no_tool_call');
+ });
++
++test('customer inquiry discards model-generated prices without a calculation, even after classification', async () => {
++  const fabricated = {content:'基础运费为 999999 USD'};
++  for (const replies of [[fabricated], [call('freight_classify', {product_name:'塑料收纳盒'}), fabricated]]) {
++    let approvalRequested = false;
++    const registry = toolRegistry({request: async () => {
++      approvalRequested = true;
++      return 'denied';
++    }});
++    const result = await runAgent({prompt:'合成询价', customerInquiry:true, registry, ...model(...replies)});
++    assert.equal(result.status, 'not_calculated');
++    assert.match(result.reason, /未试算/);
++    assert.equal(result.estimate, undefined);
++    assert.equal(result.text, undefined);
++    assert.equal(approvalRequested, false);
++  }
++});
++
+ test('external endpoint is refused before sending inquiry',async()=>{
+  await assert.rejects(runAgent({prompt:'测试',baseUrl:'https://example.com/v1',fetchImpl:()=>assert.fail()}),/local model/);
+ });
+diff --git a/prototype/agent/workbench.mjs b/prototype/agent/workbench.mjs
+index 4d8f871..a3526e5 100644
+--- a/prototype/agent/workbench.mjs
++++ b/prototype/agent/workbench.mjs
+@@ -11,6 +11,7 @@ import {runAgent,toolRegistry} from './run.mjs';
+ const port=Number(process.env.FREIGHT_PORT || 4178);
+ const origin='http://127.0.0.1:'+port;
+ const jobs=new Map();
++const inquiryRetryMessage='本次未试算。请检查模型连接和工具调用后重试。';
+ const files=new Map(Object.entries({'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','core.js':'text/javascript','inquiry-panel.js':'text/javascript','demo-rates.json':'application/json'}));
+ files.set('fx.html', 'text/html');
+ files.set('fx.js', 'text/javascript');
+@@ -37,9 +38,22 @@ async function processInquiry(job,prompt) {
+   try {
+     const r=await runAgent({prompt,customerInquiry:true,registry});
+     const q=r.estimate;
+-    job.status='done';
+-    job.detail=q ? ['基础运费：'+q.calculation,'来源：'+q.source.file+' / '+q.source.sheet+' / '+q.source.price_cell,...q.selected_fees.map(f=>f.code+' '+f.amount+' '+f.currency),'最终应付：待核定',...q.unresolved].join('\n') : (r.reason || r.text || r.status);
+-  } catch(error) {job.status='error';job.detail=error.message;}
++    if(q?.status==='pending_review_estimate' && q.classification_confirmed===true && q.base_freight_usd!=null) {
++      job.detail=['基础运费：'+q.calculation,'来源：'+q.source.file+' / '+q.source.sheet+' / '+q.source.price_cell,...q.selected_fees.map(f=>f.code+' '+f.amount+' '+f.currency),'最终应付：待核定',...q.unresolved].join('\n');
++      job.status='done';
++    } else if(r.status==='not_calculated') {
++      job.status='not_calculated';
++      job.detail=r.reason;
++    } else {
++      job.status=r.status==='error'?'error':'not_calculated';
++      job.detail=r.status==='blocked' && r.reason
++        ? '本次未试算。'+r.reason
++        : inquiryRetryMessage;
++    }
++  } catch {
++    job.status='error';
++    job.detail=inquiryRetryMessage;
++  }
+   finally {setTimeout(()=>jobs.delete(job.id),30*60*1000).unref();}
+ }
+ async function payload(req) {
