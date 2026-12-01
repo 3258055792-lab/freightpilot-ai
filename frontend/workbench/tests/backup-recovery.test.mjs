@@ -30,11 +30,18 @@ function page(store={},readDraft){
    if(selector==='#toast')return toast;
    if(selector==='meta[name=local-inquiries]')return readDraft?{}:null;
    if(!selector.startsWith('#') || !html.includes('id="'+selector.slice(1)+'"'))return null;
-   return fields[selector]??={};
+   if(!fields[selector]){
+    const c=vm.runInContext('current()',context);
+    if(selector==='#fields-form')fields[selector]={values:{...c.fields}};
+    else if(selector==='#inquiry')fields[selector]={value:c.text};
+    else if(selector==='#case-name')fields[selector]={value:c.name};
+    else fields[selector]={};
+   }
+   return fields[selector];
   },
   querySelectorAll(){return [];},
  };
- const context=vm.createContext({...core,document,window:{},clearTimeout(){},setTimeout(){},localStorage:{
+ const context=vm.createContext({...core,document,FormData:class {constructor(form){return Object.entries(form.values);}},window:{},clearTimeout(){},setTimeout(){},localStorage:{
   getItem:()=>store.value??null,
   setItem(k,value){if(store.full)throw Error('QuotaExceededError');store.value=value;},
  },fetch:async(url,options)=>{
@@ -153,5 +160,16 @@ test('a selected historical base estimate reattaches only to the matching live e
   assert.equal(ui.run('selectedBase(current())'),false);
   await ui.action('draft-read');
   assert.equal(ui.run('selectedBase(current())'),same);
+ }
+});
+
+test('opening a restored report preserves unsaved inquiry edits and never labels them a backend outage',async()=>{
+ const c=backendCase(),ui=page({},()=>emptyDraft);
+ await ui.select(backup([c]));await ui.action('confirm-restore');await ui.action('detail');
+ ui.run("$('#inquiry').value='客户刚刚改为空运'");
+ for(const name of ['export','export-archive','draft-read']){
+  await assert.rejects(ui.action(name),/未保存修改/);
+  assert.equal(ui.run("$('#inquiry').value"),'客户刚刚改为空运');
+  assert.deepEqual(ui.requests,[]);
  }
 });

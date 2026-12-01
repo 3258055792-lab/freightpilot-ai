@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 from approval_service import (ApprovalStore, Principal, ServiceError, SYNTHETIC_SOURCE,
-                              SYNTHETIC_SOURCE_VERSION, SYNTHETIC_TENANT, _connect, now_utc)
+                              SYNTHETIC_SOURCE_VERSION, SYNTHETIC_TENANT, _connect, now_utc, draft_review_issue)
 
 
 def quote_history(db, key):
@@ -63,6 +63,7 @@ def dispatch(store, action, case_id, body):
     values = json.loads(draft[0]) if draft else None
     if action == "read":
         return {"version": version, "input": values, "approval": approval, "rate_source": source,
+                "review_issue": draft_review_issue(source, values or {}),
                 "quote_history": history, "quote": json.loads(result[0]).get("quote") if result else None}
     if action == "save":
         store.revise_case(human, case_id, body)

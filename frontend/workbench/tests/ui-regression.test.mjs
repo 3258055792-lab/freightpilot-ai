@@ -161,3 +161,85 @@ test('home, library, detail and export agree on the server revision and unresolv
   for(const value of ['v12','已拒绝','目的地待人工确认','2460 USD'])assert.ok(output.includes(value),expression+' '+value);
  }
 });
+
+test('saving a changed inquiry retires its route and keeps the prior amount in history only',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ const sea='中国海运到巴西，塑料收纳盒30箱，总体积3CBM，总毛重400kg。';
+ const air=sea.replace('海运','空运');
+ c.text=sea;c.fields.country='巴西';
+ c.intake={inquiry_text:sea,mode:'海运',status:'资料已齐'};
+ const values={product_name:c.fields.goods,volume_cbm:c.fields.volume,weight_kg:c.fields.weight,destination_country:'巴西'};
+ c.serverDraft={version:2,rate_source:'A',input:{...values,inquiry_text:sea,transport_mode:'海运'},
+  quote:{base_freight_usd:'2460.00',calculation:'2460.00 USD',source:{},unresolved:[]},
+  approval:{case:{id:c.id,version:2},scope:'internal_quote_review',state:'APPROVED',approval_id:'review-sea'}};
+ nodes['#inquiry'].value=air;nodes['#fields-form'].values={...c.fields};nodes['#draft-source']={value:'A'};
+ nodes['#draft-mode']={value:'海运',confirmedText:sea};nodes['meta[name=local-inquiries]']={};
+ const responses=[];
+ context.fetch=async(url,options)=>{
+  assert.equal(url,'/drafts');
+  const {action,body}=JSON.parse(options.body);responses.push(action);
+  if(action==='save')assert.deepEqual(body.input,{...values,inquiry_text:air,transport_mode:''});
+  const updated={version:3,rate_source:'A',input:{...values,inquiry_text:air,transport_mode:''},quote:null,
+   approval:{case:{id:c.id,version:2},scope:'internal_quote_review',state:'INVALIDATED'},
+   review_issue:'请核对当前运输方式',quote_history:[{case_version:2,review_state:'INVALIDATED',decision:'APPROVE',
+    calculation:'2460.00 USD',source:{file:'rate-A-v1.xlsx'},trial_state:'CONSUMED',review_id:'review-sea'}]};
+  return {ok:true,json:async()=>updated};
+ };
+ await assert.rejects(context.run('export'),/未保存修改/);
+ await assert.rejects(context.run('draft-read'),/未保存修改/);
+ assert.deepEqual(responses,[]);
+ await context.run('save-fields');
+ assert.equal(c.text,air);assert.equal(c.intake,undefined);
+ await context.run('draft-read');await context.run('export');
+ assert.deepEqual(responses,['save','read','read']);
+ const detail=vm.runInContext('draftCard(current())',context);
+ assert.ok(detail.includes('请核对当前运输方式'));
+ assert.doesNotMatch(detail,/data-action="draft-request"/);
+ const [current,history]=vm.runInContext('backendReport(current())',context).split('历版试算与审核');
+ assert.match(current,/空运到巴西/);assert.match(current,/本版尚未生成基础运费/);
+ assert.doesNotMatch(current,/2460|review-sea|内部草稿审核：已批准/);
+ assert.match(history,/2460.00 USD/);assert.match(history,/曾批准，现已失效/);
+});
+
+test('operator can bind the current transport mode to the exact edited text',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ const sea='中国海运到巴西，塑料收纳盒。', revised=sea+' 总体积3CBM。';
+ c.text=sea;c.fields.country='巴西';nodes['#fields-form'].values={...c.fields};
+ c.serverDraft={version:3,rate_source:'A',input:{inquiry_text:sea,transport_mode:'空运'}};
+ nodes['#inquiry'].value=revised;nodes['#draft-source']={value:'A'};
+ nodes['#draft-mode']={value:'海运',confirmedText:revised};
+ let saved;
+ context.fetch=async(_url,options)=>{
+  const {body}=JSON.parse(options.body);saved=body.input;
+  return {ok:true,json:async()=>({version:4,input:saved,rate_source:'A',approval:null})};
+ };
+ await context.run('save-fields');
+ assert.equal(saved.transport_mode,'海运');assert.equal(saved.inquiry_text,revised);
+ nodes['#draft-mode']={value:'海运'};
+ assert.equal(vm.runInContext('savedTransport(current(),current().text)',context),'海运');
+ assert.equal(vm.runInContext("savedTransport(current(),current().text+'1')",context),'');
+});
+
+test('recognizing an edited draft saves the new route and leaves newly missing quantities empty',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ const revised='改为空运到巴西，塑料收纳盒，重量和总体积待补充。';
+ c.intake={inquiry_text:c.text,mode:'海运'};
+ c.serverDraft={version:2,rate_source:'A',input:{inquiry_text:c.text,transport_mode:'海运'}};
+ nodes['#inquiry'].value=revised;nodes['#draft-source']={value:'A'};
+ const recognized={fields:{...core.emptyFields(),country:'巴西',goods:'塑料收纳盒'},mode:'空运',
+  evidence:{country:'巴西',goods:'塑料收纳盒'},status:'待补充总体积和总毛重'};
+ const calls=[];
+ context.fetch=async(url,options)=>{
+  const payload=JSON.parse(options.body);calls.push(url);
+  if(url==='/case-intake')return {ok:true,json:async()=>recognized};
+  assert.equal(url,'/drafts');assert.equal(payload.action,'save');
+  assert.deepEqual(payload.body.input,{product_name:'塑料收纳盒',destination_country:'巴西',
+   volume_cbm:'',weight_kg:'',inquiry_text:revised,transport_mode:'空运'});
+  return {ok:true,json:async()=>({version:3,rate_source:'A',input:payload.body.input,
+   review_issue:'本版草稿待补充：总体积、总毛重',quote:null,approval:null})};
+ };
+ await context.run('case-intake');
+ assert.deepEqual(calls,['/case-intake','/drafts']);
+ assert.equal(c.text,revised);assert.equal(c.fields.weight,'');assert.equal(c.intake.mode,'空运');
+ assert.equal(c.serverDraft.version,3);assert.equal(c.serverDraft.quote,null);
+});

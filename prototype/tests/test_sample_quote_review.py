@@ -93,3 +93,87 @@ class SampleQuoteReviewTest(unittest.TestCase):
             self.assertEqual(new["approval"]["snapshot"]["input"]["destination_country"], "巴西")
             self.assertNotEqual(decision(old)["id"], decision(new)["id"])
             self.assertEqual(new["approval"]["state"], "PENDING")
+
+    def test_inquiry_revision_retires_old_quote_and_requires_a_current_sea_route(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "cases.db"
+            store = ApprovalStore(database)
+            store.seed_demo()
+            case = str(uuid.uuid4())
+            fields = {"product_name": "塑料收纳盒", "weight_kg": "400", "volume_cbm": "3",
+                      "destination_country": "巴西"}
+            sea = "从中国海运到巴西，塑料收纳盒。\n总体积3CBM，总毛重400kg。"
+            air = sea.replace("海运", "空运")
+
+            def call(action, **body):
+                return dispatch(store, action, case, body)
+
+            def decision(draft):
+                approval = draft["approval"]
+                return dict(id=approval["approval_id"], version=draft["version"],
+                            hash=approval["snapshot_hash"], revision=approval["revision"])
+
+            def save(version, **changes):
+                return call("save", input={**fields, **changes}, expected_version=version, rate_source="A")
+
+            def request(draft):
+                return call("request", input=draft["input"], version=draft["version"])
+
+            def review(draft):
+                approved = call("approve", **decision(request(draft)))
+                quote = call("calculate", **decision(approved))
+                self.assertEqual(quote["quote"]["base_freight_usd"], "2460.00")
+                pending = call("review", input=draft["input"], version=draft["version"])
+                return call("approve", **decision(pending))
+
+            # Legacy cases remain usable. Saving the original for the first time binds a new revision.
+            legacy = review(save(1))
+            current = save(legacy["version"], inquiry_text=sea, transport_mode="海运")
+            self.assertEqual(current["version"], legacy["version"] + 1)
+            self.assertIsNone(current["quote"])
+            self.assertEqual(current["approval"]["state"], "INVALIDATED")
+            reviewed = review(current)
+            old_id = reviewed["approval"]["approval_id"]
+            self.assertEqual(reviewed["approval"]["snapshot"]["input"]["inquiry_text"], sea)
+
+            version = reviewed["version"]
+            for route in [dict(inquiry_text=air, transport_mode=""),
+                          dict(inquiry_text=air, transport_mode="空运"),
+                          dict(inquiry_text="改为空运，重量稍后补充", transport_mode="空运",
+                               weight_kg="", volume_cbm="", product_name=""),
+                          dict(inquiry_text=sea, transport_mode="海运", destination_country="德国")]:
+                updated = save(version, **route)
+                self.assertEqual(updated["version"], version + 1)
+                version = updated["version"]
+                # Reopen the same database as a new process would after a restart.
+                store = ApprovalStore(database)
+                latest = call("read")
+                self.assertEqual(latest["input"], updated["input"])
+                self.assertEqual(latest["version"], version)
+                self.assertIsNone(latest["quote"])
+                self.assertTrue(latest["review_issue"])
+                self.assertEqual(latest["approval"]["state"], "INVALIDATED")
+                self.assertEqual(latest["quote_history"][-1]["review_id"], old_id)
+                self.assertEqual(latest["quote_history"][-1]["decision"], "APPROVE")
+                with self.assertRaises(ServiceError) as blocked:
+                    request(latest)
+                self.assertEqual(blocked.exception.code, "DRAFT_REVIEW_REQUIRED")
+                with self.assertRaises(ServiceError):
+                    call("approve", **decision(reviewed))
+                with self.assertRaises(ServiceError):
+                    call("calculate", **decision(reviewed))
+
+            with self.assertRaises(ServiceError) as missing_context:
+                save(version)
+            self.assertEqual(missing_context.exception.code, "INQUIRY_CONTEXT_REQUIRED")
+            self.assertEqual(call("read")["version"], version)
+
+            corrected = save(version, inquiry_text=sea, transport_mode="海运")
+            self.assertIsNone(corrected["review_issue"])
+            self.assertIsNone(corrected["quote"])
+            unchanged = save(corrected["version"], inquiry_text=sea, transport_mode="海运")
+            self.assertEqual(unchanged["version"], corrected["version"])
+            pending = request(corrected)
+            self.assertEqual(pending["approval"]["state"], "PENDING")
+            self.assertNotEqual(pending["approval"]["approval_id"], old_id)
+            self.assertIsNone(pending["quote"])

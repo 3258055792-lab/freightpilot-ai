@@ -70,6 +70,23 @@ def require_string(value: Any, name: str, minimum: int = 1, maximum: int = 128) 
     return value
 
 
+def draft_review_issue(source_ref: str, values: dict[str, Any]) -> Optional[str]:
+    if "inquiry_text" in values:
+        required = (("product_name", "具体品名"), ("volume_cbm", "总体积"), ("weight_kg", "总毛重"))
+        missing = [label for key, label in required if not values.get(key)]
+        if missing:
+            return "本版草稿待补充：" + "、".join(missing)
+    if source_ref not in ("A", "B"):
+        return None
+    country = values.get("destination_country")
+    if "inquiry_text" in values or "transport_mode" in values:
+        if country != "巴西" or values.get("transport_mode") != "海运":
+            return "本版仅保存为待核对草稿。请核对当前原文的目的国和运输方式，巴西海运确认后可申请试算。"
+    elif country not in (None, "巴西"):
+        return "本版目的国不适用巴西海运样例。"
+    return None
+
+
 def require_positive_int(value: Any, name: str) -> int:
     if type(value) is not int or value < 1:
         raise ServiceError(400, "INVALID_REQUEST", f"{name} must be a positive integer")
@@ -249,13 +266,29 @@ class ApprovalStore:
     @staticmethod
     def _draft_input(payload, *, require_dimensions=False):
         fields = {"weight_kg", "volume_cbm"}
-        values = _check_keys(payload, {"product_name"}, fields | {"destination_country"})
-        result = {"product_name": unicodedata.normalize("NFC", require_string(values["product_name"], "product_name", 2, 80))}
+        values = _check_keys(payload, {"product_name"}, fields | {"destination_country", "transport_mode", "inquiry_text"})
+        # A revised inquiry may still need clarification. Keep its missing fields empty
+        # so a new version can retire the previous quote without reusing old quantities.
+        has_text = "inquiry_text" in values
+        product = values["product_name"]
+        if not (has_text and product == ""):
+            product = require_string(product, "product_name", 2, 80)
+        result = {"product_name": unicodedata.normalize("NFC", product)}
         if "destination_country" in values:
             result["destination_country"] = require_string(values["destination_country"], "destination_country", 1, 80)
+        if "inquiry_text" in values:
+            text = values["inquiry_text"]
+            if not isinstance(text, str) or len(text) > 8000:
+                raise ServiceError(400, "INVALID_REQUEST", "询价原文最多 8000 字")
+            result["inquiry_text"] = text
+        if "transport_mode" in values:
+            result["transport_mode"] = require_string(values["transport_mode"], "transport_mode", 0, 80)
         if require_dimensions or fields.intersection(values):
             for field in sorted(fields):
                 value = values.get(field)
+                if has_text and value == "":
+                    result[field] = ""
+                    continue
                 if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}(?:[.][0-9]{1,6})?", value) or not value.strip("0."):
                     raise ServiceError(400, "INVALID_REQUEST", f"{field} must be a positive decimal string")
                 result[field] = value
@@ -265,7 +298,7 @@ class ApprovalStore:
         self._require_role(principal, {"human"})
         body = _check_keys(payload, {"expected_version", "input"}, {"rate_source"})
         expected = require_positive_int(body["expected_version"], "expected_version")
-        draft = canonical_json(self._draft_input(body["input"], require_dimensions=True))
+        values = self._draft_input(body["input"], require_dimensions=True)
         key = (principal.tenant_id, case_id)
         connection = _connect(self.database)
         try:
@@ -284,9 +317,12 @@ class ApprovalStore:
                 source_version = hashlib.sha256(raw).hexdigest()
                 connection.execute("INSERT OR IGNORE INTO source_versions VALUES(?,?,?,?,?,?)",
                                    (principal.tenant_id, ref, source_version, raw, source_version, now_utc()))
-            if ref in ("A", "B") and body["input"].get("destination_country") not in (None, "巴西"):
-                raise ServiceError(400, "INVALID_DESTINATION", "巴西海运样例不适用于所填目的国")
             current = connection.execute("SELECT input_json FROM case_drafts WHERE tenant_id=? AND case_id=? AND version=?", (*key, version)).fetchone()
+            if current and "inquiry_text" not in values:
+                previous = json.loads(current[0])
+                if "inquiry_text" in previous:
+                    raise ServiceError(409, "INQUIRY_CONTEXT_REQUIRED", "请读取并保存本版询价原文和运输方式")
+            draft = canonical_json(values)
             if (ref, source_version) == (case["source_ref"], case["source_version"]) and current and current[0] == draft and expected in (version, version - 1):
                 connection.commit()
                 return {"version": version, "changed": False}
@@ -371,6 +407,9 @@ class ApprovalStore:
                 raise ServiceError(409, "DRAFT_REQUIRED", "save the case draft before requesting approval")
             if (case["source_ref"], case["source_version"]) != (request["source_ref"], request["source_version"]):
                 raise ServiceError(409, "SOURCE_NOT_SELECTED", "source does not match the case's current pinned source")
+            issue = draft_review_issue(case["source_ref"], request["input"])
+            if issue:
+                raise ServiceError(409, "DRAFT_REVIEW_REQUIRED", issue)
             if case["source_ref"] in ("A", "B"):
                 existing_scope = connection.execute(
                     "SELECT 1 FROM approvals WHERE tenant_id=? AND case_id=? AND case_version=? AND scope=?",
