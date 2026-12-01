@@ -60,7 +60,9 @@ test('local model redirect stops before a second request or tool execution', asy
 });
 
 test('customer inquiry returns the authoritative calculation immediately after a simulated one-use review', async () => {
+  let approvals = 0;
   const registry = toolRegistry({request: async ({reason}) => {
+    approvals++;
     assert.match(reason, /塑料收纳盒/);
     assert.match(reason, /400 KG/);
     return 'allowed-once';
@@ -70,6 +72,30 @@ test('customer inquiry returns the authoritative calculation immediately after a
   assert.equal(reply.estimate.base_freight_usd, '2460.00');
   assert.equal(reply.estimate.total_payable, null);
   assert.equal(reply.estimate.source.price_cell, 'E5');
+  assert.equal(approvals, 1);
+});
+
+test('customer inquiry pins both classification and calculation to the backend source', async () => {
+  const registry = toolRegistry({request: async () => 'allowed-once'});
+  const product_name = '塑料收纳盒';
+  const args = {product_name, category:'普货一类', volume_cbm:'3', weight_kg:'400'};
+  const stub = model(
+    call('freight_classify', {product_name, source_sha256:'invented-by-model'}, 'classify'),
+    call('freight_calculate', {...args, source_sha256:'f'.repeat(64)}, 'calculate'),
+  );
+  const result = await runAgent({prompt:'发往巴西海运，塑料收纳盒，3 CBM，400 KG', customerInquiry:true, registry, ...stub});
+  assert.equal(result.status, 'pending_review_estimate');
+  assert.equal(result.estimate.base_freight_usd, '2460.00');
+  assert.equal(result.estimate.total_payable, null);
+  const source = result.estimate.source;
+  assert.equal(source.price_cell, 'E5');
+  assert.match(source.sha256, /^[0-9a-f]{64}$/);
+  const calls = result.events.filter(event => event.type === 'tool_call');
+  assert.deepEqual(calls.map(event => [event.name, event.args.source_sha256]), [
+    ['freight_classify', source.sha256],
+    ['freight_calculate', source.sha256],
+  ]);
+  for (const tool of stub.requests[0].tools) assert.equal(Object.hasOwn(tool.function.parameters, 'source_sha256'), false);
 });
 
 test('SOP lookup cites the synthetic intake section only for covered questions', async () => {
