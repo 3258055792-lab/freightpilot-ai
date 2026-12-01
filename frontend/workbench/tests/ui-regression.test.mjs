@@ -55,7 +55,7 @@ test('UI-02 manual box entries enforce the same positive safe decimal integer ru
 
 test('backend export uses the current quote, version and matching approval',()=>{
  const {context}=harness(), c=context.getCase();
- c.serverDraft={version:3,input:{product_name:'收纳盒',volume_cbm:'3',weight_kg:'400'},
+ c.serverDraft={version:3,input:{product_name:'收纳盒',volume_cbm:'3',weight_kg:'400',inquiry_text:c.text,transport_mode:'海运'},
   quote:{base_freight_usd:'2460.00',calculation:'3 × 820',source:{file:'rate-A-v1.xlsx',sheet:'海运',price_cell:'E5',sha256:'a'.repeat(64)},unresolved:['保险费待核定']},
   approval:{case:{id:c.id,version:3},scope:'internal_quote_review',state:'REJECTED',approval_id:'review-3'}};
  const report=()=>vm.runInContext("report(current(),'内部试算记录')",context);
@@ -153,6 +153,7 @@ test('selecting the Brazil estimate binds the current version and exposes the se
 
 test('home, library, detail and export agree on the server revision and unresolved destination',()=>{
  const {context}=harness(), c=context.getCase();
+ c.text=''; // The field-only legacy case has no customer original.
  c.serverDraft={rate_source:'A',version:12,input:{product_name:'收纳盒',weight_kg:'400',volume_cbm:'3'},
   quote:{base_freight_usd:'2460.00',calculation:'3 × 820 = 2460 USD',source:{},unresolved:[]},
   approval:{case:{id:c.id,version:12},scope:'internal_quote_review',state:'REJECTED',approval_id:'review-12'}};
@@ -242,4 +243,48 @@ test('recognizing an edited draft saves the new route and leaves newly missing q
  assert.deepEqual(calls,['/case-intake','/drafts']);
  assert.equal(c.text,revised);assert.equal(c.fields.weight,'');assert.equal(c.intake.mode,'空运');
  assert.equal(c.serverDraft.version,3);assert.equal(c.serverDraft.quote,null);
+});
+
+test('a field-only legacy approval cannot be used as the current approval of a populated inquiry',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ c.text='改为空运到巴西';nodes['#inquiry'].value=c.text;
+ c.serverDraft={rate_source:'A',version:2,input:{product_name:'塑料收纳盒',volume_cbm:'3',weight_kg:'400'},
+  quote:{base_freight_usd:'2460.00',calculation:'3 × 820 = 2460.00 USD',source:{},unresolved:[]},
+  approval:{case:{id:c.id,version:2},state:'APPROVED',scope:'internal_quote_review',approval_id:'old-v2'}};
+ nodes['meta[name=local-inquiries]']={};
+ const view=expression=>vm.runInContext(expression,context);
+ for(const fn of ['draftCard(current())','overview()','caseList()','channels(current())']){
+  assert.doesNotMatch(view(fn),/内部草稿已批准|2460\.00|data-action="draft-request"/,fn);
+ }
+ const [current,historical]=view('backendReport(current())').split('历版试算与审核');
+ assert.match(current,/旧版草稿未绑定当前客户原文/);
+ assert.doesNotMatch(current,/已批准|2460\.00|old-v2/);
+ assert.match(historical,/2460\.00 USD/);assert.match(historical,/old-v2/);
+ await assert.rejects(context.run('draft-approve'),/未绑定/);
+ assert.equal(view('brazilEstimate(current())'),null);
+ c.text='';nodes['#inquiry'].value='';
+ c.intake={mode:'海运'}; // An old recognition still shows that this once held an original.
+ assert.match(view('backendReport(current())').split('历版试算与审核')[0],/未绑定当前客户原文/);
+ delete c.intake;
+ assert.match(view('backendReport(current())'),/内部草稿审核：已批准/);
+});
+
+test('textarea newline conversion retains the saved route and exact historical source at approval',async()=>{
+ for(const eol of ['\r\n','\r','\n']){
+  const {context,nodes}=harness(),c=context.getCase();
+  const raw='中文询价：海运到巴西。'+eol+'总重400kg。';
+  const dom=raw.replace(/\r\n?/g,'\n');
+  c.text=raw;c.fields.country='巴西';nodes['#inquiry'].value=dom;nodes['#fields-form'].values={...c.fields};
+  const input={product_name:c.fields.goods,volume_cbm:c.fields.volume,weight_kg:c.fields.weight,
+   destination_country:'巴西',inquiry_text:raw,transport_mode:'海运'};
+  c.serverDraft={version:3,input,rate_source:'A',approval:null};
+  nodes['#draft-source']={value:'A'};
+  context.fetch=async(url,options)=>{
+   const {body,action}=JSON.parse(options.body);
+   assert.equal(url,'/drafts');assert.equal(action,'request');assert.equal(body.input.inquiry_text,raw);
+   return {ok:true,json:async()=>c.serverDraft};
+  };
+  assert.equal(vm.runInContext('savedTransport(current(),document.querySelector("#inquiry").value)',context),'海运');
+  await context.run('draft-request');
+ }
 });

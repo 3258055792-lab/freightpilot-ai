@@ -86,7 +86,7 @@ createServer(async(req,res)=>{
       const input=await payload(req);
       const result=await new Promise((resolve,reject)=>{
         const child=execFile(process.env.FREIGHT_PYTHON || (process.platform==='win32'?'python':'python3'),
-          [fileURLToPath(new URL('../workbench_draft.py',import.meta.url))],{timeout:15000},
+          [fileURLToPath(new URL('../workbench_draft.py',import.meta.url)),'--browser-form'],{timeout:15000},
           (err,out)=>err?reject(Error('审批服务暂不可用')):resolve(out));
         child.stdin.on('error',()=>{});
         child.stdin.end(JSON.stringify(input));

@@ -34,7 +34,7 @@ def quote_history(db, key):
     return history
 
 
-def dispatch(store, action, case_id, body):
+def dispatch(store, action, case_id, body, *, browser_form=False):
     case_id = str(uuid.UUID(case_id))
     key = (SYNTHETIC_TENANT, case_id)
     human = Principal("", "workbench-operator", key[0], "human")
@@ -66,7 +66,15 @@ def dispatch(store, action, case_id, body):
                 "review_issue": draft_review_issue(source, values or {}),
                 "quote_history": history, "quote": json.loads(result[0]).get("quote") if result else None}
     if action == "save":
-        store.revise_case(human, case_id, body)
+        legacy_browser_save = browser_form
+        if browser_form and "form_inquiry_text" in body:
+            body = dict(body)
+            # A field-only form explicitly submitted an empty textarea. Nonempty
+            # originals belong in the versioned input, including their route.
+            if body.pop("form_inquiry_text") != "" or "inquiry_text" in body["input"]:
+                raise ServiceError(400, "INVALID_REQUEST", "请将询价原文保存在本版草稿中")
+            legacy_browser_save = False
+        store.revise_case(human, case_id, body, legacy_browser_save=legacy_browser_save)
     elif action in ("request", "review"):
         scope = "classification_trial" if action == "request" else "internal_quote_review"
         store.create_approval(requester, {"case": {"id": case_id, "version": body["version"]},
@@ -95,7 +103,8 @@ if __name__ == "__main__":
         store = ApprovalStore(os.getenv("FP_WORKBENCH_DB") or Path(__file__).parent / "output/workbench-approvals.db")
         store.seed_demo()
         request = json.load(sys.stdin)
-        result = dispatch(store, request["action"], request["case"], request["body"])
+        result = dispatch(store, request["action"], request["case"], request["body"],
+                          browser_form=sys.argv[1:] == ["--browser-form"])
         print(json.dumps(result))
     except (ValueError, KeyError, TypeError, ServiceError) as error:
         print(json.dumps({"error": str(error), "status": getattr(error, "status", 400)}))

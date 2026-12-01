@@ -177,3 +177,56 @@ class SampleQuoteReviewTest(unittest.TestCase):
             self.assertEqual(pending["approval"]["state"], "PENDING")
             self.assertNotEqual(pending["approval"]["approval_id"], old_id)
             self.assertIsNone(pending["quote"])
+
+    def test_unbound_browser_replay_only_needs_refresh_when_it_could_keep_a_live_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ApprovalStore(Path(tmp) / "cases.db")
+            store.seed_demo()
+            case = str(uuid.uuid4())
+            fields = {"product_name": "塑料收纳盒", "weight_kg": "400", "volume_cbm": "3"}
+            def save(version, *, browser=True, values=fields, **extra):
+                return dispatch(store, "save", case, {"expected_version": version, "input": values,
+                                "rate_source": "A", **extra}, browser_form=browser)
+            draft = save(1)
+            self.assertEqual(save(2)["version"], 2)
+            pending = dispatch(store, "request", case, {"version": 2, "input": fields})
+            self.assertEqual(pending["approval"]["state"], "PENDING")
+            for expected in (1, 2):
+                with self.assertRaises(ServiceError) as ambiguous:
+                    save(expected)
+                self.assertEqual(ambiguous.exception.code, "INQUIRY_CONTEXT_REQUIRED")
+            # The direct service contract and an explicitly empty current form both remain idempotent.
+            self.assertEqual(save(2, browser=False)["version"], 2)
+            self.assertEqual(save(2, form_inquiry_text="")["approval"]["approval_id"],
+                             pending["approval"]["approval_id"])
+            changed = save(2, values={**fields, "weight_kg": "600"})
+            self.assertEqual(changed["version"], 3)
+            self.assertEqual(changed["approval"]["state"], "INVALIDATED")
+
+    def test_line_endings_preserve_previous_inquiry_evidence_and_approval_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ApprovalStore(Path(tmp) / "cases.db")
+            store.seed_demo()
+            case = str(uuid.uuid4())
+            original = "客户说：海运到巴西。\r\n塑料收纳盒，400公斤。"
+            fields = {"product_name": "塑料收纳盒", "weight_kg": "400", "volume_cbm": "3",
+                      "destination_country": "巴西", "transport_mode": "海运", "inquiry_text": original}
+            def call(action, **body):
+                return dispatch(store, action, case, body)
+            draft = call("save", expected_version=1, input=fields, rate_source="A")
+            v = draft["version"]
+            pending = call("request", version=v, input=fields)["approval"]
+            approved = call("approve", id=pending["approval_id"], version=v, revision=pending["revision"],
+                            hash=pending["snapshot_hash"])["approval"]
+            for ending in ("\n", "\r", "\r\n"):
+                other = {**fields, "inquiry_text": original.replace("\r\n", ending)}
+                saved = call("save", expected_version=v, input=other, rate_source="A")
+                self.assertEqual(saved["version"], v)
+                self.assertEqual(saved["input"]["inquiry_text"], original)
+                repeat = call("request", version=v, input=other)["approval"]
+                self.assertEqual(repeat["approval_id"], approved["approval_id"])
+                self.assertEqual(repeat["snapshot_hash"], approved["snapshot_hash"])
+                self.assertEqual(repeat["state"], "APPROVED")
+            edited = call("save", expected_version=v, input={**fields, "inquiry_text": original+"加急"}, rate_source="A")
+            self.assertEqual(edited["version"], v + 1)
+            self.assertEqual(edited["approval"]["state"], "INVALIDATED")

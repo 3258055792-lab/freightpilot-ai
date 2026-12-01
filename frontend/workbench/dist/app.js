@@ -14,8 +14,18 @@ const heading=(title,sub,buttons='')=>`<div class="heading"><div><div class="eye
 const btn=(text,action,primary=false,attrs='')=>`<button data-action="${action}" class="${primary?'primary':''}" ${attrs}>${text}</button>`;
 const card=(title,body,right='')=>`<section class="card"><div class="card-head"><h2>${title}</h2>${right}</div><div class="card-body">${body}</div></section>`;
 const selectOptions=(items,value,blank='待补充')=>`<option value="">${blank}</option>`+items.map(x=>`<option ${x===value?'selected':''} value="${esc(x)}">${esc(x)}</option>`).join('');
-function brazilEstimate(c){
+const legacyInquiryIssue='旧版草稿未绑定当前客户原文。此前的审批和金额仅供历史核对，请核实原文与运输方式并保存，再申请试算。';
+function sameInquiry(left,right){
+ const normalize=text=>text.replace(/\r\n?/g,'\n');
+ return typeof left==='string' && typeof right==='string' && normalize(left)===normalize(right);
+}
+function currentDraft(c){
  const d=c?.serverDraft;
+ if(!d?.input || d.input.inquiry_text!==undefined || (!c.text?.trim() && !c.intake))return d;
+ return {...d,quote:null,approval:null,review_issue:legacyInquiryIssue,unbound_inquiry:true};
+}
+function brazilEstimate(c){
+ const d=currentDraft(c);
  if(!d?.quote || !['A','B'].includes(d.rate_source))return null;
  return d;
 }
@@ -37,13 +47,13 @@ function selectChannel(c,value){
  }
 }
 function internalReview(c){
- const d=c.serverDraft,a=d.approval;
+ const d=currentDraft(c),a=d.approval;
  if(d.review_issue)return '草稿待核对';
  if(a?.scope!=='internal_quote_review' || a.case?.id!==c.id || a.case.version!==d.version)return '内部草稿待送审';
  return ({PENDING:'内部草稿待审核',APPROVED:'内部草稿已批准',REJECTED:'内部草稿已拒绝'})[a.state]||'内部草稿待核对';
 }
 function draftSummary(c){
- const d=c.serverDraft;
+ const d=currentDraft(c);
  if(!d?.input && !d?.quote && c.archivedDrafts?.length && !c.snapshot)return {version:c.version,review:'后端记录已归档',trial:'历史草稿可只读查看',country:c.fields.country||'待补充',pending:false};
  if(!d?.input && !d?.quote)return {version:c.version,review:c.quote,trial:c.trial,country:c.fields.country||'待补充',pending:c.approval==='待审批'};
  const a=d.approval;
@@ -88,12 +98,12 @@ function sourceTrace(c){const s=c.snapshot;if(!s)return `<div class="empty">申�
 const localDrafts=()=>!!document.querySelector('meta[name=local-inquiries]');
 function savedTransport(c,text){
  const input=c.serverDraft?.input;
- if(input?.inquiry_text===text)return input.transport_mode||'';
- return c.intake?.inquiry_text===text?c.intake.mode||'':'';
+ if(sameInquiry(input?.inquiry_text,text))return input.transport_mode||'';
+ return sameInquiry(c.intake?.inquiry_text,text)?c.intake.mode||'':'';
 }
 function selectedTransport(c,text){
  const picker=$('#draft-mode');
- return picker?.confirmedText===text?picker.value:savedTransport(c,text);
+ return sameInquiry(picker?.confirmedText,text)?picker.value:savedTransport(c,text);
 }
 function draftValues(fields,text,mode){
  const values={product_name:fields.goods,volume_cbm:fields.volume,weight_kg:fields.weight};
@@ -143,7 +153,7 @@ function draftCard(c){
  const hasArchive=!!c.archivedDrafts?.length;
  const archive=hasArchive?card('后端草稿归档',`<p>已保留 ${c.archivedDrafts.length} 份只读记录，其中的审批仅供历史核对。当前后端的许可须从服务端读取。</p><div class="actions">${btn('查看归档材料','export-archive')}</div>`):'';
  if(!localDrafts() || c.locked)return archive;
- const d=c.serverDraft,a=d?.approval;
+ const d=currentDraft(c),a=d?.approval;
  if(hasArchive && !d?.input)return archive+card('当前后端草稿','<p>可读取当前服务中的同一案例。另建草稿可先复制案例。</p>'+btn('读取服务端状态','draft-read'));
  const activeApproval=a?.case?.id===c.id && a.case.version===d.version?a:null;
  const statuses={APPROVED:'已批准',REJECTED:'已拒绝',PENDING:'待审批',INVALIDATED:'旧批准或申请已失效',CONSUMED:'已使用'};
@@ -157,7 +167,7 @@ function draftCard(c){
  else if(selected && a?.state==='APPROVED' && a.scope==='classification_trial')controls.push(btn('生成内部报价草稿','draft-calculate'));
  else if(selected && a?.state==='CONSUMED' && d.quote)controls.push(btn('申请内部草稿审核','draft-review'));
  else if(a?.state==='PENDING')controls.push(btn('批准本版','draft-approve'),btn('拒绝本版','draft-reject'));
- const intake=c.intake?.inquiry_text===c.text?c.intake:null;
+ const intake=sameInquiry(c.intake?.inquiry_text,c.text)?c.intake:null;
  const mode=savedTransport(c,c.text);
  const modes=[...new Set([...CHANNELS,'其他',...(mode?[mode]:[])])];
  const routePicker='<label>按当前原文核对运输方式（目的国：'+esc(c.fields.country||'待补充')+'）<select id="draft-mode">'+selectOptions(modes,mode,'待核对')+'</select></label>';
@@ -167,10 +177,10 @@ function draftCard(c){
 async function saveBackend(c,fields,text,mode=selectedTransport(c,text)){
  const rate=$('#draft-source')?.value;
  if(!rate && ['A','B'].includes(c.serverDraft?.rate_source))throw Error('请选择运价表 A 或 B');
- const bindText=text!=='' || mode!=='' || c.text!=='' || c.serverDraft?.input?.inquiry_text!==undefined;
+ const bindText=text!=='' || mode!=='' || c.text!=='' || !!c.intake || c.serverDraft?.input?.inquiry_text!==undefined;
  const input=draftValues(fields,bindText?text:undefined,mode);
- await draftCall(c,'save',{...(rate?{rate_source:rate}:{}),expected_version:c.serverDraft?.version || 1,input});
- if(c.intake && (c.intake.inquiry_text!==text || c.intake.mode!==mode))delete c.intake;
+ await draftCall(c,'save',{...(rate?{rate_source:rate}:{}),expected_version:c.serverDraft?.version || 1,input,...(bindText?{}:{form_inquiry_text:text})});
+ if(c.intake && (!sameInquiry(c.intake.inquiry_text,text) || c.intake.mode!==mode))delete c.intake;
 }
 function caseDetail(){const c=current();if(!c)return heading('请选择一个案例','从案例库打开询价。',btn('返回案例库','cases'));const summary=draftSummary(c),stopped=c.approval==='已拒绝',gaps=missing(c.fields);return heading(esc(c.name),`${c.demo?'演示案例 · ':''}${esc(c.id.slice(0,8))} · v${summary.version} · ${c.locked?'版本已锁定':'可编辑'}`,`${btn('← 案例库','cases')}${btn('复制新案例','clone')}${btn('导出材料','export')}`)+steps(c)+draftCard(c)+`<div class="status-grid">${[['分类',c.classification],['试算',summary.trial],['报价',summary.review],['订单',c.order],['异常',c.exception]].map(([k,v])=>`<div class="status-box"><div class="tiny">${k}状态</div>${badge(v)}</div>`).join('')}</div>${stopped?'<div class="notice">已拒绝：当前流程已停止，不能再次审批、生成试算或登记订单。可复制为新案例重新识别。</div>':''}<div class="grid"><div>${card('01 / 客户询价',`<label>客户 / 案例名称<input id="case-name" value="${esc(c.name)}" ${c.locked?'disabled':''}></label><label class="spaced">粘贴客户询价<textarea id="inquiry" ${c.locked?'disabled':''} placeholder="例如：目的国：德国，货名：收纳盒，货物类别：普货，2方，320kg，20箱，40天，派送需求：到门，清关需求：代理清关，税费需求：DAP">${esc(c.text)}</textarea></label><div class="actions spaced">${btn('提取需求','extract',true,c.locked?'disabled':'')}<span class="tiny">${localDrafts()?'自然语言询价可调用本地模型；数量按原文核对。':'规则提取 · 未明确表达的字段保留待补充'}</span></div>`)}${card('02 / 需求识别与人工确认',`<div class="notice ${gaps.length?'':'green'}">${gaps.length?'待补充 / 待核验：'+gaps.map(k=>FIELDS[k]).join('、'):'字段已填齐。请核对原文和货物类别后进行人工确认。'}</div>${customerNotes(c)}${followupPanel(c)}<form id="fields-form"><div class="form-grid">${Object.keys(FIELDS).map(k=>fieldInput(c,k)).join('')}</div><div class="actions spaced">${btn('保存人工修改','save-fields',false,c.locked?'disabled':'')}${btn('确认分类','confirm-class',true,c.locked||c.classification==='已确认'?'disabled':'')}</div></form>`)}${card('03 / 渠道匹配',previousTrials(c)+channels(c),badge(selectedBase(c)?baseChannel:c.selected||(brazilEstimate(c)?'已有基础试算':'待选择')))}${selectedBase(c)?card('04 / 已选巴西海运基础运费','<p>'+esc(c.serverDraft.quote.calculation)+'</p><p>'+esc(internalReview(c))+' · 到门派送、清关及到货日期待核。</p>'+btn('查看试算记录','export')):card('04 / 一次审批与试算',`<p>分类确认后，锁定选定渠道、全部输入和来源规则。批准将生成试算；拒绝立即结束当前流程。</p><div class="actions spaced">${btn('锁定版本并申请审批','request',true,c.locked||c.classification!=='已确认'?'disabled':'')}${badge(c.approval)}</div>${c.approval==='待审批'?`<div class="notice spaced">审批只由当前操作人员点击作出；系统不会自动批准。请核对右侧来源及输入快照。</div><div class="actions">${btn('人工批准 · 生成试算','approve',true)}<button class="danger" data-action="reject">拒绝并停止</button></div>`:''}${c.trial==='已生成'?`<div class="divider"></div><span class="tiny">${c.snapshot.row.rule.demo?'演示试算 · 非真实报价':'报价试算 · 需核验实际适用性'}</span><div class="price">${money(c.snapshot.row.total,c.snapshot.row.rule.currency)} <small>${c.snapshot.row.rule.currency}</small></div><p>基础费用 ${money(c.snapshot.row.base,c.snapshot.row.rule.currency)} + 附加费用 ${money(c.snapshot.row.extra,c.snapshot.row.rule.currency)}；计费量 ${c.snapshot.row.quantity.toFixed(2)} ${c.snapshot.row.rule.basis}</p><p class="tiny">DAP 演示规则不含目的地进口税费。其他规则依照来源说明，不推断未列费用已包含。</p><div class="actions spaced">${c.order==='未下单'?btn('重选货运方式','reselect-channel'):''}${btn('报价说明 / 复盘','export')}${btn('进入订单跟踪','orders',true)}</div>`:''}`)}</div><div>${card('版本与审批控制',`<label>操作人（本地记录，非认证身份）<input id="actor" value="${esc(state.actor)}" maxlength="60"></label><p class="tiny spaced">修改已锁定输入不会覆盖原报价。每次审批绑定一个不可在界面编辑的快照；复制后重新确认。</p><div class="actions spaced">${badge(c.locked?'版本已锁定':'版本可编辑')}${badge('单次审批')}</div>`)}${card('来源追踪',sourceTrace(c))}${card('人工修改与审批日志',c.logs.length?c.logs.slice().reverse().map(l=>`<div class="log"><strong>${esc(l.action)}</strong><small>${esc(l.actor)} · v${l.version} · ${date(l.at)}</small>${l.details?`<details><summary>详情</summary><pre>${esc(l.details)}</pre></details>`:''}</div>`).join(''):'<p>尚无操作记录。</p>')}</div></div>`}
 function sopSearch(){
@@ -193,7 +203,7 @@ function sources(){return heading('报价来源库','导入结构化规则，保
 function orderPage(){const c=current();return heading('订单与物流跟踪','登记客户下单、订舱、报关、提舱、运输节点和异常。当前位置来自人工记录。',btn('查看全部订单','cases'))+`<select class="select-case" id="active-case" aria-label="选择订单案例">${selectOptions(state.cases.map(x=>x.id),active,'选择案例').replace(/>([a-f\d-]{36})</g,(m,id)=>'>'+esc(state.cases.find(x=>x.id===id)?.name||id)+'<')}</select>${!c?'<div class="empty">请先新建询价案例。</div>':`<div class="spaced status-grid">${[['报价',c.quote],['订单',c.order],['异常',c.exception]].map(([t,s])=>`<div class="status-box"><div class="tiny">${t}</div>${badge(s)}</div>`).join('')}</div><div class="grid"><div>${card('客户确认与订单登记',`<h3>${esc(c.name)}</h3><p>此处仅记录业务状态；不连接承运商，不会自动提交真实订单。</p><label class="check spaced"><input type="checkbox" id="customer-confirmed" ${c.order!=='未下单'?'disabled':''}>我已取得客户对当前报价版本的确认，并由本人记录。演示案例只记录演示确认。</label><div class="actions spaced">${btn('登记客户下单','place-order',true,c.approval!=='已确认'||c.order!=='未下单'?'disabled':'')}${btn('查看报价版本','detail')}</div>`)}${card('新增物流节点',`<div class="form-grid"><label>节点<select id="event-node">${['已订舱','已报关','已提舱','运输中','目的港到达','清关中','派送中','已签收'].map(x=>`<option>${x}</option>`).join('')}</select></label><label>货物当前位置<input id="event-location" placeholder="城市 / 港口 / 仓库"></label><label>说明<input id="event-note" placeholder="提单号、节点说明等"></label></div><label class="check spaced"><input type="checkbox" id="event-exception">本节点存在异常，需要跟进</label><div class="actions spaced">${btn('保存节点','add-event',true,['未下单','已停止'].includes(c.order)?'disabled':'')}${btn('标记异常已解决','resolve-exception',false,c.exception==='无异常'?'disabled':'')}</div>`)}${card('运输节点时间线',c.events.length?c.events.slice().reverse().map(e=>`<div class="log"><strong>${esc(e.node)} · ${esc(e.location)}</strong>${e.exception?' '+badge('异常待处理'):''}<small>${date(e.at)}</small><p>${esc(e.note)}</p></div>`).join(''):'<div class="empty">尚未登记订单或物流节点。</div>')}</div><div>${card('当前货物位置',`<div class="route-icon">⌖</div><h2 class="spaced">${esc(c.events.at(-1)?.location||'待补充')}</h2><p>${c.events.length?'最后更新：'+date(c.events.at(-1).at):'尚无定位记录'}</p><p class="tiny">仅显示人工登记，不代表实时 GPS 或承运商返回。</p>`)}${card('版本来源',sourceTrace(c))}</div></div>`}`}
 const demoStages=[['客户询价','把客户的自然语言询价变为可核对的业务输入。','打开演示询价，检查原文。未写明的需求保持空白。'],['需求识别','让缺失信息和分类不确定性显式出现。','提取字段，核对证据，再亲自点击「确认分类」。'],['渠道推荐','比较多渠道，不把无数据误当作可报价。','检查每种渠道的适用条件与来源，选择可直接计算的渠道。'],['报价','建立一份有来源、版本和规则的报价快照。','点击「锁定版本并申请审批」，查看右侧输入和 SHA。'],['人工审批','人有最终决定权，拒绝立即停止。','本人点击批准或拒绝。拒绝后只能复制新案例，不能重试原审批。'],['下单','将客户确认与报价版本绑定。','批准生成试算后，在订单页记录客户对该版本的确认。'],['物流跟踪','用可追溯节点闭合服务链路。','记录订舱、报关、位置与异常；导出复盘用于参赛展示。']];
 function demoPage(){const d=demoStages[demoStep];return heading('一票货的旅程，一次可解释的演示。','比赛演示模式 · 所有价格与案例均明确标记为演示，不触发真实业务。',btn('载入 / 打开演示案例','load-demo',true))+`<div class="demo-layout"><div class="demo-side">${demoStages.map((x,i)=>`<button data-demo="${i}" class="${i===demoStep?'active':''}">${String(i+1).padStart(2,'0')}　${x[0]}</button>`).join('')}</div><div>${card(d[0],`<div class="big-number">${String(demoStep+1).padStart(2,'0')}</div><h2>${d[1]}</h2><p class="spaced">${d[2]}</p><div class="notice green spaced">演示导航只切换讲解，不会替人批准。实际状态通过案例页的人工操作推进。</div><div class="actions spaced">${btn('打开实际操作','demo-operate',true)}${btn('上一步','demo-prev',false,demoStep===0?'disabled':'')}${btn('下一步 →','demo-next',false,demoStep===6?'disabled':'')}</div>`)}<div class="stats" style="grid-template-columns:repeat(3,1fr)">${[['可解释','原文证据 + 来源 SHA'],['人工可控','一次审批 + 拒绝终止'],['不确定性可见','待补充 + 待核验 + 人工询价']].map(([a,b])=>`<div class="stat"><h3>${a}</h3><p class="tiny">${b}</p></div>`).join('')}</div>${card('展示材料与证据',`<p>可以从实际案例导出报价说明、流程复盘和参赛讲稿。真实业务效果、节省时间和报价准确率尚未测量，材料不会填入虚构指标。</p><div class="actions spaced">${btn('导出当前案例展示材料','export',false,current()?'':'disabled')}${btn('复制当前演示案例','clone',false,current()?'':'disabled')}</div>`)}</div></div>`}
-function backendReport(c,d=c.serverDraft){
+function backendReport(c,d=currentDraft(c)){
  const q=d.quote, a=d.approval;
  const lines=['# 内部试算记录（合成）',c.name,'案例 '+c.id+' · 后端版本 v'+d.version,
   '目的国：'+(d.input.destination_country||'目的地待人工确认'),'品名：'+d.input.product_name,'总体积：'+d.input.volume_cbm+' CBM','总毛重：'+d.input.weight_kg+' kg'];
@@ -205,14 +215,19 @@ function backendReport(c,d=c.serverDraft){
   lines.push('基础运费：'+q.base_freight_usd+' USD',q.calculation,'最终应付：待核定',
    '运价来源：'+q.source.file+' / '+q.source.sheet+'!'+q.source.price_cell,
    'SHA-256：'+q.source.sha256,...q.unresolved);
- }else lines.push('本版尚未生成基础运费。');
+ }else lines.push(d.unbound_inquiry?'当前原文尚无已核对的基础运费。':'本版尚未生成基础运费。');
  const states={PENDING:'待审批',APPROVED:'已批准',REJECTED:'已拒绝',CONSUMED:'已使用',INVALIDATED:'已失效'};
  if(a?.case.version===d.version && a.case.id===c.id){
   lines.push((a.scope==='internal_quote_review'?'内部草稿审核':'试算许可')+'：'+states[a.state],
    '审批记录：'+a.approval_id);
   if(a.scope!=='internal_quote_review')lines.push('本版内部草稿尚未送审。');
- }else lines.push('本版尚无审批记录。');
+ }else lines.push(d.unbound_inquiry?'当前原文尚无对应审批。':'本版尚无审批记录。');
  const history=quoteHistoryLines(d);
+ if(d.unbound_inquiry && !history.length){
+  const prior=c.serverDraft;
+  if(prior.quote)history.push('旧版字段试算：'+prior.quote.calculation);
+  if(prior.approval)history.push('旧版审批：'+prior.approval.approval_id+' · '+(states[prior.approval.state]||prior.approval.state));
+ }
  if(history.length)lines.push('','历版试算与审核',...history);
  lines.push('本记录仅供团队复核模拟业务。');
  return lines.join('\n');
@@ -269,8 +284,8 @@ function assertSavedInputs(c){
  if(!c||c.locked||!$('#fields-form'))return;
  const fields=fieldsFromForm();
  const pick=$('#draft-mode');
- if(pick?.confirmedText===c.text && pick.value!==savedTransport(c,c.text))throw Error('请先保存所选运输方式');
- if(Object.keys(FIELDS).some(k=>String(fields[k]??'')!==String(c.fields[k]??''))||$('#case-name').value!==c.name||$('#inquiry').value!==c.text)throw Error('存在未保存修改，请先保存人工修改，再重新确认分类；尚未申请审批');
+ if(sameInquiry(pick?.confirmedText,c.text) && pick.value!==savedTransport(c,c.text))throw Error('请先保存所选运输方式');
+ if(Object.keys(FIELDS).some(k=>String(fields[k]??'')!==String(c.fields[k]??''))||$('#case-name').value!==c.name||!sameInquiry($('#inquiry').value,c.text))throw Error('存在未保存修改，请先保存人工修改，再重新确认分类；尚未申请审批');
 }
 async function action(a){const c=current();if(a==='request'||a==='confirm-class')assertSavedInputs(c);switch(a){
  case 'copy-followup':{
@@ -304,7 +319,10 @@ async function action(a){const c=current();if(a==='request'||a==='confirm-class'
  case 'draft-calculate':case 'draft-review':case 'draft-request':case 'draft-approve':case 'draft-reject':{
   assertSavedInputs(c);const d=c.serverDraft;
   if(!d?.input)throw Error('请先读取当前后端草稿，归档审批仅供查阅');
-  const values=draftValues(c.fields,d.input.inquiry_text===undefined?undefined:c.text,savedTransport(c,c.text));
+  const issue=currentDraft(c).review_issue;
+  if(issue)throw Error(issue);
+  const text=sameInquiry(c.text,d.input.inquiry_text)?d.input.inquiry_text:c.text;
+  const values=draftValues(c.fields,d.input.inquiry_text===undefined?undefined:text,savedTransport(c,c.text));
   if(Object.keys({...values,...d.input}).some(k=>values[k]!==d.input[k]))throw Error('页面和后台草稿不同，请先核对并保存字段');
   if(($('#draft-source')?.value||'')!==(['A','B'].includes(d.rate_source)?d.rate_source:''))throw Error('请先保存所选运价表');
   if(a==='draft-request'||a==='draft-review')await draftCall(c,a.slice(6),{input:values,version:d.version});

@@ -87,6 +87,17 @@ def draft_review_issue(source_ref: str, values: dict[str, Any]) -> Optional[str]
     return None
 
 
+def retain_inquiry_line_endings(values, previous):
+    """Textarea values use LF. Keep the actual source text and hash of an existing revision."""
+    original = previous.get("inquiry_text")
+    incoming = values.get("inquiry_text")
+    if isinstance(original, str) and isinstance(incoming, str):
+        def textarea_value(text):
+            return text.replace("\r\n", "\n").replace("\r", "\n")
+        if textarea_value(original) == textarea_value(incoming):
+            values["inquiry_text"] = original
+
+
 def require_positive_int(value: Any, name: str) -> int:
     if type(value) is not int or value < 1:
         raise ServiceError(400, "INVALID_REQUEST", f"{name} must be a positive integer")
@@ -294,7 +305,7 @@ class ApprovalStore:
                 result[field] = value
         return result
 
-    def revise_case(self, principal, case_id, payload):
+    def revise_case(self, principal, case_id, payload, *, legacy_browser_save=False):
         self._require_role(principal, {"human"})
         body = _check_keys(payload, {"expected_version", "input"}, {"rate_source"})
         expected = require_positive_int(body["expected_version"], "expected_version")
@@ -318,12 +329,21 @@ class ApprovalStore:
                 connection.execute("INSERT OR IGNORE INTO source_versions VALUES(?,?,?,?,?,?)",
                                    (principal.tenant_id, ref, source_version, raw, source_version, now_utc()))
             current = connection.execute("SELECT input_json FROM case_drafts WHERE tenant_id=? AND case_id=? AND version=?", (*key, version)).fetchone()
-            if current and "inquiry_text" not in values:
+            if current:
                 previous = json.loads(current[0])
-                if "inquiry_text" in previous:
-                    raise ServiceError(409, "INQUIRY_CONTEXT_REQUIRED", "请读取并保存本版询价原文和运输方式")
+                if "inquiry_text" in previous and "inquiry_text" not in values:
+                    raise ServiceError(409, "INQUIRY_CONTEXT_REQUIRED", "请刷新工作台，读取并保存本版询价原文和运输方式")
+                retain_inquiry_line_endings(values, previous)
             draft = canonical_json(values)
             if (ref, source_version) == (case["source_ref"], case["source_version"]) and current and current[0] == draft and expected in (version, version - 1):
+                # An old tab submits the same fields for a text-only edit and for a
+                # no-op. Only the ambiguous browser replay with live review evidence needs a reload.
+                if legacy_browser_save and ref in ("A", "B") and "inquiry_text" not in values:
+                    review = connection.execute(
+                        "SELECT 1 FROM approvals WHERE tenant_id=? AND case_id=? AND case_version=? "
+                        "AND state IN ('PENDING','APPROVED','CONSUMED') LIMIT 1", (*key, version)).fetchone()
+                    if review:
+                        raise ServiceError(409, "INQUIRY_CONTEXT_REQUIRED", "旧页面没有提交询价原文。请刷新工作台，核对后重新保存。")
                 connection.commit()
                 return {"version": version, "changed": False}
             if version != expected:
@@ -377,10 +397,14 @@ class ApprovalStore:
             "source_version": request["source_version"],
             "input": request["input"],
         }
-        digest = sha256_text(canonical_json(digest_body))
         connection = _connect(self.database)
         try:
             connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute("SELECT input_json FROM case_drafts WHERE tenant_id=? AND case_id=? AND version=?",
+                                         (principal.tenant_id, request["case"]["id"], request["case"]["version"])).fetchone()
+            if current:
+                retain_inquiry_line_endings(request["input"], json.loads(current[0]))
+            digest = sha256_text(canonical_json(digest_body))
             existing = connection.execute(
                 "SELECT * FROM approvals WHERE tenant_id=? AND requester_principal=? AND idempotency_key=?",
                 (principal.tenant_id, principal.subject, request["idempotency_key"]),
@@ -399,8 +423,6 @@ class ApprovalStore:
                 raise ServiceError(404, "CASE_NOT_FOUND", "case was not found in this tenant")
             if case["version"] != request["case"]["version"]:
                 raise ServiceError(409, "CASE_VERSION_STALE", "case version is no longer current")
-            current = connection.execute("SELECT input_json FROM case_drafts WHERE tenant_id=? AND case_id=? AND version=?",
-                                         (principal.tenant_id, case["case_id"], case["version"])).fetchone()
             if current and current[0] != canonical_json(request["input"]):
                 raise ServiceError(409, "DRAFT_INPUT_MISMATCH", "approval inputs differ from the saved draft")
             if not current and "weight_kg" in request["input"]:
