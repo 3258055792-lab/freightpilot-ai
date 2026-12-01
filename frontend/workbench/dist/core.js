@@ -12,10 +12,14 @@ const totalLabel={
  boxes:/(?:总箱数|共计|合计|总计|一共|共)\s*(?:为|是|[:：])?\s*$/,
  days:/(?:运输时效|时效|交期)\s*(?:为|是|[:：])?\s*$/,
 };
-const unitLabel=/(?:每|单)(?:个)?(?:托盘|托|箱|件)|[/／]\s*(?:托盘|托|箱|件)/;
+const packageUnit=/(?:个)?(?:纸箱|木箱|包装箱|托盘|托|箱|件)/;
+const perPackage=new RegExp('(?:每(?:\\s*(?:\\d+|[一二两三四五六七八九十百]+)\\s*)?|单)'+packageUnit.source);
+const unitLabel=new RegExp(perPackage.source+'|[/／]\\s*'+packageUnit.source);
+const immediatelyPerPackage=new RegExp('^\\s*[（(]?\\s*(?:'+unitLabel.source+')');
+const packageOwnTotal=new RegExp('(?:'+perPackage.source+')(?:的)?\\s*$');
 const clauseBoundary=/[，,、；;。！？!?\n]|(?:但是|但|且|而|另外)(?=整票|总重|总毛重|总体积|合计|共计)/;
-const otherWeight=/净重(?:量)?|体积重(?:量)?|计费重(?:量)?|材积重|抛重|皮重|密度/;
-const otherWeightBefore=new RegExp('(?:'+otherWeight.source+')\\s*(?:约为|约|为|是|[:：])?\\s*$');
+const otherWeight=/净重(?:量)?|体积重(?:量)?|计费重(?:量)?|材积重|抛重|皮重|密度|(?:不含|未含|不含外|未含外)包装/;
+const otherWeightBefore=new RegExp('(?:'+otherWeight.source+')\\s*(?:(?:合计|共计|总计|约为|约|为|是|[:：])\\s*)*$');
 const otherWeightAfter=new RegExp('^\\s*[（(]?\\s*(?:为|是|系)?(?:'+otherWeight.source+')(?=\\s*(?:[）)]|$))');
 function quantityScope(text,match,field){
  const prefix=text.slice(0,match.index);
@@ -25,9 +29,9 @@ function quantityScope(text,match,field){
  if(field==='weight'&&(otherWeightBefore.test(before)||otherWeightAfter.test(after)||/^\s*[/／]\s*(?:m[³3]|CBM|立方米|方)/i.test(after)))return 'otherWeight';
  const firstUnit=unitLabel.exec(text);
  if(!firstUnit)return total || (field==='weight' && /毛重\s*(?:为|是|[:：])?\s*$/.test(before))?'total':'plain';
- if(/^\s*[（(]?\s*(?:[/／]\s*(?:托盘|托|箱|件)|(?:每|单)(?:个)?(?:托盘|托|箱|件))/.test(after))return 'unit';
+ if(immediatelyPerPackage.test(after) || (field==='boxes' && /每\s*$/.test(before)))return 'unit';
  if(unitLabel.test(before)){
-  if(total&&!/(?:每|单)(?:个)?(?:托盘|托|箱|件)(?:的)?\s*$/.test(before.slice(0,total.index)))return 'uncertain';
+  if(total&&!packageOwnTotal.test(before.slice(0,total.index)))return 'uncertain';
   return /[0-9]/.test(before.split(unitLabel).at(-1))?'uncertain':'unit';
  }
  if(unitLabel.test(after))return 'uncertain';

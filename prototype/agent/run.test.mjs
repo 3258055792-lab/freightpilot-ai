@@ -222,6 +222,9 @@ test('calculation arguments must match unambiguous shipment quantities in the in
  const base={product_name:'塑料收纳盒',category:'普货一类',volume_cbm:'3',weight_kg:'400'};
  for(const [quantities,proposed,label] of [
   ['总体积3方，净重400kg，含包装毛重待称。',base,'整票总毛重'],
+  ['总体积3方，货重400kg（不含包装）。',base,'整票总毛重'],
+  ['总体积3方，每5箱重100公斤，共20箱，整票毛重待过磅。',{...base,weight_kg:'100'},'整票总毛重'],
+  ['每个纸箱的体积0.1方，共30箱，总毛重400kg。',{...base,volume_cbm:'0.1'},'整票总体积'],
   ['总体积3方，净重380kg，总毛重400kg。',{...base,weight_kg:'380'},'整票总毛重'],
   ['单箱体积3方，总毛重400kg。',base,'整票总体积'],
  ]){
