@@ -33,3 +33,25 @@ test('incomplete quantity tokens retain evidence and prevent approval',()=>{
  const valid=extract(text.replace('320kg','320.5kg').replace('2方','2.75方')).fields;
  assert.equal(valid.weight,'320.5');assert.equal(valid.volume,'2.75');assert.equal(valid.days,'40');
 });
+
+test('per-item measurements keep independently stated shipment totals',()=>{
+ const examples=[
+  ['30箱塑料收纳盒从中国海运到巴西，单箱体积0.1立方米，整票总体积还在复核，总毛重400公斤，请先登记。','30','','400'],
+  ['整票总体积3立方米；每箱重量10公斤，整票总重还未确认。','','3',''],
+  ['单件重量12kg，总毛重为400公斤，整票体积是3方。','','3','400'],
+  ['每箱体积0.1方、总体积3方，总毛重400公斤。','','3','400'],
+  ['15公斤/箱，共30箱，总体积：3 CBM。','30','3',''],
+  ['单箱规格为0.1方，15公斤，共30箱。','30','',''],
+  ['每箱重量10至12公斤，整票总体积3方，总重300至400公斤。','','3',''],
+  ['每箱重10公斤，整票总重400公斤或500公斤，总体积3方。','','3',''],
+  ['30箱，体积0.1方、毛重10kg，以上为每箱数据。','30','',''],
+  ['单箱体积0.1方但整票毛重400公斤。','','','400'],
+  ['单箱体积待核且总重400公斤，总毛重500公斤。','','',''],
+  ['单箱0.1方 总毛重400公斤，总毛重500公斤。','','',''],
+  ['总毛重400公斤，每件总体积0.1方。','','','400'],
+ ];
+ for(const [original,boxes,volume,weight] of examples){
+  const result=extract(original);
+  assert.deepEqual([result.fields.boxes,result.fields.volume,result.fields.weight],[boxes,volume,weight],original);
+ }
+});

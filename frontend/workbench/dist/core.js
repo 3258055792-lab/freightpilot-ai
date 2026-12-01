@@ -6,10 +6,60 @@ export const validBoxes=value=>typeof value==='string'&&/^\d+$/.test(value.trim(
 function partialQuantity(prefix){
  return /(?:[0-9]\s*[,，~～至到]|[0-9]\s+|[0-9][eE]|[.．/／⁄×*^+＋\-−])\s*$/.test(prefix);
 }
+const totalLabel={
+ weight:/(?:总毛重|总重量|总重|整票(?:毛重|重量))\s*(?:为|是|[:：])?\s*$/,
+ volume:/(?:总体积|整票体积|总方数)\s*(?:为|是|[:：])?\s*$/,
+ boxes:/(?:总箱数|共计|合计|总计|一共|共)\s*(?:为|是|[:：])?\s*$/,
+ days:/(?:运输时效|时效|交期)\s*(?:为|是|[:：])?\s*$/,
+};
+const unitLabel=/(?:每箱|单箱|每件|单件|[/／]\s*[箱件])/;
+const clauseBoundary=/[，,、；;。！？!?\n]|(?:但是|但|且|而|另外)(?=整票|总重|总毛重|总体积|合计|共计)/;
+function quantityScope(text,match,field){
+ const firstUnit=unitLabel.exec(text);
+ if(!firstUnit)return 'plain';
+ const prefix=text.slice(0,match.index);
+ const before=prefix.split(clauseBoundary).at(-1);
+ const after=text.slice(match.index+match[0].length).split(clauseBoundary,1)[0];
+ const total=totalLabel[field].exec(before);
+ if(/^\s*[（(]?\s*(?:[/／]\s*[箱件]|每箱|每件|单箱|单件)/.test(after))return 'unit';
+ if(unitLabel.test(before)){
+  if(total&&!/(?:每[箱件]|单[箱件])(?:的)?\s*$/.test(before.slice(0,total.index)))return 'uncertain';
+  return /[0-9]/.test(before.split(unitLabel).at(-1))?'uncertain':'unit';
+ }
+ if(unitLabel.test(after))return 'uncertain';
+ if(total)return 'total';
+ // Keep a separately stated carton count. Bare dimensions can describe a single item.
+ if(field==='boxes'&&match.index<firstUnit.index)return 'plain';
+ return 'uncertain';
+}
 export function extract(text){
  const f=emptyFields(), evidence={};
  const patterns={country:/(?:目的国|国家)\s*[:：]\s*([^\n，,；;]+)/,goods:/(?:货物名称|货名)\s*[:：]\s*([^\n，,；;]+)/,category:/货物类别\s*[:：]\s*(普货|敏感货|危险品|待核验)/,volume:/(\d+(?:\.\d+)?)\s*(?:m³|m3|立方米|CBM|方)/i,weight:/(\d+(?:\.\d+)?)\s*(?:kg|公斤|千克)/i,boxes:/([+＋\-−]?\s*(?:[.．]\d+|\d+)(?:(?:[.,，．/／⁄~～至到×*^]|[eE]\s*[+＋\-−]?)\s*\d+)*)\s*(?:箱|cartons)/i,days:/(\d+)\s*天/,delivery:/派送需求\s*[:：]\s*(到门|自提)/,customs:/清关需求\s*[:：]\s*(代理清关|自行清关)/,tax:/税费需求\s*[:：]\s*(DDP|DAP|双清包税|待核验)/i};
- for(const[k,re]of Object.entries(patterns)){const matches=[...text.matchAll(new RegExp(re.source,re.flags+'g'))];if(matches.length===1){const m=matches[0],numeric=['weight','volume','boxes','days'].includes(k),ambiguous=numeric&&(partialQuantity(text.slice(0,m.index))||/每箱|单箱|每件|单件/.test(text));if(k==='boxes'&&(!validBoxes(m[1])||/[A-Za-z0-9/／⁄.^+＋\-−]\s*$/.test(text.slice(0,m.index)))){evidence[k]='无效箱数，须人工确认正整数：'+text}else if(ambiguous){evidence[k]='数量范围、分隔符或单件数据，须人工确认总量：'+text}else{f[k]=m[1].trim();evidence[k]=m[0]}}else if(matches.length>1){evidence[k]='多处数值或描述，需要人工确认：'+(k==='boxes'?text:matches.map(m=>m[0]).join(' / '))}}
+ for(const [key, pattern] of Object.entries(patterns)){
+  const matches=[...text.matchAll(new RegExp(pattern.source,pattern.flags+'g'))];
+  if(!matches.length)continue;
+  const numeric=Object.hasOwn(totalLabel,key);
+  const scoped=matches.map(match=>({match,scope:numeric?quantityScope(text,match,key):'plain'}));
+  let selected=scoped[0];
+  if(scoped.length>1){
+   const candidates=scoped.filter(item=>item.scope!=='unit');
+   if(candidates.length!==1||candidates[0].scope!=='total'){
+    evidence[key]='多处数值或描述，需要人工确认：'+(key==='boxes'?text:matches.map(m=>m[0]).join(' / '));
+    continue;
+   }
+   selected=candidates[0];
+  }
+  const {match,scope}=selected;
+  const prefix=text.slice(0,match.index);
+  if(key==='boxes'&&(!validBoxes(match[1])||/[A-Za-z0-9/／⁄.^+＋\-−]\s*$/.test(prefix))){
+   evidence[key]='无效箱数，须人工确认正整数：'+text;
+  }else if(numeric&&(scope==='unit'||scope==='uncertain'||partialQuantity(prefix))){
+   evidence[key]='数量范围、分隔符或单件数据，须人工确认总量：'+text;
+  }else{
+   f[key]=match[1].trim();
+   evidence[key]=match[0];
+  }
+ }
  return {fields:f,evidence};
 }
 export function missing(f){return Object.keys(FIELDS).filter(k=>!String(f[k]??'').trim() || f[k]==='待核验' || ['volume','weight','boxes','days'].includes(k)&&(!Number.isFinite(+f[k])||+f[k]<=0) || k==='boxes'&&!validBoxes(f[k]));}
