@@ -99,7 +99,8 @@ const localDrafts=()=>!!document.querySelector('meta[name=local-inquiries]');
 function savedTransport(c,text){
  const input=c.serverDraft?.input;
  if(sameInquiry(input?.inquiry_text,text))return input.transport_mode||'';
- return sameInquiry(c.intake?.inquiry_text,text)?c.intake.mode||'':'';
+ if(sameInquiry(c.intake?.inquiry_text,text))return c.intake.mode||'';
+ return sameInquiry(c.copiedTransport?.text,text)?c.copiedTransport.mode:'';
 }
 function selectedTransport(c,text){
  const picker=$('#draft-mode');
@@ -119,23 +120,66 @@ function recordKey(value){
   return Object.fromEntries(Object.keys(part).sort().map(name=>[name,part[name]]));
  });
 }
+const draftFields={goods:'product_name',volume:'volume_cbm',weight:'weight_kg',country:'destination_country'};
+function matchesDraftInput(form,input){
+ return Object.entries(draftFields).every(([field,key])=>String(form?.fields?.[field]??'')===String(input[key]??''));
+}
+function snapshotForm(c){
+ return {text:c.text,fields:{...c.fields},evidence:{...c.evidence}};
+}
+function formFromDraft(draft,form){
+ const input=draft.input;
+ const fields=Object.fromEntries(Object.keys(FIELDS).map(field=>[field,form?.fields?.[field]??'']));
+ const text=input.inquiry_text??(matchesDraftInput(form,input)?form?.text??'':'');
+ const evidence=sameInquiry(text,form?.text)?{...form.evidence}:{};
+ for(const [field,key] of Object.entries(draftFields)){
+  const value=String(input[key]??'');
+  if(fields[field]!==value)delete evidence[field];
+  fields[field]=value;
+ }
+ return {text,fields,evidence};
+}
+function rememberLegacyForm(c){
+ const matches=(c.archivedDrafts||[]).filter(({draft})=>matchesDraftInput(c,draft.input) &&
+  (draft.input.inquiry_text===undefined || sameInquiry(draft.input.inquiry_text,c.text)));
+ if(matches.length===1 && !matches[0].form)matches[0].form=snapshotForm(c);
+}
+function syncRestoredForm(c,draft){
+ if(c.locked || !c.archivedDrafts?.length || !draft?.input)return;
+ rememberLegacyForm(c);
+ const next=formFromDraft(draft,c);
+ const changed=!sameInquiry(c.text,next.text) || !matchesDraftInput(c,draft.input);
+ if(changed){
+  Object.assign(c,next);
+  c.version++;c.classification='候选分类';c.selected='';
+  delete c.baseSelectionVersion;delete c.copiedTransport;delete c.intake;
+  log(c,'同步服务端草稿','工作台','采用后端 v'+draft.version+' 的原文和报价字段，其他浏览器字段请重新核对');
+ }else if(c.intake && draft.input.transport_mode!==undefined && c.intake.mode!==draft.input.transport_mode)delete c.intake;
+}
 function archiveDraft(c,draft,source){
  if(!draft?.input)return;
  const archives=c.archivedDrafts??=[];
  const encoded=recordKey(draft);
- if(!archives.some(entry=>recordKey(entry.draft)===encoded))archives.push({source,draft});
+ const existing=archives.find(entry=>recordKey(entry.draft)===encoded);
+ if(!existing)archives.push({source,draft,form:snapshotForm(c)});
+ else if(!existing.form)existing.form=snapshotForm(c);
 }
 async function draftCall(c,action,body={}){
+ const previous=c.serverDraft;
  const response=await fetch('/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({case:c.id,action,body})});
  const result=await response.json();
  if(!response.ok)throw Error(result.error || '草稿服务暂不可用');
- if(action==='read' && current()!==c)throw Error('案例已切换，请重新读取草稿');
+ if(action==='read'){
+  if(current()!==c || c.serverDraft!==previous)throw Error('案例已切换或更新，请重新读取草稿');
+  assertSavedInputs(c);
+ }
  if(action==='read' && !result.input && c.serverDraft?.input)archiveDraft(c,c.serverDraft,'本机上次读取的后端记录');
  if(action==='read' && result.input && !c.serverDraft?.input && c.archivedDrafts?.length && c.baseSelectionVersion===result.version){
   const sameEstimate=c.archivedDrafts.some(({draft})=>draft.version===result.version && draft.rate_source===result.rate_source &&
    draft.quote && result.quote && recordKey(draft.input)===recordKey(result.input) && recordKey(draft.quote)===recordKey(result.quote));
   if(!sameEstimate)delete c.baseSelectionVersion;
  }
+ if(action==='read')syncRestoredForm(c,result);
  c.serverDraft=result;
 }
 function quoteHistoryLines(draft){
@@ -241,6 +285,7 @@ function archiveReport(c){
   parts.push('', '归档来源：'+entry.source);
   try{parts.push(backendReport(c,entry.draft));}
   catch{parts.push('旧版草稿原始记录：',JSON.stringify(entry.draft,null,2));}
+  if(entry.draft.input.inquiry_text===undefined && entry.form?.text)parts.push('同案浏览器记录的客户原文（旧版后端未绑定）：'+entry.form.text);
  }
  return parts.join('\n');
 }
@@ -268,12 +313,44 @@ function reportTypes(c){
  if(c.previousTrials?.length)types.push('货运方案对比');
  return types;
 }
+function showReport(c,type){
+ $('#report').value=report(c,type);
+ const picker=$('#archive-copy-picker');
+ if(picker)picker.hidden=type!==archiveReportType;
+}
+function copySourceCase(c){
+ const type=view==='export'?$('#report-type')?.value:null;
+ let draft,form=c,source;
+ if(type===archiveReportType){
+  rememberLegacyForm(c);
+  const archives=c.archivedDrafts;
+  const selected=archives.length===1?'0':$('#archive-copy-version')?.value;
+  if(!/^\d+$/.test(selected??'') || !archives[Number(selected)])throw Error('请选择要复制的归档版本');
+  const entry=archives[Number(selected)];
+  draft=entry.draft;form=entry.form;source=entry.source+'（只读归档）';
+ }else if(type===liveReportType){
+  draft=c.serverDraft;
+  if(!draft?.input)throw Error('请重新读取要复制的服务端版本');
+  source='当前后端';
+ }
+ const copy=cloneCase(c);
+ if(draft){
+  Object.assign(copy,formFromDraft(draft,form));
+  if(draft.input.transport_mode)copy.copiedTransport={text:copy.text,mode:draft.input.transport_mode};
+  log(copy,'复制资料来源','工作台',source+' v'+draft.version+' · '+c.id);
+ }else{
+  const mode=savedTransport(c,c.text);
+  if(mode)copy.copiedTransport={text:copy.text,mode};
+ }
+ return copy;
+}
 function exportPage(){
  const c=current();
  const title=heading('让过程可复盘，让成果可展示。','从当前案例生成报价说明、流程复盘或参赛材料。保留来源与真实状态。',btn('返回当前案例','detail'));
  if(!c)return title+'<div class="empty">请先选择一个案例。</div>';
  const types=reportTypes(c);
- return title+card('材料类型',`<div class="actions"><select id="report-type" style="width:auto">${types.map(x=>`<option>${x}</option>`).join('')}</select>${btn('复制文字','copy-report',true)}${btn('下载 Markdown','download-report')}${btn('打印 / PDF','print')}${btn('复制案例','clone')}</div><textarea id="report" class="spaced" style="min-height:460px" readonly>${esc(report(c,types[0]))}</textarea>`)+card('数据备份与迁移',`<p>浏览器备份包含案例、规则、快照和本地记录。后端草稿以只读归档保留，当前服务的审批状态需重新读取。</p><div class="actions spaced">${btn('下载完整备份','backup')}${restoreControls()}</div>`);
+ const chooser=c.archivedDrafts?.length>1?`<span id="archive-copy-picker" ${types[0]===archiveReportType?'':'hidden'}><label>复制哪份归档<select id="archive-copy-version"><option value="">选择归档记录</option>${c.archivedDrafts.map(({draft,source},i)=>`<option value="${i}">${i+1} · v${esc(draft.version)} · ${esc(source)}</option>`).join('')}</select></label></span>`:'';
+ return title+card('材料类型',`<div class="actions"><select id="report-type" style="width:auto">${types.map(x=>`<option>${x}</option>`).join('')}</select>${btn('复制文字','copy-report',true)}${btn('下载 Markdown','download-report')}${btn('打印 / PDF','print')}${chooser}${btn('按所选材料复制案例','clone')}</div><textarea id="report" class="spaced" style="min-height:460px" readonly>${esc(report(c,types[0]))}</textarea>`)+card('数据备份与迁移',`<p>浏览器备份包含案例、规则、快照和本地记录。后端草稿以只读归档保留，当前服务的审批状态需重新读取。</p><div class="actions spaced">${btn('下载完整备份','backup')}${restoreControls()}</div>`);
 }
 function render(){const nav=[['overview','◫','工作台概览'],['cases','▤','询价与案例'],['sources','▦','报价来源库'],['orders','⇢','订单与物流'],['demo','▷','比赛演示']];$('#app').innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-icon">↗</div><div><strong>FreightPilot</strong><small>AGENT WORKSPACE</small></div></div><div class="nav-label">WORKSPACE</div><nav class="nav">${nav.map(([id,icon,t])=>`<button data-nav="${id}" class="${view===id||view==='detail'&&id==='cases'?'active':''}"><span>${icon}</span>${t}</button>`).join('')}<a href="fx.html"><span>⇄</span>参考汇率换算</a></nav><div class="sidebar-foot"><span class="dot"></span>本机工作台<br>可解释 · 可追溯 · 人工可控<div style="margin-top:14px;color:#7e9d88">VERSION 1.0 / DEMO READY</div></div></aside><main class="main"><header class="topbar"><div>工作空间 <span style="margin:0 12px;color:#bdc7bc">/</span> <b>${nav.find(x=>x[0]===view)?.[2]||'案例详情'}</b></div><div class="top-actions"><span class="pill">仅本地存储 · 未连接实盘</span><span>${esc(state.actor)}</span><div class="avatar">FP</div></div></header><div class="content">${({overview, cases:caseList,detail:caseDetail,sources,orders:orderPage,demo:demoPage,export:exportPage}[view]||overview)()}<footer class="footer"><span>FREIGHTPILOT · 货代 Agent 参赛与报价工作台</span><span>所有自动化，都有清晰的人类控制点。</span></footer></div></main></div>`;bind();}
 async function sha(bytes){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -336,13 +413,14 @@ async function action(a){const c=current();if(a==='request'||a==='confirm-class'
   try{await refreshReport(c);}
   catch(error){
    if(current()!==c || c?.serverDraft?.input || !c?.archivedDrafts?.length)throw error;
+   assertSavedInputs(c);
    toast('当前后端暂不可用，显示只读归档');
   }
   view=a;break;
  case 'export-archive':{
   assertSavedInputs(c);
   view='export';render();
-  $('#report-type').value=archiveReportType;$('#report').value=archiveReport(c);return;
+  $('#report-type').value=archiveReportType;showReport(c,archiveReportType);return;
  }
  case 'cancel-restore':pendingRestore=null;restoreSelection++;render();return;
  case 'confirm-restore':{
@@ -372,7 +450,7 @@ async function action(a){const c=current();if(a==='request'||a==='confirm-class'
  case 'request':requestApproval(c,state.rules,state.actor);break;
  case 'approve':decide(c,true,state.actor);break;
  case 'reject':decide(c,false,state.actor);break;
- case 'clone':{if(!c)throw Error('请先选择案例');const n=cloneCase(c);n.demo=c.demo;state.cases.unshift(n);active=n.id;view='detail';break;}
+ case 'clone':{if(!c)throw Error('请先选择案例');assertSavedInputs(c);const n=copySourceCase(c);n.demo=c.demo;state.cases.unshift(n);active=n.id;view='detail';break;}
  case 'place-order':placeOrder(c,state.actor,$('#customer-confirmed').checked);break;
  case 'add-event':addEvent(c,{node:$('#event-node').value,location:$('#event-location').value.trim(),note:$('#event-note').value.trim(),exception:$('#event-exception').checked},state.actor);break;
  case 'resolve-exception':c.exception='无异常';log(c,'人工确认异常已解决',state.actor);break;
@@ -410,7 +488,7 @@ function bind(){
   document.querySelectorAll('[name="channel"]').forEach(r=>r.checked=r.value===(wasBase?baseChannel:c.selected));
   toast(error.message);
  }
-});document.querySelectorAll('[data-demo]').forEach(e=>e.onclick=()=>{demoStep=+e.dataset.demo;render()});if($('#actor'))$('#actor').onchange=e=>{state.actor=e.target.value.trim()||'本机操作员';persist()};if($('#active-case'))$('#active-case').onchange=e=>{active=e.target.value;render()};if($('#report-type'))$('#report-type').onchange=e=>$('#report').value=report(current(),e.target.value);if($('#fields-form'))$('#fields-form').onsubmit=e=>e.preventDefault();
+});document.querySelectorAll('[data-demo]').forEach(e=>e.onclick=()=>{demoStep=+e.dataset.demo;render()});if($('#actor'))$('#actor').onchange=e=>{state.actor=e.target.value.trim()||'本机操作员';persist()};if($('#active-case'))$('#active-case').onchange=e=>{active=e.target.value;render()};if($('#report-type'))$('#report-type').onchange=e=>showReport(current(),e.target.value);if($('#fields-form'))$('#fields-form').onsubmit=e=>e.preventDefault();
  if($('#hash-file'))$('#hash-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;$('#file-hash').textContent=`${f.name} · SHA-256：${await sha(await f.arrayBuffer())}`}catch(err){toast(err.message)}};
  if($('#import-rules'))$('#import-rules').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>5*1024*1024)throw Error('规则文件上限 5 MB');const bytes=await f.arrayBuffer(),d=JSON.parse(new TextDecoder().decode(bytes));if(!Array.isArray(d.rules)||!d.rules.length||d.rules.length>1000)throw Error('需要 1–1000 条 rules');const hash=await sha(bytes);const rules=d.rules.map(r=>({...validateRule(r),file:f.name,sha:hash,verified:false,demo:false,verifiedBy:null}));if(rules.some(r=>!r.originalFile||!/^[a-f0-9]{64}$/i.test(r.originalSha||'')))throw Error('真实规则须填写原文件名 originalFile 和64位 originalSha');const ids=new Set(state.rules.map(r=>r.id+'@'+r.version));for(const r of rules){const id=r.id+'@'+r.version;if(ids.has(id))throw Error('规则 ID 与版本重复，请更新版本后导入');ids.add(id)}state.rules.push(...rules);persist();render();toast('已导入，待逐条人工核验')}catch(err){toast('导入失败：'+err.message)}};
  document.querySelectorAll('[data-verify]').forEach(e=>e.onclick=()=>{const r=state.rules[+e.dataset.verify];if(!confirm('请确认已核对原文件 SHA、单元格、计价规则、服务范围和附加费。此操作只记录本机人工核验。'))return;r.verified=true;r.verifiedBy=state.actor;r.verifiedAt=new Date().toISOString();persist();render()});
@@ -435,6 +513,7 @@ async function readBackup(event){
     archiveDraft(c,c.serverDraft,'导入的浏览器备份');
     delete c.serverDraft;
    }
+   if(c.archivedDrafts?.length)rememberLegacyForm(c);
   }
   if(selection!==restoreSelection || view!==originView)return;
   pendingRestore={name:file.name,data};render();
@@ -442,4 +521,6 @@ async function readBackup(event){
   if(selection===restoreSelection && view===originView){render();toast('恢复失败：'+error.message);}
  }
 }
+// Earlier restored sessions may already cache a newer backend revision beside an older form.
+for(const c of state.cases)syncRestoredForm(c,c.serverDraft);
 render();

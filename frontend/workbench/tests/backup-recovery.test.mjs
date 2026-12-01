@@ -173,3 +173,88 @@ test('opening a restored report preserves unsaved inquiry edits and never labels
   assert.deepEqual(ui.requests,[]);
  }
 });
+
+test('restoring v2 against v5 fills the editable form from v5 and copies exactly the selected report',async()=>{
+ const c=backendCase();
+ c.text='海运到巴西，3 方，400 公斤。';c.fields.boxes='20';c.baseSelectionVersion=2;
+ c.evidence={country:'旧证据',boxes:'旧原文 20 箱'};c.classification='已确认';
+ c.intake={inquiry_text:c.text,mode:'海运',status:'旧识别'};
+ const historical={...c.serverDraft,version:2,approval:{...c.serverDraft.approval,case:{id:c.id,version:2}}};
+ c.serverDraft=historical;
+ const live={...historical,version:5,quote:null,approval:null,input:{...historical.input,
+  volume_cbm:'5',weight_kg:'560',destination_country:'德国',transport_mode:'空运',inquiry_text:'改走德国空运，5 方、560 公斤。'}};
+ const store={},ui=page(store,request=>{
+  if(request.action==='save')assert.deepEqual(request.body.input,live.input);
+  return live;
+ });
+ await ui.select(backup([c]));await ui.action('confirm-restore');await ui.action('detail');await ui.action('draft-read');
+ const current=ui.state().cases[0];
+ assert.deepEqual([current.text,current.fields.country,current.fields.volume,current.fields.weight,current.fields.boxes],
+  [live.input.inquiry_text,'德国','5','560','20']);
+ assert.deepEqual(current.evidence,{});assert.equal(current.intake,undefined);assert.equal(current.classification,'候选分类');
+ assert.deepEqual(current.archivedDrafts[0].draft,historical);assert.equal(current.archivedDrafts[0].form.text,c.text);
+ ui.run("$('#draft-source').value='A'");await ui.action('save-fields');
+ await ui.action('export');ui.run("$('#report-type').value=liveReportType");await ui.action('clone');
+ const latestCopy=ui.state().cases[0];
+ assert.equal(latestCopy.text,live.input.inquiry_text);assert.equal(latestCopy.fields.country,'德国');
+ assert.equal(latestCopy.copiedTransport.mode,'空运');assert.equal(latestCopy.serverDraft,undefined);
+ assert.equal(latestCopy.archivedDrafts,undefined);assert.equal(latestCopy.approval,'未申请');
+ assert.match(latestCopy.logs.at(-1).details,/当前后端 v5/);
+ ui.run('active='+JSON.stringify(c.id));await ui.action('detail');await ui.action('export-archive');await ui.action('clone');
+ const oldCopy=ui.state().cases[0];
+ assert.deepEqual([oldCopy.text,oldCopy.fields.country,oldCopy.fields.volume],[c.text,'巴西','3']);
+ assert.equal(oldCopy.approval,'未申请');assert.equal(oldCopy.serverDraft,undefined);
+ assert.match(oldCopy.logs.at(-1).details,/导入的浏览器备份（只读归档） v2/);
+});
+test('a read completing after an operator edit preserves that edit on the current form',async()=>{
+ const c=backendCase();let finish,started;
+ const readStarted=new Promise(resolve=>{started=resolve;});
+ const ui=page({},()=>{started();return new Promise(resolve=>{finish=resolve;});});
+ await ui.select(backup([c]));await ui.action('confirm-restore');await ui.action('detail');
+ const reading=ui.action('export');await readStarted;
+ ui.run("$('#inquiry').value='录入中的新客户原文'");
+ finish({...c.serverDraft,version:5,input:{...c.serverDraft.input,inquiry_text:'另一台已保存的原文'}});
+ await assert.rejects(reading,/未保存修改/);
+ assert.equal(ui.run('view'),'detail');assert.equal(ui.run("$('#inquiry').value"),'录入中的新客户原文');
+ assert.equal(ui.state().cases[0].serverDraft,undefined);
+});
+test('multiple archives require an explicit copy source and older archives never borrow a newer raw inquiry',async()=>{
+ const c=backendCase();c.text='另一个版本的客户原文';
+ const first={...c.serverDraft,version:2,input:{...c.serverDraft.input,destination_country:'德国'}};
+ const second={...c.serverDraft,version:3,input:{...c.serverDraft.input,destination_country:'墨西哥',inquiry_text:'发往墨西哥',transport_mode:'空运'}};
+ c.archivedDrafts=[{source:'旧备份 A',draft:first},{source:'旧备份 B',draft:second}];delete c.serverDraft;
+ const ui=page({});await ui.select(backup([c]));await ui.action('confirm-restore');await ui.action('export-archive');
+ await assert.rejects(ui.action('clone'),/请选择要复制的归档版本/);
+ ui.run("$('#archive-copy-version').value='0'");await ui.action('clone');
+ assert.equal(ui.state().cases[0].text,'');assert.equal(ui.state().cases[0].fields.country,'德国');
+ ui.run('active='+JSON.stringify(c.id));await ui.action('detail');await ui.action('export-archive');
+ ui.run("$('#archive-copy-version').value='1'");await ui.action('clone');
+ const copy=ui.state().cases[0];assert.equal(copy.text,'发往墨西哥');assert.equal(copy.fields.country,'墨西哥');assert.equal(copy.copiedTransport.mode,'空运');
+});
+test('a locked browser snapshot keeps its own fields when refreshing an archived backend case',async()=>{
+ const c=backendCase(),old=c.serverDraft;
+ c.text='旧合成海运原文';c.archivedDrafts=[{source:'早期归档',draft:old}];delete c.serverDraft;
+ c.fields={...c.fields,category:'普货',country:'德国',delivery:'到门',customs:'代理清关',tax:'DAP',boxes:'20',days:'40'};
+ c.selected='海运';core.confirmClassification(c,'合成操作员');core.requestApproval(c,rules,'合成操作员');core.decide(c,true,'合成操作员');
+ const snapshot=structuredClone(c.snapshot);
+ const live={...old,version:5,input:{...old.input,destination_country:'巴西',inquiry_text:'后端新原文',transport_mode:'海运'}};
+ const ui=page({},()=>live);await ui.select(backup([c]));await ui.action('confirm-restore');await ui.action('export');
+ const stored=ui.state().cases[0];assert.equal(stored.text,c.text);assert.equal(stored.fields.country,'德国');
+ assert.deepEqual(stored.snapshot,snapshot);assert.equal(stored.locked,true);assert.equal(stored.serverDraft.version,5);
+});
+test('opening an earlier restored session repairs its stale cached form before a direct save',async()=>{
+ const c=backendCase(),earlier=structuredClone(c.serverDraft);
+ c.text='旧版浏览器原文';c.archivedDrafts=[{source:'早期归档',draft:earlier}];
+ const live={...earlier,version:5,input:{...earlier.input,destination_country:'德国',weight_kg:'560',volume_cbm:'5',
+  inquiry_text:'已改为德国空运',transport_mode:'空运'},quote:null,approval:null};
+ c.serverDraft=live;const store={value:JSON.stringify(backup([c]))};
+ const ui=page(store,request=>{
+  assert.equal(request.action,'save');assert.deepEqual(request.body.input,live.input);
+  assert.equal(request.body.expected_version,5);return live;
+ });
+ assert.equal(ui.state().cases[0].archivedDrafts[0].form.text,c.text);
+ await ui.action('detail');ui.run("$('#draft-source').value='A'");await ui.action('save-fields');
+ const persisted=page(store).state().cases[0];
+ assert.equal(persisted.text,live.input.inquiry_text);assert.equal(persisted.serverDraft.version,5);
+ assert.equal(persisted.archivedDrafts[0].form.text,c.text);
+});
