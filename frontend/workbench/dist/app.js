@@ -360,6 +360,9 @@ function fieldsFromForm(){return Object.fromEntries(new FormData($('#fields-form
 function assertSavedInputs(c){
  if(!c||c.locked||!$('#fields-form'))return;
  const fields=fieldsFromForm();
+ const source=$('#draft-source');
+ const savedSource=['A','B'].includes(c.serverDraft?.rate_source)?c.serverDraft.rate_source:'';
+ if(typeof source?.value==='string' && source.value!==savedSource)throw Error('请先保存所选运价表');
  const pick=$('#draft-mode');
  if(sameInquiry(pick?.confirmedText,c.text) && pick.value!==savedTransport(c,c.text))throw Error('请先保存所选运输方式');
  if(Object.keys(FIELDS).some(k=>String(fields[k]??'')!==String(c.fields[k]??''))||$('#case-name').value!==c.name||!sameInquiry($('#inquiry').value,c.text))throw Error('存在未保存修改，请先保存人工修改，再重新确认分类；尚未申请审批');

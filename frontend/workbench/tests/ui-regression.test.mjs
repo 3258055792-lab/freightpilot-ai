@@ -288,3 +288,27 @@ test('textarea newline conversion retains the saved route and exact historical s
   await context.run('draft-request');
  }
 });
+
+test('uncommitted A/B source changes survive reads and cannot export the saved rate',async()=>{
+ const {context,nodes}=harness(), c=context.getCase();
+ c.serverDraft={version:2,rate_source:'A',input:{inquiry_text:c.text,transport_mode:'海运'}};
+ nodes['meta[name=local-inquiries]']={};
+ const picker=nodes['#draft-source']={value:'B'};
+ let reads=0;
+ context.fetch=async()=>{reads++;return {ok:true,json:async()=>c.serverDraft}};
+ for(const action of ['export','draft-read','clone','draft-review']){
+  await assert.rejects(context.run(action),/保存所选运价表/,action);
+  assert.equal(picker.value,'B');
+  assert.equal(c.serverDraft.rate_source,'A');
+  assert.equal(context.getCase().id,c.id);
+ }
+ assert.equal(reads,0);
+
+ // A second click while the first read is pending must preserve the new selection too.
+ picker.value='A';
+ context.fetch=async()=>{reads++;picker.value='B';return {ok:true,json:async()=>({...c.serverDraft,version:3})}};
+ await assert.rejects(context.run('export'),/保存所选运价表/);
+ assert.equal(reads,1);
+ assert.equal(picker.value,'B');
+ assert.equal(c.serverDraft.version,2);
+});
