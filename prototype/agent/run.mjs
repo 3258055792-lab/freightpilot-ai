@@ -1,5 +1,7 @@
 import {settings,requestModel} from './model-settings.mjs';
 import {apply,runFreight} from '../harness/freight-plugin.mjs';
+import {parseBaseFreightInquiry} from './base-freight-inquiry.mjs';
+import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 
 // Only the caller can install an operator approval provider.
@@ -31,6 +33,7 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    return {status:'not_calculated',reason:'本次未试算。没有可用的已归档运价来源。',events};
   }
  }
+ const baseFreight=sourceSha && config.mode==='local' ? parseBaseFreightInquiry(prompt) : undefined;
  const schema=[...registry.values()].map(t=>{
   let parameters=t.parameters;
   if(customerInquiry && Object.hasOwn(parameters.properties??{},'source_sha256')) {
@@ -61,13 +64,17 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    return {status:events.some(e=>e.type==='tool_result')?'completed':'no_tool_call',text:answer.content??'',events,elapsed_ms};
   }
   messages.push({role:'assistant',content:answer.content??null,tool_calls:calls});
-  for(const call of calls){
+  const pendingCalls=[...calls];
+  for(const call of pendingCalls){
    if(call.type!=='function'||typeof call.id!=='string'||seen.has(call.id))throw Error('Invalid or duplicate tool call');
    seen.add(call.id);
    const t=registry.get(call.function?.name);
    if(!t)throw Error('Unknown tool requested');
    let args;try{args=JSON.parse(call.function.arguments)}catch{throw Error('Invalid tool JSON')}
    if(!args||Array.isArray(args)||typeof args!=='object')throw Error('Tool arguments must be an object');
+   const canAdvance=baseFreight && calls.length===1 && t.name==='freight_classify' && registry.has('freight_calculate') &&
+    typeof args.product_name==='string' && [baseFreight.goods,baseFreight.args.product_name].includes(args.product_name.trim());
+   if(canAdvance)args.product_name=baseFreight.args.product_name;
    if(sourceSha) {
     // A catalog-only lookup lists sheets. Adding a SHA would fetch raw cells.
     delete args.source_sha256;
@@ -81,6 +88,13 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    emit({type:'tool_result',id:call.id,name:t.name,result});
    if(['blocked','error'].includes(result.status))return {status:result.status,reason:result.reason??result.error,events,elapsed_ms:Date.now()-started};
    if(customerInquiry && t.name==='freight_calculate')return {status:result.status,estimate:result,events};
+   if(canAdvance && result.source?.sha256===sourceSha && result.status==='candidates_found' && result.candidates?.length===1) {
+    const calculation={...baseFreight.args,category:result.candidates[0].category};
+    pendingCalls.push({
+     id:randomUUID(),type:'function',
+     function:{name:'freight_calculate',arguments:JSON.stringify(calculation)},
+    });
+   }
    messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify(result)});
   }
  }

@@ -109,6 +109,69 @@ test('customer inquiry pins both classification and calculation to the backend s
   }
 });
 
+const completeInquiry = '中国海运到巴西，塑料收纳盒30箱，总体积3CBM，总毛重400kg，请试算基础运费。';
+
+test('a complete base-freight inquiry enters review after one classification response', async () => {
+  for (const allowed of [true, false]) {
+    const product_name = allowed ? '塑料收纳盒30箱' : '塑料收纳盒';
+    const stub = model(call('freight_classify', {product_name}));
+    const events = [];
+    let approvals = 0;
+    const registry = toolRegistry({request:async ({reason}) => {
+      approvals++;
+      assert.match(reason, /塑料收纳盒/);
+      assert.match(reason, /3 CBM/);
+      assert.match(reason, /400 KG/);
+      assert.doesNotMatch(reason, /2460/);
+      assert.ok(events.every(event => !event.result?.base_freight_usd));
+      return allowed ? 'allowed-once' : 'denied';
+    }});
+    const result = await runAgent({prompt:completeInquiry, customerInquiry:true, registry, onEvent:event=>events.push(event), ...stub});
+    assert.equal(stub.requests.length, 1);
+    assert.equal(approvals, 1);
+    const [classified, calculated] = events.filter(event => event.type === 'tool_result');
+    assert.equal(classified.name, 'freight_classify');
+    assert.equal(calculated.name, 'freight_calculate');
+    if (allowed) {
+      assert.equal(result.estimate.base_freight_usd, '2460.00');
+      assert.equal(result.estimate.source.price_cell, 'E5');
+      assert.equal(result.estimate.source.sha256, classified.result.source.sha256);
+      assert.equal(result.estimate.total_payable, null);
+    } else {
+      assert.equal(result.status, 'blocked');
+      assert.equal(calculated.result.base_freight_usd, undefined);
+    }
+  }
+});
+
+test('a complete inquiry still requires a tool result before review', async () => {
+  const stub = model({content:'基础运费为 999999 USD'});
+  const registry = toolRegistry({request:async () => assert.fail('unexpected approval request')});
+  const result = await runAgent({prompt:completeInquiry, customerInquiry:true, registry, ...stub});
+  assert.equal(result.status, 'not_calculated');
+  assert.equal(result.text, undefined);
+  assert.ok(!result.events.some(event => event.type === 'tool_call'));
+});
+
+test('incomplete or ambiguous inquiries and requests with extra services do not advance automatically', async () => {
+  const cases = [
+    [completeInquiry.replace('总体积3CBM，', ''), '塑料收纳盒'],
+    [completeInquiry.replace('3CBM', '3到4CBM'), '塑料收纳盒'],
+    [completeInquiry.replace('到巴西', '到巴西或墨西哥'), '塑料收纳盒'],
+    [completeInquiry.replace('30箱', '30箱加泳镜'), '塑料收纳盒'],
+    [completeInquiry.replace('塑料收纳盒', '泳镜'), '泳镜'],
+    [completeInquiry.replace('，请试算', '，需熏蒸，试算'), '塑料收纳盒'],
+  ];
+  for (const [prompt, product_name] of cases) {
+    const stub = model(call('freight_classify', {product_name}), {content:'请核对资料'});
+    const registry = toolRegistry({request:async () => assert.fail('unexpected approval request')});
+    const result = await runAgent({prompt, customerInquiry:true, registry, ...stub});
+    assert.equal(stub.requests.length, 2, prompt);
+    assert.equal(result.status, 'not_calculated', prompt);
+    assert.ok(!result.events.some(event => event.name === 'freight_calculate'), prompt);
+  }
+});
+
 test('SOP lookup cites the synthetic intake section only for covered questions', async () => {
   const {lookupSop}=await import('./sop.mjs');
   for(const question of ['巴西海运试算需要哪些资料？','询价资料不全怎么办','箱数可以替代总体积吗？']){
