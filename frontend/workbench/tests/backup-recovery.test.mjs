@@ -19,7 +19,7 @@ function backendCase(){
   approval:{case:{id:c.id,version:3},scope:'internal_quote_review',state:'APPROVED',approval_id:'archive-review-3'}};
  return c;
 }
-function page(store={},readDraft){
+function page(store={},readDraft,locks){
  let html='',fields={};
  const appNode={set innerHTML(value){html=value;fields={};}};
  const toast={style:{}};
@@ -41,7 +41,7 @@ function page(store={},readDraft){
   },
   querySelectorAll(){return [];},
  };
- const context=vm.createContext({...core,document,FormData:class {constructor(form){return Object.entries(form.values);}},window:{},clearTimeout(){},setTimeout(){},localStorage:{
+ const context=vm.createContext({...core,document,navigator:{locks},FormData:class {constructor(form){return Object.entries(form.values);}},window:{},clearTimeout(){},setTimeout(){},localStorage:{
   getItem:()=>store.value??null,
   setItem(k,value){if(store.full)throw Error('QuotaExceededError');store.value=value;},
  },fetch:async(url,options)=>{
@@ -257,4 +257,56 @@ test('opening an earlier restored session repairs its stale cached form before a
  const persisted=page(store).state().cases[0];
  assert.equal(persisted.text,live.input.inquiry_text);assert.equal(persisted.serverDraft.version,5);
  assert.equal(persisted.archivedDrafts[0].form.text,c.text);
+});
+
+test('an old tab cannot undo a confirmed restore by opening the case list',async()=>{
+ const before=core.newCase('替换前案例'), restored=core.newCase('恢复后的唯一案例');
+ const store={value:JSON.stringify(backup([before]))};
+ const oldTab=page(store), importTab=page(store);
+ await importTab.select(backup([restored]));await importTab.action('confirm-restore');
+ assert.equal(page(store).state().cases[0].id,restored.id);
+ await assert.rejects(oldTab.action('cases'),/刷新读取最新记录/);
+ assert.equal(page(store).state().cases[0].id,restored.id);
+});
+
+test('confirming a staged backup never overwrites another tab’s new case without a new preview',async()=>{
+ const before=core.newCase('当前案例'), incoming=core.newCase('早先备份');
+ const store={value:JSON.stringify(backup([before]))};
+ const importTab=page(store), editTab=page(store);
+ await importTab.select(backup([incoming]));await editTab.action('new');
+ const fresh=JSON.parse(store.value);
+ await importTab.action('confirm-restore');
+ assert.deepEqual(JSON.parse(store.value),fresh);
+ assert.doesNotMatch(importTab.html(),/确认替换并导入/);
+});
+
+test('overlapping local writes use the latest same-tab revision and reject a competing tab',async()=>{
+ let previous=Promise.resolve();
+ const locks={request(key,write){
+  assert.equal(key,'freightpilot-workbench-v1');
+  const pending=previous.then(write);
+  previous=pending.catch(()=>{});
+  return pending;
+ }};
+ const store={},first=page(store,undefined,locks),second=page(store,undefined,locks);
+ const attempts=await Promise.allSettled([first.action('new'),first.action('new'),second.action('new')]);
+ assert.deepEqual(attempts.map(result=>result.status),['fulfilled','fulfilled','rejected']);
+ assert.match(attempts[2].reason.message,/刷新读取最新记录/);
+ const saved=JSON.parse(store.value);
+ assert.equal(saved.cases.length,2);assert.deepEqual(saved,first.state());
+ const refreshed=page(store,undefined,locks);await refreshed.action('new');
+ assert.equal(JSON.parse(store.value).cases.length,3);
+});
+
+test('a stale case form retains typed edits and sends no backend save',async()=>{
+ const c=backendCase();
+ const store={value:JSON.stringify(backup([c]))};
+ const edit=page(store,()=>emptyDraft),restore=page(store);
+ await edit.action('detail');
+ edit.run("$('#inquiry').value='客户的新原文，应保留在输入框'");
+ await restore.select(backup([core.newCase('另一票合成案例')]));await restore.action('confirm-restore');
+ await assert.rejects(edit.action('save-fields'),/刷新读取最新记录/);
+ assert.equal(edit.run("$('#inquiry').value"),'客户的新原文，应保留在输入框');
+ assert.deepEqual(edit.requests,[]);
+ assert.equal(JSON.parse(store.value).cases[0].name,'另一票合成案例');
 });

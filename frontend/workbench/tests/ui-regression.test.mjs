@@ -9,7 +9,8 @@ const source=readFileSync(new URL('../dist/app.js',import.meta.url),'utf8').repl
 function harness(){
  const c=core.newCase('合成回归');c.text=text;c.fields=core.extract(text).fields;c.selected='海运';core.confirmClassification(c,'测试');
  const nodes={'#fields-form':{values:{...c.fields}},'#case-name':{value:c.name},'#inquiry':{value:c.text},'#toast':{style:{}}};
- const context=vm.createContext({...core,document:{querySelector:s=>nodes[s]??null},localStorage:{getItem:()=>JSON.stringify({schema:1,cases:[c],rules,training:[],actor:'测试'}),setItem(){}},FormData:class{constructor(form){return Object.entries(form.values)}},window:{setTimeout:()=>0},setTimeout:()=>0,clearTimeout(){}});
+ let stored=JSON.stringify({schema:1,cases:[c],rules,training:[],actor:'测试'});
+ const context=vm.createContext({...core,document:{querySelector:s=>nodes[s]??null},localStorage:{getItem:()=>stored,setItem(key,value){stored=value;}},FormData:class{constructor(form){return Object.entries(form.values)}},window:{setTimeout:()=>0},setTimeout:()=>0,clearTimeout(){}});
  vm.runInContext(source+'\nrender=()=>{globalThis.renderCount=(globalThis.renderCount||0)+1};globalThis.run=action;globalThis.getCase=current;',context);
  return {context,nodes};
 }

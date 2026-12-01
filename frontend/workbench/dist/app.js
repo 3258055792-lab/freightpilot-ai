@@ -2,12 +2,34 @@ import {CHANNELS,FIELDS,extract,missing,customerFollowup,validateRule,compare,ne
 const KEY='freightpilot-workbench-v1';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=s=>document.querySelector(s), money=(n,c='CNY')=>new Intl.NumberFormat('zh-CN',{style:'currency',currency:c}).format(n), date=t=>new Date(t).toLocaleString('zh-CN',{hour12:false});
-let saved;try{saved=JSON.parse(localStorage.getItem(KEY))}catch{}
+let storedText=null,saved;
+try{storedText=localStorage.getItem(KEY);saved=JSON.parse(storedText);}catch{}
 let state=saved?.schema===1?saved:{schema:1,cases:[],rules:[],actor:'本机操作员',demoLoaded:false};
 let view='overview',active=state.cases[0]?.id,filter={},demoStep=0;
 let pendingRestore=null,restoreSelection=0;
 const current=()=>state.cases.find(c=>c.id===active);
-const persist=(next=state)=>{try{localStorage.setItem(KEY,JSON.stringify(next))}catch{throw Error('浏览器存储已满或被禁用，请立即导出备份');}};
+class StorageConflict extends Error {
+ constructor(){super('工作台记录已更新。请先复制未保存的输入，再刷新读取最新记录。');}
+}
+function requireCurrentStorage(expected=storedText,allowUnavailable=false){
+ let latest;
+ try{latest=localStorage.getItem(KEY);}
+ catch{if(allowUnavailable)return;throw Error('无法读取浏览器存储，请立即导出备份');}
+ if(latest!==expected)throw new StorageConflict();
+}
+async function persist(next=state,expected){
+ const source=state,text=JSON.stringify(next);
+ const write=()=>{
+  if(state!==source)throw new StorageConflict();
+  requireCurrentStorage(expected);
+  if(text===storedText)return;
+  try{localStorage.setItem(KEY,text);}
+  catch{throw Error('浏览器存储已满或被禁用，请立即导出备份');}
+  storedText=text;
+ };
+ if(globalThis.navigator?.locks)await navigator.locks.request(KEY,write);
+ else write();
+}
 const toast=t=>{$('#toast').textContent=t;$('#toast').style.display='block';clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('#toast').style.display='none',4500)};
 const badge=s=>`<span class="badge ${/拒绝|异常|不支持|停止/.test(s)?'bad':/待|人工询价|候选|草稿|未/.test(s)?'warn':/确认|已生成|可直接/.test(s)?'ok':'neutral'}">${esc(s)}</span>`;
 const heading=(title,sub,buttons='')=>`<div class="heading"><div><div class="eyebrow">FREIGHT AGENT WORKSPACE</div><h1>${title}</h1><p>${sub}</p></div><div class="actions">${buttons}</div></div>`;
@@ -354,7 +376,7 @@ function exportPage(){
 }
 function render(){const nav=[['overview','◫','工作台概览'],['cases','▤','询价与案例'],['sources','▦','报价来源库'],['orders','⇢','订单与物流'],['demo','▷','比赛演示']];$('#app').innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-icon">↗</div><div><strong>FreightPilot</strong><small>AGENT WORKSPACE</small></div></div><div class="nav-label">WORKSPACE</div><nav class="nav">${nav.map(([id,icon,t])=>`<button data-nav="${id}" class="${view===id||view==='detail'&&id==='cases'?'active':''}"><span>${icon}</span>${t}</button>`).join('')}<a href="fx.html"><span>⇄</span>参考汇率换算</a></nav><div class="sidebar-foot"><span class="dot"></span>本机工作台<br>可解释 · 可追溯 · 人工可控<div style="margin-top:14px;color:#7e9d88">VERSION 1.0 / DEMO READY</div></div></aside><main class="main"><header class="topbar"><div>工作空间 <span style="margin:0 12px;color:#bdc7bc">/</span> <b>${nav.find(x=>x[0]===view)?.[2]||'案例详情'}</b></div><div class="top-actions"><span class="pill">仅本地存储 · 未连接实盘</span><span>${esc(state.actor)}</span><div class="avatar">FP</div></div></header><div class="content">${({overview, cases:caseList,detail:caseDetail,sources,orders:orderPage,demo:demoPage,export:exportPage}[view]||overview)()}<footer class="footer"><span>FREIGHTPILOT · 货代 Agent 参赛与报价工作台</span><span>所有自动化，都有清晰的人类控制点。</span></footer></div></main></div>`;bind();}
 async function sha(bytes){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('')}
-async function loadDemo(){if(!state.demoLoaded){const response=await fetch('demo-rates.json');if(!response.ok)throw Error('演示来源载入失败');const bytes=await response.arrayBuffer(),data=JSON.parse(new TextDecoder().decode(bytes)),hash=await sha(bytes);state.rules.push(...data.rules.map(r=>({...validateRule(r),file:'demo-rates.json',sha:hash,verified:true,demo:true})));const c=newCase('北辰家居 · 德国普货演示');c.demo=true;c.text='目的国：德国，货名：塑料收纳盒，货物类别：普货，2方，320kg，20箱，40天，派送需求：到门，清关需求：代理清关，税费需求：DAP';const parsed=extract(c.text);c.fields=parsed.fields;c.evidence=parsed.evidence;log(c,'载入演示询价','系统','未执行分类确认或人工批准');state.cases.unshift(c);active=c.id;state.demoLoaded=true;persist()}else active=state.cases.find(c=>c.demo)?.id||active;view='detail';render()}
+async function loadDemo(){if(!state.demoLoaded){const response=await fetch('demo-rates.json');if(!response.ok)throw Error('演示来源载入失败');const bytes=await response.arrayBuffer(),data=JSON.parse(new TextDecoder().decode(bytes)),hash=await sha(bytes);state.rules.push(...data.rules.map(r=>({...validateRule(r),file:'demo-rates.json',sha:hash,verified:true,demo:true})));const c=newCase('北辰家居 · 德国普货演示');c.demo=true;c.text='目的国：德国，货名：塑料收纳盒，货物类别：普货，2方，320kg，20箱，40天，派送需求：到门，清关需求：代理清关，税费需求：DAP';const parsed=extract(c.text);c.fields=parsed.fields;c.evidence=parsed.evidence;log(c,'载入演示询价','系统','未执行分类确认或人工批准');state.cases.unshift(c);active=c.id;state.demoLoaded=true;await persist()}else active=state.cases.find(c=>c.demo)?.id||active;view='detail';render()}
 function download(name,text,type='application/json'){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function fieldsFromForm(){return Object.fromEntries(new FormData($('#fields-form')))}
 function assertSavedInputs(c){
@@ -367,7 +389,9 @@ function assertSavedInputs(c){
  if(sameInquiry(pick?.confirmedText,c.text) && pick.value!==savedTransport(c,c.text))throw Error('请先保存所选运输方式');
  if(Object.keys(FIELDS).some(k=>String(fields[k]??'')!==String(c.fields[k]??''))||$('#case-name').value!==c.name||!sameInquiry($('#inquiry').value,c.text))throw Error('存在未保存修改，请先保存人工修改，再重新确认分类；尚未申请审批');
 }
-async function action(a){const c=current();if(a==='request'||a==='confirm-class')assertSavedInputs(c);switch(a){
+async function action(a){
+ if(a!=='confirm-restore' && a!=='cancel-restore')requireCurrentStorage(storedText,a==='backup');
+ const c=current();if(a==='request'||a==='confirm-class')assertSavedInputs(c);switch(a){
  case 'copy-followup':{
   assertSavedInputs(c);
   await navigator.clipboard.writeText($('#customer-followup').value);toast('补问已复制');return;
@@ -410,7 +434,7 @@ async function action(a){const c=current();if(a==='request'||a==='confirm-class'
   break;
  }
  case 'new':{const n=newCase();state.cases.unshift(n);active=n.id;view='detail';break;}
- case 'overview':case 'cases':case 'sources':case 'orders':case 'demo':case 'detail':view=a;break;
+ case 'overview':case 'cases':case 'sources':case 'orders':case 'demo':case 'detail':view=a;render();return;
  case 'export':
   assertSavedInputs(c);
   try{await refreshReport(c);}
@@ -428,8 +452,12 @@ async function action(a){const c=current();if(a==='request'||a==='confirm-class'
  case 'cancel-restore':pendingRestore=null;restoreSelection++;render();return;
  case 'confirm-restore':{
   if(!pendingRestore)return;
-  const next=pendingRestore.data;
-  try{persist(next);}catch(error){toast('恢复失败：'+error.message);return;}
+  const {data:next,expected}=pendingRestore;
+  try{await persist(next,expected);}
+  catch(error){
+   if(error instanceof StorageConflict){pendingRestore=null;restoreSelection++;render();}
+   toast('恢复失败：'+error.message);return;
+  }
   state=next;active=next.cases[0]?.id;pendingRestore=null;restoreSelection++;filter={};view='overview';
   render();toast('备份已恢复');return;
  }
@@ -446,7 +474,7 @@ async function action(a){const c=current();if(a==='request'||a==='confirm-class'
  }
  case 'confirm-class':{if(JSON.stringify(fieldsFromForm())!==JSON.stringify(c.fields))throw Error('请先保存字段修改再确认分类');confirmClassification(c,state.actor);break;}
  case 'reselect-channel':{
-  reselectChannel(c,state.actor);persist();render();
+  reselectChannel(c,state.actor);await persist();render();
   const first=$('[name=channel]:not(:disabled)');
   first?.closest('section')?.scrollIntoView({block:'start'});first?.focus({preventScroll:true});return;
  }
@@ -465,7 +493,7 @@ async function action(a){const c=current();if(a==='request'||a==='confirm-class'
   const type=$('#report-type').value;
   if(type!==archiveReportType)await refreshReport(c);
   if(type===liveReportType && !c.serverDraft?.input){
-   persist();render();throw Error('当前服务中没有这份草稿，请核对归档后重新导出');
+   await persist();render();throw Error('当前服务中没有这份草稿，请核对归档后重新导出');
   }
   $('#report').value=report(c,type);
   if(a==='print'){window.print();return;}
@@ -474,34 +502,35 @@ async function action(a){const c=current();if(a==='request'||a==='confirm-class'
  }
  case 'backup':download('freightpilot-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(state,null,2));return;
  case 'template':{const response=await fetch('demo-rates.json');const d=await response.json();const r=d.rules[0];delete r.demo;delete r.verified;r.id='YOUR-RULE-ID';r.originalFile='请填写真实报价表.xlsx';r.originalSha='请用原文件 SHA 功能生成64位哈希';r.version='请填写版本';r.pending=['请核验所有价格、服务范围和费用后清空'];download('freightpilot-rule-template.json',JSON.stringify({rules:[r]},null,2));return;}
- }persist();render();}
+ }await persist();render();}
 function bind(){
  const inquiry=$('#inquiry'), mode=$('#draft-mode');
  if(inquiry && mode){
   mode.onchange=()=>{mode.confirmedText=inquiry.value;};
   inquiry.oninput=()=>{delete mode.confirmedText;mode.value=savedTransport(current(),inquiry.value);};
  }
- if($('#sop-search'))$('#sop-search').onsubmit=submitSop;document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>{view=b.dataset.nav;render()});document.querySelectorAll('[data-action]').forEach(b=>b.onclick=e=>{e.preventDefault();Promise.resolve(action(b.dataset.action)).catch(err=>toast(err.message))});document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{active=b.dataset.open;view='detail';render()});document.querySelectorAll('[data-clone]').forEach(b=>b.onclick=()=>{active=b.dataset.clone;action('clone').catch(e=>toast(e.message))});document.querySelectorAll('[data-filter]').forEach(e=>e.onchange=()=>{filter[e.dataset.filter]=e.value;render()});document.querySelectorAll('[name="channel"]').forEach(e=>e.onchange=()=>{
+ if($('#sop-search'))$('#sop-search').onsubmit=submitSop;document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>action(b.dataset.nav).catch(err=>toast(err.message)));document.querySelectorAll('[data-action]').forEach(b=>b.onclick=e=>{e.preventDefault();Promise.resolve(action(b.dataset.action)).catch(err=>toast(err.message))});document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{try{requireCurrentStorage();active=b.dataset.open;view='detail';render();}catch(err){toast(err.message);}});document.querySelectorAll('[data-clone]').forEach(b=>b.onclick=()=>{active=b.dataset.clone;action('clone').catch(e=>toast(e.message))});document.querySelectorAll('[data-filter]').forEach(e=>e.onchange=()=>{filter[e.dataset.filter]=e.value;render()});document.querySelectorAll('[name="channel"]').forEach(e=>e.onchange=async()=>{
  const c=current(),wasBase=selectedBase(c);
  try{
+  requireCurrentStorage();
   if(e.value===baseChannel||wasBase)assertSavedInputs(c);
-  selectChannel(c,e.value);persist();
+  selectChannel(c,e.value);await persist();
   if(e.value===baseChannel||wasBase)render();
  }catch(error){
   document.querySelectorAll('[name="channel"]').forEach(r=>r.checked=r.value===(wasBase?baseChannel:c.selected));
   toast(error.message);
  }
-});document.querySelectorAll('[data-demo]').forEach(e=>e.onclick=()=>{demoStep=+e.dataset.demo;render()});if($('#actor'))$('#actor').onchange=e=>{state.actor=e.target.value.trim()||'本机操作员';persist()};if($('#active-case'))$('#active-case').onchange=e=>{active=e.target.value;render()};if($('#report-type'))$('#report-type').onchange=e=>showReport(current(),e.target.value);if($('#fields-form'))$('#fields-form').onsubmit=e=>e.preventDefault();
+});document.querySelectorAll('[data-demo]').forEach(e=>e.onclick=()=>{demoStep=+e.dataset.demo;render()});if($('#actor'))$('#actor').onchange=async e=>{try{requireCurrentStorage();state.actor=e.target.value.trim()||'本机操作员';await persist();}catch(err){toast(err.message);}};if($('#active-case'))$('#active-case').onchange=e=>{active=e.target.value;render()};if($('#report-type'))$('#report-type').onchange=e=>showReport(current(),e.target.value);if($('#fields-form'))$('#fields-form').onsubmit=e=>e.preventDefault();
  if($('#hash-file'))$('#hash-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;$('#file-hash').textContent=`${f.name} · SHA-256：${await sha(await f.arrayBuffer())}`}catch(err){toast(err.message)}};
- if($('#import-rules'))$('#import-rules').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>5*1024*1024)throw Error('规则文件上限 5 MB');const bytes=await f.arrayBuffer(),d=JSON.parse(new TextDecoder().decode(bytes));if(!Array.isArray(d.rules)||!d.rules.length||d.rules.length>1000)throw Error('需要 1–1000 条 rules');const hash=await sha(bytes);const rules=d.rules.map(r=>({...validateRule(r),file:f.name,sha:hash,verified:false,demo:false,verifiedBy:null}));if(rules.some(r=>!r.originalFile||!/^[a-f0-9]{64}$/i.test(r.originalSha||'')))throw Error('真实规则须填写原文件名 originalFile 和64位 originalSha');const ids=new Set(state.rules.map(r=>r.id+'@'+r.version));for(const r of rules){const id=r.id+'@'+r.version;if(ids.has(id))throw Error('规则 ID 与版本重复，请更新版本后导入');ids.add(id)}state.rules.push(...rules);persist();render();toast('已导入，待逐条人工核验')}catch(err){toast('导入失败：'+err.message)}};
- document.querySelectorAll('[data-verify]').forEach(e=>e.onclick=()=>{const r=state.rules[+e.dataset.verify];if(!confirm('请确认已核对原文件 SHA、单元格、计价规则、服务范围和附加费。此操作只记录本机人工核验。'))return;r.verified=true;r.verifiedBy=state.actor;r.verifiedAt=new Date().toISOString();persist();render()});
+ if($('#import-rules'))$('#import-rules').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>5*1024*1024)throw Error('规则文件上限 5 MB');const bytes=await f.arrayBuffer(),d=JSON.parse(new TextDecoder().decode(bytes));if(!Array.isArray(d.rules)||!d.rules.length||d.rules.length>1000)throw Error('需要 1–1000 条 rules');const hash=await sha(bytes);const rules=d.rules.map(r=>({...validateRule(r),file:f.name,sha:hash,verified:false,demo:false,verifiedBy:null}));if(rules.some(r=>!r.originalFile||!/^[a-f0-9]{64}$/i.test(r.originalSha||'')))throw Error('真实规则须填写原文件名 originalFile 和64位 originalSha');const ids=new Set(state.rules.map(r=>r.id+'@'+r.version));for(const r of rules){const id=r.id+'@'+r.version;if(ids.has(id))throw Error('规则 ID 与版本重复，请更新版本后导入');ids.add(id)}requireCurrentStorage();state.rules.push(...rules);await persist();render();toast('已导入，待逐条人工核验')}catch(err){toast('导入失败：'+err.message)}};
+ document.querySelectorAll('[data-verify]').forEach(e=>e.onclick=async()=>{try{requireCurrentStorage();const r=state.rules[+e.dataset.verify];if(!confirm('请确认已核对原文件 SHA、单元格、计价规则、服务范围和附加费。此操作只记录本机人工核验。'))return;r.verified=true;r.verifiedBy=state.actor;r.verifiedAt=new Date().toISOString();await persist();render();}catch(err){toast(err.message);}});
  if($('#restore'))$('#restore').onchange=readBackup;
 
 }
 async function readBackup(event){
  const file=event.target.files[0];
  if(!file)return;
- const selection=++restoreSelection,originView=view;
+ const selection=++restoreSelection,originView=view,expected=storedText;
  pendingRestore=null;event.target.value='';
  try{
   if(file.size>10*1024*1024)throw Error('备份上限 10 MB');
@@ -519,7 +548,8 @@ async function readBackup(event){
    if(c.archivedDrafts?.length)rememberLegacyForm(c);
   }
   if(selection!==restoreSelection || view!==originView)return;
-  pendingRestore={name:file.name,data};render();
+  requireCurrentStorage(expected);
+  pendingRestore={name:file.name,data,expected};render();
  }catch(error){
   if(selection===restoreSelection && view===originView){render();toast('恢复失败：'+error.message);}
  }
