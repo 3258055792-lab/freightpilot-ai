@@ -1,6 +1,6 @@
 import {settings,requestModel} from './model-settings.mjs';
 import {apply,runFreight} from '../harness/freight-plugin.mjs';
-import {parseBaseFreightInquiry} from './base-freight-inquiry.mjs';
+import {matchesBaseFreightProduct,parseBaseFreightInquiry} from './base-freight-inquiry.mjs';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 
@@ -73,7 +73,7 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    let args;try{args=JSON.parse(call.function.arguments)}catch{throw Error('Invalid tool JSON')}
    if(!args||Array.isArray(args)||typeof args!=='object')throw Error('Tool arguments must be an object');
    const canAdvance=baseFreight && calls.length===1 && t.name==='freight_classify' && registry.has('freight_calculate') &&
-    typeof args.product_name==='string' && [baseFreight.goods,baseFreight.args.product_name].includes(args.product_name.trim());
+    matchesBaseFreightProduct(args.product_name,baseFreight);
    if(canAdvance)args.product_name=baseFreight.args.product_name;
    if(sourceSha) {
     // A catalog-only lookup lists sheets. Adding a SHA would fetch raw cells.

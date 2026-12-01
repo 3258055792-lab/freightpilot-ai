@@ -112,8 +112,13 @@ test('customer inquiry pins both classification and calculation to the backend s
 const completeInquiry = '中国海运到巴西，塑料收纳盒30箱，总体积3CBM，总毛重400kg，请试算基础运费。';
 
 test('a complete base-freight inquiry enters review after one classification response', async () => {
-  for (const allowed of [true, false]) {
-    const product_name = allowed ? '塑料收纳盒30箱' : '塑料收纳盒';
+  for (const [product_name, allowed] of [
+    ['塑料收纳盒30箱', true],
+    ['塑料收纳盒', false],
+    ['塑料收纳盒（塑料收纳盒）', true],
+    ['塑料收纳盒（塑料收纳盒）', false],
+    ['塑料收纳盒(塑料收纳盒)', true],
+  ]) {
     const stub = model(call('freight_classify', {product_name}));
     const events = [];
     let approvals = 0;
@@ -131,6 +136,7 @@ test('a complete base-freight inquiry enters review after one classification res
     assert.equal(approvals, 1);
     const [classified, calculated] = events.filter(event => event.type === 'tool_result');
     assert.equal(classified.name, 'freight_classify');
+    assert.equal(classified.result.product_name, '塑料收纳盒');
     assert.equal(calculated.name, 'freight_calculate');
     if (allowed) {
       assert.equal(result.estimate.base_freight_usd, '2460.00');
@@ -155,6 +161,14 @@ test('a complete inquiry still requires a tool result before review', async () =
 
 test('incomplete or ambiguous inquiries and requests with extra services do not advance automatically', async () => {
   const cases = [
+    [completeInquiry, '塑料收纳盒（塑料泳池）'],
+    [completeInquiry, '塑料泳池（塑料泳池）'],
+    [completeInquiry, '塑料收纳盒（塑料收纳盒(塑料收纳盒)）'],
+    [completeInquiry, '塑料收纳盒（塑料收纳盒)'],
+    [completeInquiry.replace('塑料收纳盒', '电子秤（无蓝牙）'), '电子秤（电子秤）'],
+    [completeInquiry.replace('3CBM', '3到4CBM'), '塑料收纳盒（塑料收纳盒）'],
+    [completeInquiry.replace('30箱', '30箱加泳镜'), '塑料收纳盒（塑料收纳盒）'],
+    [completeInquiry.replace('，请试算', '，需熏蒸，试算'), '塑料收纳盒（塑料收纳盒）'],
     [completeInquiry.replace('总体积3CBM，', ''), '塑料收纳盒'],
     [completeInquiry.replace('3CBM', '3到4CBM'), '塑料收纳盒'],
     [completeInquiry.replace('到巴西', '到巴西或墨西哥'), '塑料收纳盒'],
@@ -169,6 +183,7 @@ test('incomplete or ambiguous inquiries and requests with extra services do not 
     assert.equal(stub.requests.length, 2, prompt);
     assert.equal(result.status, 'not_calculated', prompt);
     assert.ok(!result.events.some(event => event.name === 'freight_calculate'), prompt);
+    assert.equal(result.events.find(event => event.name === 'freight_classify').args.product_name, product_name);
   }
 });
 

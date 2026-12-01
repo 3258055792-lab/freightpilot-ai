@@ -1,5 +1,14 @@
 import {extract} from '../../frontend/workbench/dist/core.js';
 
+export function matchesBaseFreightProduct(modelName, {goods,args:{product_name:product}}) {
+  if (typeof modelName !== 'string') return false;
+  const name = modelName.trim();
+  if (name === goods || name === product) return true;
+  // Preserve real product qualifiers. Only collapse one identical suffix.
+  if (/[()（）]/.test(product)) return false;
+  return name === `${product}（${product}）` || name === `${product}(${product})`;
+}
+
 export function parseBaseFreightInquiry(prompt) {
   // Advance only when every clause is accounted for. Other formats and
   // additional service requests continue through the regular model flow.
