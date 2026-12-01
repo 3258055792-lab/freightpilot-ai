@@ -223,6 +223,8 @@ test('calculation arguments must match unambiguous shipment quantities in the in
  for(const [quantities,proposed,label] of [
   ['总体积3方，净重400kg，含包装毛重待称。',base,'整票总毛重'],
   ['总体积3方，货重400kg（不含包装）。',base,'整票总毛重'],
+  ['总体积3方，单据写 Net weight 400kg。',base,'整票总毛重'],
+  ['总体积3方，装箱单标示 20kg/CTN。',{...base,weight_kg:'20'},'整票总毛重'],
   ['总体积3方，每5箱重100公斤，共20箱，整票毛重待过磅。',{...base,weight_kg:'100'},'整票总毛重'],
   ['每个纸箱的体积0.1方，共30箱，总毛重400kg。',{...base,volume_cbm:'0.1'},'整票总体积'],
   ['总体积3方，净重380kg，总毛重400kg。',{...base,weight_kg:'380'},'整票总毛重'],
