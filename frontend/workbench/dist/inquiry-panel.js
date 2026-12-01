@@ -4,8 +4,18 @@ panel.style.cssText='width:min(600px,90vw);border:1px solid #ddd;border-radius:1
 document.body.append(panel);
 const field=panel.querySelector('textarea'),output=panel.querySelector('pre');
 const button=name=>panel.querySelector('[data-'+name+']');
+const activeInquiryKey='freightpilot.activeLocalInquiry';
 let jobId, timer;
-document.addEventListener('click',e=>{if(e.target.closest('#local-inquiry'))panel.showModal();});
+document.addEventListener('click',async event=>{
+  if(!event.target.closest('#local-inquiry'))return;
+  panel.showModal();
+  if(jobId)return;
+  try{jobId=sessionStorage.getItem(activeInquiryKey);}catch{return;}
+  if(!jobId)return;
+  field.disabled=button('send').disabled=true;
+  output.textContent='正在读取上次询价状态…';
+  await refresh(jobId);
+});
 button('close').onclick=()=>panel.close();
 async function api(path,body){
   const response=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
@@ -18,8 +28,15 @@ async function api(path,body){
   return data;
 }
 function display(job){
-  jobId=job.id;
   const busy=['running','review'].includes(job.status);
+  if(!busy || jobId!==job.id){
+    // Keep only the pending handle for this tab. The server owns all decisions.
+    try{
+      if(busy)sessionStorage.setItem(activeInquiryKey,job.id);
+      else sessionStorage.removeItem(activeInquiryKey);
+    }catch{/* Storage can be unavailable in restricted browser sessions. */}
+  }
+  jobId=busy?job.id:null;
   field.disabled=busy;button('send').disabled=busy;
   button('yes').hidden=button('no').hidden=job.status!=='review';
   button('refresh').hidden=true;

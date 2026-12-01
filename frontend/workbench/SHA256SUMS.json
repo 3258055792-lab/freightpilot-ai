@@ -8,12 +8,12 @@
   "dist/fx.html": "176ab4a9446882715dc4005f36483e342981a8f03e9d3fdfb0897392e7742444",
   "dist/fx.js": "da90ff601a31601a384e0943a5a4f1452df047b216da0a9d25a3d1bdbf1aa1f5",
   "dist/index.html": "9a4e1132ad53240628610cffedf92fb6d3fd7c7819941eea029bad40fd5373cb",
-  "dist/inquiry-panel.js": "f23afb8fc33eef8efe622ae8fb4a1238528bd3641db66edff9e015e6510e5531",
+  "dist/inquiry-panel.js": "8870333199c78a66228649bf3d272542a12c21a91b6f68284e50962664797245",
   "dist/style.css": "3419b91e82a0cee77a7a876f7c1ed90ec264a356a30b329a9abc338fe40b1b64",
   "fixtures.json": "ad532c634b7952215941dba1ddb5af78d291d0ab923ff805544fa5f49d950023",
   "package.json": "9ae21b0d630d74f81b99f5c39b38c1a534aa34aa24f2d296195f1cafb1606b2f",
   "tests/backup-recovery.test.mjs": "70ccebd81571de3e586490948dcfd7893ab0e6cf7fb9deb86c4ed4284660ffd1",
-  "tests/inquiry-panel.test.mjs": "ed31bc4d66f8ef64671b6144a14e1d31110e0533315302c96a2c5eaa5d7139e1",
+  "tests/inquiry-panel.test.mjs": "8fa6d8dab8bc4d7d6931b0411a35379c81681dad24345a02cce48e7e5a4633ad",
   "tests/ui-regression.test.mjs": "03932606b20c23f8ecf92a1d9b1a456a28f02ac77e12412f0dd1110d353043be",
   "tests/workflow.test.mjs": "491a80c3a4f83040ab9b5a915ed4d6a8af58b53e7c4de06dfba8b49ae83a49bc"
 }

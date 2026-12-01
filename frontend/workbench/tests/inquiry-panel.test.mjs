@@ -13,22 +13,24 @@ function response(status,body){
 
 function node(){
   const children=new Map();
-  return {style:{},querySelector(selector){
+  return {style:{},showModal(){this.open=true;},querySelector(selector){
     if(!children.has(selector))children.set(selector,node());
     return children.get(selector);
   }};
 }
 
-function workbench(){
+function workbench(saved=new Map()){
   const dialogs=[],requests=[],responses=[],timers=new Map();
   let nextTimer=0;
+  const listeners=[];
   const document={
     createElement:node,
-    addEventListener(){},
+    addEventListener(type,callback){if(type==='click')listeners.push(callback);},
     body:{append(element){dialogs.push(element);}},
   };
   vm.runInNewContext(source,{
     document,
+    sessionStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     async fetch(path,options){
       requests.push({path,method:options?.method??'GET'});
       assert.ok(responses.length,'unexpected request '+path);
@@ -45,7 +47,10 @@ function workbench(){
     timers.delete(key);
     await callback();
   }
-  return {el,button,requests,responses,poll,timers};
+  async function open(){
+    for(const listener of listeners)await listener({target:{closest:selector=>selector==='#local-inquiry'}});
+  }
+  return {el,button,requests,responses,poll,timers,open};
 }
 
 test('a missing inquiry after server restart unlocks the original text and allows a new request',async()=>{
@@ -114,4 +119,40 @@ test('a failed status read hides stale decisions until the same inquiry is read 
   assert.equal(w.button('refresh').hidden,true);
   assert.equal(w.timers.size,1);
   assert.deepEqual(w.requests.map(x=>x.path),['/inquiries','/inquiries/first','/inquiries/first']);
+});
+
+test('reopening the panel after a tab reload reads the original job without resending a decision or inquiry',async()=>{
+  const saved=new Map();
+  const before=workbench(saved);
+  before.el('textarea').value='合成客户原文，仅本页保留';
+  before.responses.push(()=>response(202,pending));
+  await before.button('send').onclick();
+  assert.deepEqual([...saved.values()],[pending.id]);
+
+  const after=workbench(saved);
+  after.responses.push(()=>response(200,pending),()=>response(200,{...pending,status:'not_calculated',detail:'已拒绝，未试算'}));
+  await after.open();
+  assert.equal(after.el('pre').textContent,pending.detail);
+  assert.equal(after.button('send').disabled,true);
+  assert.equal(after.button('yes').hidden,false);
+  await after.button('no').onclick();
+  assert.equal(after.button('send').disabled,false);
+  assert.deepEqual(after.requests,[{path:'/inquiries/first',method:'GET'},{path:'/inquiries/first',method:'POST'}]);
+  assert.equal(saved.size,0);
+  const again=workbench(saved);
+  await again.open();
+  assert.deepEqual(again.requests,[]);
+});
+
+test('a restored job that expired during a reload can be cleared for the next inquiry',async()=>{
+  const saved=new Map();
+  const first=workbench(saved);
+  first.responses.push(()=>response(202,pending));
+  await first.button('send').onclick();
+  const reopened=workbench(saved);
+  reopened.responses.push(()=>response(404,{error:'询价不存在或已过期'}));
+  await reopened.open();
+  assert.equal(reopened.button('send').disabled,false);
+  assert.equal(reopened.button('yes').hidden,true);
+  assert.equal(saved.size,0);
 });
