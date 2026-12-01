@@ -74,8 +74,9 @@ function internalReview(c){
  if(a?.scope!=='internal_quote_review' || a.case?.id!==c.id || a.case.version!==d.version)return '内部草稿待送审';
  return ({PENDING:'内部草稿待审核',APPROVED:'内部草稿已批准',REJECTED:'内部草稿已拒绝'})[a.state]||'内部草稿待核对';
 }
+function hasLockedSnapshot(c){return !!(c?.locked && c.snapshot);}
 function draftSummary(c){
- const d=currentDraft(c);
+ const d=hasLockedSnapshot(c)?null:currentDraft(c);
  if(!d?.input && !d?.quote && c.archivedDrafts?.length && !c.snapshot)return {version:c.version,review:'后端记录已归档',trial:'历史草稿可只读查看',country:c.fields.country||'待补充',pending:false};
  if(!d?.input && !d?.quote)return {version:c.version,review:c.quote,trial:c.trial,country:c.fields.country||'待补充',pending:c.approval==='待审批'};
  const a=d.approval;
@@ -136,6 +137,7 @@ function draftValues(fields,text,mode){
 }
 const liveReportType='内部试算记录（合成）';
 const archiveReportType='后端草稿归档（只读）';
+const browserReportTypes=['正式报价说明','流程复盘','参赛展示材料'];
 function recordKey(value){
  return JSON.stringify(value,(_,part)=>{
   if(!part || typeof part!=='object' || Array.isArray(part))return part;
@@ -338,12 +340,12 @@ function channelComparison(c){
  for(const previous of [...(c.previousTrials||[])].reverse())append(previous,'历史方案');
  return lines.join('\n');
 }
-function report(c,type){if(!c)return '请先选择案例';if(type===archiveReportType)return archiveReport(c);if(type==='货运方案对比')return channelComparison(c);if(c.serverDraft?.input)return backendReport(c);const r=c.snapshot?.row;const head=`# ${type}｜${c.name}\n\n案例 ${c.id} · v${c.version}\n${c.demo||r?.rule.demo?'【演示材料，不是真实报价或业务承诺】':'【工作台试算材料，需业务核验】'}\n\n`;const fields=Object.entries(FIELDS).map(([k,l])=>`- ${l}：${c.fields[k]||'待补充'}`).join('\n');const quotation=r&&c.trial==='已生成'?`\n\n## 报价试算\n渠道：${r.channel}\n总额：${money(r.total,r.rule.currency)}\n基础：${money(r.base,r.rule.currency)}；附加费：${money(r.extra,r.rule.currency)}\n计费量：${r.quantity} ${r.rule.basis}；单价：${r.rule.rate}；最低价：${r.rule.min}\n来源：${r.rule.file} / ${r.rule.sheet}!${r.rule.cell}\n版本：${r.rule.version}\nSHA-256：${r.rule.sha}\n原文件：${r.rule.originalFile||'未提供'} / ${r.rule.originalSha||'未提供'}\n附加费明细：${r.rule.surcharges.map(x=>x.name+' '+money(x.amount,r.rule.currency)).join('；')}\n待确认项：${r.rule.pending.join('；')||'无已登记项；实际适用性需核验'}\n规则：计费量×单价，与最低价取大，再加附加费。按原币种列示，未转换汇率。\n\n输入快照：\n${JSON.stringify(c.snapshot.fields,null,2)}`:'\n\n报价尚未生成，不应作为正式报价发送。';const audit=`\n\n## 流程与记录\n分类：${c.classification}；试算：${c.trial}；报价：${c.quote}；订单：${c.order}；异常：${c.exception}\n${c.logs.map(l=>`- ${date(l.at)} ${l.actor} ${l.action} v${l.version} ${l.details}`).join('\n')}\n\n## 物流\n${c.events.map(e=>`- ${date(e.at)} ${e.node} / ${e.location} / ${e.note}`).join('\n')||'暂无记录'}`;const pitch=type==='参赛展示材料'?'\n\n## 演示主线\n客户询价 → 需求识别 → 渠道推荐 → 报价快照 → 人工审批 → 客户下单登记 → 物流跟踪。\n创新点：来源追踪、可见的不确定性、版本锁定与单次审批。\n实测商业指标：尚未测量。真实运价、认证审批和承运商连接：尚未接入。':'';return head+fields+quotation+(type==='正式报价说明'?'':audit)+pitch+'\n\n说明：数据来自当前浏览器本地工作台；非认证审计。实际服务、费用范围与客户承诺须另行核验。';}
+function report(c,type){if(!c)return '请先选择案例';if(type===archiveReportType)return archiveReport(c);if(type==='货运方案对比')return channelComparison(c);if(c.serverDraft?.input && !(hasLockedSnapshot(c) && browserReportTypes.includes(type)))return backendReport(c);const r=c.snapshot?.row;const head=`# ${type}｜${c.name}\n\n案例 ${c.id} · v${c.version}\n${c.demo||r?.rule.demo?'【演示材料，不是真实报价或业务承诺】':'【工作台试算材料，需业务核验】'}\n\n`;const fields=Object.entries(FIELDS).map(([k,l])=>`- ${l}：${c.fields[k]||'待补充'}`).join('\n');const quotation=r&&c.trial==='已生成'?`\n\n## 报价试算\n渠道：${r.channel}\n总额：${money(r.total,r.rule.currency)}\n基础：${money(r.base,r.rule.currency)}；附加费：${money(r.extra,r.rule.currency)}\n计费量：${r.quantity} ${r.rule.basis}；单价：${r.rule.rate}；最低价：${r.rule.min}\n来源：${r.rule.file} / ${r.rule.sheet}!${r.rule.cell}\n版本：${r.rule.version}\nSHA-256：${r.rule.sha}\n原文件：${r.rule.originalFile||'未提供'} / ${r.rule.originalSha||'未提供'}\n附加费明细：${r.rule.surcharges.map(x=>x.name+' '+money(x.amount,r.rule.currency)).join('；')}\n待确认项：${r.rule.pending.join('；')||'无已登记项；实际适用性需核验'}\n规则：计费量×单价，与最低价取大，再加附加费。按原币种列示，未转换汇率。\n\n输入快照：\n${JSON.stringify(c.snapshot.fields,null,2)}`:'\n\n报价尚未生成，不应作为正式报价发送。';const audit=`\n\n## 流程与记录\n分类：${c.classification}；试算：${c.trial}；报价：${c.quote}；订单：${c.order}；异常：${c.exception}\n${c.logs.map(l=>`- ${date(l.at)} ${l.actor} ${l.action} v${l.version} ${l.details}`).join('\n')}\n\n## 物流\n${c.events.map(e=>`- ${date(e.at)} ${e.node} / ${e.location} / ${e.note}`).join('\n')||'暂无记录'}`;const pitch=type==='参赛展示材料'?'\n\n## 演示主线\n客户询价 → 需求识别 → 渠道推荐 → 报价快照 → 人工审批 → 客户下单登记 → 物流跟踪。\n创新点：来源追踪、可见的不确定性、版本锁定与单次审批。\n实测商业指标：尚未测量。真实运价、认证审批和承运商连接：尚未接入。':'';return head+fields+quotation+(type==='正式报价说明'?'':audit)+pitch+'\n\n说明：数据来自当前浏览器本地工作台；非认证审计。实际服务、费用范围与客户承诺须另行核验。';}
 function reportTypes(c){
- const local=['正式报价说明','流程复盘','参赛展示材料'];
- const types=c.serverDraft?.input?[liveReportType]:[];
+ const types=hasLockedSnapshot(c)?[...browserReportTypes]:[];
+ if(c.serverDraft?.input)types.push(liveReportType);
  if(c.archivedDrafts?.length)types.push(archiveReportType);
- if(!types.length || (!c.serverDraft?.input && c.snapshot))types.push(...local);
+ if(!types.length)types.push(...browserReportTypes);
  if(c.previousTrials?.length)types.push('货运方案对比');
  return types;
 }
@@ -447,15 +449,24 @@ async function action(a){
  }
  case 'new':{const n=newCase();state.cases.unshift(n);active=n.id;view='detail';break;}
  case 'overview':case 'cases':case 'sources':case 'orders':case 'demo':case 'detail':view=a;render();return;
- case 'export':
+ case 'export':{
   assertSavedInputs(c);
+  const previous=c?.serverDraft;
   try{await refreshReport(c);}
   catch(error){
-   if(current()!==c || c?.serverDraft?.input || !c?.archivedDrafts?.length)throw error;
+   if(current()!==c || c.serverDraft!==previous)throw error;
    assertSavedInputs(c);
-   toast('当前后端暂不可用，显示只读归档');
+   if(hasLockedSnapshot(c)){
+    archiveDraft(c,previous,'本机上次读取的后端记录');
+    delete c.serverDraft;
+    toast('当前后端暂不可用，显示浏览器锁定记录');
+   }else{
+    if(previous?.input || !c.archivedDrafts?.length)throw error;
+    toast('当前后端暂不可用，显示只读归档');
+   }
   }
   view=a;break;
+ }
  case 'export-archive':{
   assertSavedInputs(c);
   view='export';render();
@@ -503,7 +514,7 @@ async function action(a){
  case 'demo-operate':if(!state.demoLoaded)await loadDemo();view=demoStep>=5?'orders':'detail';break;
  case 'print':case 'copy-report':case 'download-report':{
   const type=$('#report-type').value;
-  if(type!==archiveReportType)await refreshReport(c);
+  if(type!==archiveReportType && type!=='货运方案对比' && !(hasLockedSnapshot(c) && browserReportTypes.includes(type)))await refreshReport(c);
   if(type===liveReportType && !c.serverDraft?.input){
    await persist();render();throw Error('当前服务中没有这份草稿，请核对归档后重新导出');
   }

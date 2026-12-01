@@ -310,3 +310,46 @@ test('a stale case form retains typed edits and sends no backend save',async()=>
  assert.deepEqual(edit.requests,[]);
  assert.equal(JSON.parse(store.value).cases[0].name,'另一票合成案例');
 });
+
+test('restoring a confirmed browser order keeps its locked currency, address and approvals distinct from the live draft',async()=>{
+ const local=backendCase(),live=structuredClone(local.serverDraft);
+ local.text='目的国：德国，货名：塑料收纳盒，货物类别：普货，3CBM，400kg，20箱，40天，派送需求：到门，清关需求：代理清关，税费需求：DAP';
+ local.fields=core.extract(local.text).fields;local.selected='海运';
+ core.confirmClassification(local,'合成操作员');core.requestApproval(local,rules,'合成操作员');core.decide(local,true,'合成操作员');
+ core.placeOrder(local,'合成操作员',true);
+ live.version=5;live.approval.case.version=5;live.input.inquiry_text='例行复测，改走巴西海运';live.input.transport_mode='海运';
+ const ui=page({},()=>live);
+ await ui.select(backup([local]));await ui.action('confirm-restore');await ui.action('export');
+ const types=ui.run('Array.from(reportTypes(current()))');
+ assert.ok(types.includes('正式报价说明'));assert.ok(types.includes('内部试算记录（合成）'));
+ const summary=ui.run('draftSummary(current())');
+ assert.equal(summary.country,'德国');assert.equal(summary.version,local.snapshot.version);
+ assert.equal(summary.review,'客户已确认');assert.equal(summary.trial,'已生成');
+ const localReport=ui.run("report(current(),'流程复盘')");
+ assert.match(localReport,/德国/);assert.match(localReport,/1,260\.00/);assert.match(localReport,/登记客户确认与订单/);
+ assert.doesNotMatch(localReport,/2460\.00 USD|巴西/);
+ const liveReport=ui.run('report(current(),liveReportType)');
+ assert.match(liveReport,/2460\.00 USD/);assert.match(liveReport,/巴西/);assert.doesNotMatch(liveReport,/1,260\.00|德国/);
+});
+
+test('offline export keeps a pending local snapshot private and archives the last backend read for later lookup',async()=>{
+ const c=backendCase();
+ c.text='目的国：德国，货名：塑料收纳盒，货物类别：普货，3CBM，400kg，20箱，40天，派送需求：到门，清关需求：代理清关，税费需求：DAP';
+ c.fields=core.extract(c.text).fields;c.selected='海运';
+ core.confirmClassification(c,'合成操作员');core.requestApproval(c,rules,'合成操作员');
+ const store={value:JSON.stringify(backup([c]))};
+ let online=false;
+ const ui=page(store,()=>{if(!online)throw Error('offline');return c.serverDraft;});
+ await ui.action('export');
+ assert.match(ui.toast(),/显示浏览器锁定记录/);assert.equal(ui.requests.length,1);
+ assert.deepEqual([...ui.run('reportTypes(current())')],['正式报价说明','流程复盘','参赛展示材料','后端草稿归档（只读）']);
+ assert.equal(ui.run('draftSummary(current()).pending'),true);
+ ui.run("$('#report-type').value='正式报价说明';navigator.clipboard={writeText:text=>globalThis.copied=text}");
+ await ui.action('copy-report');assert.equal(ui.requests.length,1);
+ assert.match(ui.run('copied'),/报价尚未生成/);assert.doesNotMatch(ui.run('copied'),/1,260|2460|巴西/);
+ const restored=page(store,()=>c.serverDraft);
+ await restored.action('export-archive');
+ assert.match(restored.run("$('#report').value"),/2460\.00 USD/);
+ online=true;await ui.action('export');
+ assert.ok(ui.run('reportTypes(current()).includes(liveReportType)'));
+});
