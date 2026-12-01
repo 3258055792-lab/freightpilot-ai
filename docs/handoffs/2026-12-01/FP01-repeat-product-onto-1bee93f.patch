@@ -1,0 +1,91 @@
+diff --git a/prototype/agent/base-freight-inquiry.mjs b/prototype/agent/base-freight-inquiry.mjs
+index 07dbb5a..ff887c7 100644
+--- a/prototype/agent/base-freight-inquiry.mjs
++++ b/prototype/agent/base-freight-inquiry.mjs
+@@ -1,5 +1,14 @@
+ import {extract} from '../../frontend/workbench/dist/core.js';
+ 
++export function matchesBaseFreightProduct(modelName, {goods,args:{product_name:product}}) {
++  if (typeof modelName !== 'string') return false;
++  const name = modelName.trim();
++  if (name === goods || name === product) return true;
++  // Preserve real product qualifiers. Only collapse one identical suffix.
++  if (/[()（）]/.test(product)) return false;
++  return name === `${product}（${product}）` || name === `${product}(${product})`;
++}
++
+ export function parseBaseFreightInquiry(prompt) {
+   // Advance only when every clause is accounted for. Other formats and
+   // additional service requests continue through the regular model flow.
+diff --git a/prototype/agent/run.mjs b/prototype/agent/run.mjs
+index 9edd52f..5208d3b 100644
+--- a/prototype/agent/run.mjs
++++ b/prototype/agent/run.mjs
+@@ -1,6 +1,6 @@
+ import {settings,requestModel} from './model-settings.mjs';
+ import {apply,runFreight} from '../harness/freight-plugin.mjs';
+-import {parseBaseFreightInquiry} from './base-freight-inquiry.mjs';
++import {matchesBaseFreightProduct,parseBaseFreightInquiry} from './base-freight-inquiry.mjs';
+ import {randomUUID} from 'node:crypto';
+ import {pathToFileURL} from 'node:url';
+ 
+@@ -73,7 +73,7 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
+    let args;try{args=JSON.parse(call.function.arguments)}catch{throw Error('Invalid tool JSON')}
+    if(!args||Array.isArray(args)||typeof args!=='object')throw Error('Tool arguments must be an object');
+    const canAdvance=baseFreight && calls.length===1 && t.name==='freight_classify' && registry.has('freight_calculate') &&
+-    typeof args.product_name==='string' && [baseFreight.goods,baseFreight.args.product_name].includes(args.product_name.trim());
++    matchesBaseFreightProduct(args.product_name,baseFreight);
+    if(canAdvance)args.product_name=baseFreight.args.product_name;
+    if(sourceSha) {
+     // A catalog-only lookup lists sheets. Adding a SHA would fetch raw cells.
+diff --git a/prototype/agent/run.test.mjs b/prototype/agent/run.test.mjs
+index 5dd21d4..cab82d2 100644
+--- a/prototype/agent/run.test.mjs
++++ b/prototype/agent/run.test.mjs
+@@ -112,8 +112,13 @@ test('customer inquiry pins both classification and calculation to the backend s
+ const completeInquiry = '中国海运到巴西，塑料收纳盒30箱，总体积3CBM，总毛重400kg，请试算基础运费。';
+ 
+ test('a complete base-freight inquiry enters review after one classification response', async () => {
+-  for (const allowed of [true, false]) {
+-    const product_name = allowed ? '塑料收纳盒30箱' : '塑料收纳盒';
++  for (const [product_name, allowed] of [
++    ['塑料收纳盒30箱', true],
++    ['塑料收纳盒', false],
++    ['塑料收纳盒（塑料收纳盒）', true],
++    ['塑料收纳盒（塑料收纳盒）', false],
++    ['塑料收纳盒(塑料收纳盒)', true],
++  ]) {
+     const stub = model(call('freight_classify', {product_name}));
+     const events = [];
+     let approvals = 0;
+@@ -131,6 +136,7 @@ test('a complete base-freight inquiry enters review after one classification res
+     assert.equal(approvals, 1);
+     const [classified, calculated] = events.filter(event => event.type === 'tool_result');
+     assert.equal(classified.name, 'freight_classify');
++    assert.equal(classified.result.product_name, '塑料收纳盒');
+     assert.equal(calculated.name, 'freight_calculate');
+     if (allowed) {
+       assert.equal(result.estimate.base_freight_usd, '2460.00');
+@@ -155,6 +161,14 @@ test('a complete inquiry still requires a tool result before review', async () =
+ 
+ test('incomplete or ambiguous inquiries and requests with extra services do not advance automatically', async () => {
+   const cases = [
++    [completeInquiry, '塑料收纳盒（塑料泳池）'],
++    [completeInquiry, '塑料泳池（塑料泳池）'],
++    [completeInquiry, '塑料收纳盒（塑料收纳盒(塑料收纳盒)）'],
++    [completeInquiry, '塑料收纳盒（塑料收纳盒)'],
++    [completeInquiry.replace('塑料收纳盒', '电子秤（无蓝牙）'), '电子秤（电子秤）'],
++    [completeInquiry.replace('3CBM', '3到4CBM'), '塑料收纳盒（塑料收纳盒）'],
++    [completeInquiry.replace('30箱', '30箱加泳镜'), '塑料收纳盒（塑料收纳盒）'],
++    [completeInquiry.replace('，请试算', '，需熏蒸，试算'), '塑料收纳盒（塑料收纳盒）'],
+     [completeInquiry.replace('总体积3CBM，', ''), '塑料收纳盒'],
+     [completeInquiry.replace('3CBM', '3到4CBM'), '塑料收纳盒'],
+     [completeInquiry.replace('到巴西', '到巴西或墨西哥'), '塑料收纳盒'],
+@@ -169,6 +183,7 @@ test('incomplete or ambiguous inquiries and requests with extra services do not
+     assert.equal(stub.requests.length, 2, prompt);
+     assert.equal(result.status, 'not_calculated', prompt);
+     assert.ok(!result.events.some(event => event.name === 'freight_calculate'), prompt);
++    assert.equal(result.events.find(event => event.name === 'freight_classify').args.product_name, product_name);
+   }
+ });
+ 
