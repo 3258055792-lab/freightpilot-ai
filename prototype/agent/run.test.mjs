@@ -6,6 +6,7 @@ function model(...answers){let requests=[];return {requests,fetchImpl:async(url,
 test('model calls real Python classification; exact evidence is returned into next model round',async()=>{
  const m=model(call('freight_classify',{product_name:'塑料收纳盒'}),{content:'候选待人工核验'});
  const r=await runAgent({prompt:'测试商品分类',...m});assert.equal(r.status,'completed');
+ for (const {function:{parameters}} of m.requests[0].tools) assert.ok(Object.hasOwn(parameters.properties, 'source_sha256'));
  const e=r.events.find(e=>e.type==='tool_result');assert.equal(e.result.candidates[0].category,'普货一类');assert.equal(e.result.classification_confirmed,false);
  assert.equal(JSON.parse(m.requests[1].messages.at(-1).content).source.sha256,e.result.source.sha256);
 });
@@ -95,7 +96,17 @@ test('customer inquiry pins both classification and calculation to the backend s
     ['freight_classify', source.sha256],
     ['freight_calculate', source.sha256],
   ]);
-  for (const tool of stub.requests[0].tools) assert.equal(Object.hasOwn(tool.function.parameters, 'source_sha256'), false);
+  assert.equal(stub.requests.length, 2);
+  for (const {tools} of stub.requests) {
+    assert.deepEqual(tools.map(tool => tool.function.name).sort(), ['freight_calculate', 'freight_classify', 'freight_lookup']);
+    for (const {function:{name, parameters}} of tools) {
+      assert.equal(Object.hasOwn(parameters.properties, 'source_sha256'), false, name);
+      const expected = structuredClone(registry.get(name).parameters);
+      assert.ok(Object.hasOwn(expected.properties, 'source_sha256'), name);
+      delete expected.properties.source_sha256;
+      assert.deepEqual(parameters, expected, name);
+    }
+  }
 });
 
 test('SOP lookup cites the synthetic intake section only for covered questions', async () => {

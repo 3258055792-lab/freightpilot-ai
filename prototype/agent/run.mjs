@@ -32,9 +32,12 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
   }
  }
  const schema=[...registry.values()].map(t=>{
-  const parameters=customerInquiry
-   ? Object.fromEntries(Object.entries(t.parameters).filter(([name])=>name!=='source_sha256'))
-   : t.parameters;
+  let parameters=t.parameters;
+  if(customerInquiry && Object.hasOwn(parameters.properties??{},'source_sha256')) {
+   const properties={...parameters.properties};
+   delete properties.source_sha256;
+   parameters={...parameters,properties};
+  }
   return {type:'function',function:{name:t.name,description:t.description,parameters}};
  });
  const emit=event=>{events.push(event);onEvent(event)};
