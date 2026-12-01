@@ -12,18 +12,22 @@ const totalLabel={
  boxes:/(?:总箱数|共计|合计|总计|一共|共)\s*(?:为|是|[:：])?\s*$/,
  days:/(?:运输时效|时效|交期)\s*(?:为|是|[:：])?\s*$/,
 };
-const unitLabel=/(?:每箱|单箱|每件|单件|[/／]\s*[箱件])/;
+const unitLabel=/(?:每|单)(?:个)?(?:托盘|托|箱|件)|[/／]\s*(?:托盘|托|箱|件)/;
 const clauseBoundary=/[，,、；;。！？!?\n]|(?:但是|但|且|而|另外)(?=整票|总重|总毛重|总体积|合计|共计)/;
+const otherWeight=/净重(?:量)?|体积重(?:量)?|计费重(?:量)?|材积重|抛重|皮重|密度/;
+const otherWeightBefore=new RegExp('(?:'+otherWeight.source+')\\s*(?:约为|约|为|是|[:：])?\\s*$');
+const otherWeightAfter=new RegExp('^\\s*[（(]?\\s*(?:为|是|系)?(?:'+otherWeight.source+')(?=\\s*(?:[）)]|$))');
 function quantityScope(text,match,field){
- const firstUnit=unitLabel.exec(text);
- if(!firstUnit)return 'plain';
  const prefix=text.slice(0,match.index);
  const before=prefix.split(clauseBoundary).at(-1);
  const after=text.slice(match.index+match[0].length).split(clauseBoundary,1)[0];
  const total=totalLabel[field].exec(before);
- if(/^\s*[（(]?\s*(?:[/／]\s*[箱件]|每箱|每件|单箱|单件)/.test(after))return 'unit';
+ if(field==='weight'&&(otherWeightBefore.test(before)||otherWeightAfter.test(after)||/^\s*[/／]\s*(?:m[³3]|CBM|立方米|方)/i.test(after)))return 'otherWeight';
+ const firstUnit=unitLabel.exec(text);
+ if(!firstUnit)return total || (field==='weight' && /毛重\s*(?:为|是|[:：])?\s*$/.test(before))?'total':'plain';
+ if(/^\s*[（(]?\s*(?:[/／]\s*(?:托盘|托|箱|件)|(?:每|单)(?:个)?(?:托盘|托|箱|件))/.test(after))return 'unit';
  if(unitLabel.test(before)){
-  if(total&&!/(?:每[箱件]|单[箱件])(?:的)?\s*$/.test(before.slice(0,total.index)))return 'uncertain';
+  if(total&&!/(?:每|单)(?:个)?(?:托盘|托|箱|件)(?:的)?\s*$/.test(before.slice(0,total.index)))return 'uncertain';
   return /[0-9]/.test(before.split(unitLabel).at(-1))?'uncertain':'unit';
  }
  if(unitLabel.test(after))return 'uncertain';
@@ -42,7 +46,7 @@ export function extract(text){
   const scoped=matches.map(match=>({match,scope:numeric?quantityScope(text,match,key):'plain'}));
   let selected=scoped[0];
   if(scoped.length>1){
-   const candidates=scoped.filter(item=>item.scope!=='unit');
+   const candidates=scoped.filter(item=>item.scope!=='unit' && item.scope!=='otherWeight');
    if(candidates.length!==1||candidates[0].scope!=='total'){
     evidence[key]='多处数值或描述，需要人工确认：'+(key==='boxes'?text:matches.map(m=>m[0]).join(' / '));
     continue;
@@ -53,6 +57,8 @@ export function extract(text){
   const prefix=text.slice(0,match.index);
   if(key==='boxes'&&(!validBoxes(match[1])||/[A-Za-z0-9/／⁄.^+＋\-−]\s*$/.test(prefix))){
    evidence[key]='无效箱数，须人工确认正整数：'+text;
+  }else if(scope==='otherWeight'){
+   evidence[key]='该数值不是整票毛重，须核对含包装的总毛重：'+text;
   }else if(numeric&&(scope==='unit'||scope==='uncertain'||partialQuantity(prefix))){
    evidence[key]='数量范围、分隔符或单件数据，须人工确认总量：'+text;
   }else{

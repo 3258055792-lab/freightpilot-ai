@@ -217,3 +217,19 @@ test('external mode sends the configured model and credential only to the select
   await assert.rejects(requestModel(bad,{},()=>assert.fail('unexpected request')));
  }
 });
+
+test('calculation arguments must match unambiguous shipment quantities in the inquiry',async()=>{
+ const base={product_name:'塑料收纳盒',category:'普货一类',volume_cbm:'3',weight_kg:'400'};
+ for(const [quantities,proposed,label] of [
+  ['总体积3方，净重400kg，含包装毛重待称。',base,'整票总毛重'],
+  ['总体积3方，净重380kg，总毛重400kg。',{...base,weight_kg:'380'},'整票总毛重'],
+  ['单箱体积3方，总毛重400kg。',base,'整票总体积'],
+ ]){
+  const registry=toolRegistry({request:async()=>assert.fail('ambiguous or contradictory quantities reached approval')});
+  const reply=await runAgent({prompt:'塑料收纳盒从中国海运到巴西，'+quantities,customerInquiry:true,registry,
+   ...model(call('freight_calculate',proposed))});
+  assert.equal(reply.status,'not_calculated');
+  assert.ok(reply.reason.includes(label));
+  assert.ok(!reply.events.some(e=>e.type==='tool_call'&&e.name==='freight_calculate'));
+ }
+});

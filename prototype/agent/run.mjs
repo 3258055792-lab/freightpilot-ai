@@ -1,6 +1,7 @@
 import {settings,requestModel} from './model-settings.mjs';
 import {apply,runFreight} from '../harness/freight-plugin.mjs';
 import {matchesBaseFreightProduct,parseBaseFreightInquiry} from './base-freight-inquiry.mjs';
+import {extract} from '../../frontend/workbench/dist/core.js';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 
@@ -72,6 +73,14 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    if(!t)throw Error('Unknown tool requested');
    let args;try{args=JSON.parse(call.function.arguments)}catch{throw Error('Invalid tool JSON')}
    if(!args||Array.isArray(args)||typeof args!=='object')throw Error('Tool arguments must be an object');
+   if(customerInquiry && t.name==='freight_calculate') {
+    const {fields,evidence}=extract(prompt);
+    for(const [field,parameter,label] of [['weight','weight_kg','整票总毛重'],['volume','volume_cbm','整票总体积']]) {
+     if(evidence[field] && (!fields[field] || Number(fields[field])!==Number(args[parameter]))) {
+      return {status:'not_calculated',reason:'本次未试算。请核对客户原文中的'+label+'。',events};
+     }
+    }
+   }
    const canAdvance=baseFreight && calls.length===1 && t.name==='freight_classify' && registry.has('freight_calculate') &&
     matchesBaseFreightProduct(args.product_name,baseFreight);
    if(canAdvance)args.product_name=baseFreight.args.product_name;

@@ -55,3 +55,24 @@ test('per-item measurements keep independently stated shipment totals',()=>{
   assert.deepEqual([result.fields.boxes,result.fields.volume,result.fields.weight],[boxes,volume,weight],original);
  }
 });
+
+test('only shipment gross weight and volume can fill the quotation fields',()=>{
+ const examples=[
+  ['净重400公斤，含包装毛重待过磅。','',''],
+  ['400kg（净重），总体积3CBM。','','3'],
+  ['体积重500kg，实际总毛重待复核。','',''],
+  ['计费重量500kg，总体积3立方米。','','3'],
+  ['货物密度约150kg/m³，总体积3CBM。','','3'],
+  ['每托盘体积1.5立方米，每托盘毛重200公斤。','',''],
+  ['净重380kg，总毛重400kg，总体积3方。','400','3'],
+  ['毛重400kg（净重380kg），总体积3方。','400','3'],
+  ['30箱，每托盘毛重200kg，整票总毛重400kg，总体积3方。','400','3'],
+  ['200kg/托盘，共30箱，整票总体积3方。','','3'],
+ ];
+ for(const [text,weight,volume] of examples){
+  const result=extract(text);
+  assert.equal(result.fields.weight,weight,text);
+  assert.equal(result.fields.volume,volume,text);
+  if(!weight)assert.ok(result.evidence.weight,text);
+ }
+});
