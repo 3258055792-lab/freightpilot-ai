@@ -2,6 +2,7 @@ import hashlib
 import sqlite3
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from unittest.mock import patch
 import unittest
 import uuid
@@ -195,7 +196,7 @@ class SampleQuoteReviewTest(unittest.TestCase):
                     call("review", version=version, input=values)
                 self.assertEqual(call("read")["trial_issue"], issue)
                 history.append({"case_version": version, **issue})
-            with sqlite3.connect(db) as connection:
+            with closing(sqlite3.connect(db)) as connection:
                 for table, count in [("trial_blocks", 3), ("decisions", 4), ("operations", 1), ("effects", 1), ("results", 1)]:
                     self.assertEqual(connection.execute("SELECT COUNT(*) FROM "+table).fetchone()[0], count)
 
