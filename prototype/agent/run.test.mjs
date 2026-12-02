@@ -353,14 +353,14 @@ test('an alternate-unit original takes precedence over a truncated reply or unsu
 
 test('an explicitly mixed shipment keeps its totals out of a single-product estimate',async()=>{
  const {mixedCargoFollowup}=await import('./base-freight-inquiry.mjs');
- for(const detail of ['混装塑料收纳盒和不锈钢水杯','本票两种不同商品一起混装']){
+ for(const detail of ['混装塑料收纳盒和不锈钢水杯','本票两种不同商品一起混装','塑料收纳盒和不锈钢水杯两种商品混装','两种货物合装，品名分别为塑料收纳盒和不锈钢水杯','本票含两种不同品名：塑料收纳盒、不锈钢水杯']){
   const prompt='中国海运到巴西，'+detail+'，总体积3CBM，总毛重400kg，请试算基础运费。';
   const result=await runAgent({prompt,customerInquiry:true,fetchImpl:async()=>assert.fail('mixed cargo reached model')});
   assert.equal(result.status,'not_calculated');
   assert.match(result.reason,/按每个品名分别提供总体积/);
   assert.deepEqual(result.events,[]);
  }
- for(const text of ['同款收纳盒红蓝两种颜色混装','不混装塑料杯和其他品名','禁止两种不同商品混装']){
+ for(const text of ['同款收纳盒红蓝两种颜色混装','不混装塑料杯和其他品名','禁止两种不同商品混装','塑料收纳盒两种规格合装','禁止塑料收纳盒和不锈钢水杯两种商品混装']){
   assert.equal(mixedCargoFollowup(text),undefined);
  }
 });
