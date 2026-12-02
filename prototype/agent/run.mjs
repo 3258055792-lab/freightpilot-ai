@@ -1,6 +1,6 @@
 import {settings,requestModel} from './model-settings.mjs';
 import {apply,runFreight} from '../harness/freight-plugin.mjs';
-import {mixedCargoFollowup,matchesBaseFreightProduct,parseBaseFreightInquiry,shipmentQuantityFollowup} from './base-freight-inquiry.mjs';
+import {mixedCargoFollowup,matchesBaseFreightProduct,parseBaseFreightInquiry,shipmentRouteFollowup,shipmentQuantityFollowup} from './base-freight-inquiry.mjs';
 import {extract} from '../../frontend/workbench/dist/core.js';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
@@ -21,7 +21,11 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
  if(customerInquiry) messages[0].content+=' 当前为客户询价。仅支持巴西海运。需要明确目的国、运输方式、具体商品、总体积CBM及总重量kg；缺项、歧义、混装或其他路线请追问或转人工，禁止猜测。对本基础运费试算无需提供港口或城市。资料齐全且唯一候选时，下一步必须调用 freight_calculate；即使分类工具返回 pending_review，也应发起该工具请求，因为该工具内部会暂停并向本机操作员询问分类确认。不要在回复文字中要求客户代替操作员确认。仅使用客户明确选择的附加服务。';
  const seen=new Set();const events=[];const started=Date.now();
  let sourceSha;
+ const routeIssue=customerInquiry ? shipmentRouteFollowup(prompt) : '';
  if(customerInquiry) {
+  if(routeIssue && /试算|估算|计算|请报价/.test(prompt)) {
+   return {status:'not_calculated',reason:'本次未试算。'+routeIssue.message,events};
+  }
   const mixed=mixedCargoFollowup(prompt);
   if(mixed)return {status:'not_calculated',reason:'本次未试算。'+mixed,events};
   const catalog=JSON.parse(await runFreight('freight_lookup',{}));
@@ -85,6 +89,7 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    let args;try{args=JSON.parse(call.function.arguments)}catch{throw Error('Invalid tool JSON')}
    if(!args||Array.isArray(args)||typeof args!=='object')throw Error('Tool arguments must be an object');
    if(customerInquiry && t.name==='freight_calculate') {
+    if(routeIssue)return {status:'not_calculated',reason:'本次未试算。'+routeIssue.message,events};
     if(quantityQuestion)return {status:'not_calculated',reason:quantityQuestion.reason,events};
     if(baseFreight && ['fumigation','hinge_count','pallet_foot_count'].some(key=>{
      const unset=key==='fumigation'?false:0;

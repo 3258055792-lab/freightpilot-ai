@@ -364,3 +364,21 @@ test('an explicitly mixed shipment keeps its totals out of a single-product esti
   assert.equal(mixedCargoFollowup(text),undefined);
  }
 });
+
+test('explicit reverse routes and unresolved destinations or modes prompt clarification',async()=>{
+ const {shipmentRouteFollowup}=await import('./base-freight-inquiry.mjs');
+ const tail='，塑料收纳盒，总体积3CBM，总毛重400kg，请试算基础运费。';
+ for(const [route,expected] of [
+  ['从巴西海运到中国',/从巴西运往中国/],
+  ['从中国海运，巴西和秘鲁还未决定',/确认本票的目的国/],
+  ['中国发货到巴西，运输方式尚未确认',/是否走海运/],
+  ['中国发海运，目的国待补充',/确认本票的目的国/],
+ ]){
+  const result=await runAgent({prompt:route+tail,customerInquiry:true,fetchImpl:()=>assert.fail('unresolved route reached model')});
+  assert.equal(result.status,'not_calculated');
+  assert.match(result.reason,expected);
+  assert.deepEqual(result.events,[]);
+ }
+ assert.equal(shipmentRouteFollowup('之前从巴西海运到中国，本票确认从中国海运到巴西'+tail),undefined);
+ assert.equal(shipmentRouteFollowup('运输方式尚未确认，最终确认走海运'+tail),undefined);
+});

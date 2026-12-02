@@ -1,6 +1,6 @@
 import {settings,requestModel} from './model-settings.mjs';
 import {readIntakeSection} from './sop.mjs';
-import {mixedCargoFollowup} from './base-freight-inquiry.mjs';
+import {mixedCargoFollowup,shipmentRouteFollowup} from './base-freight-inquiry.mjs';
 import {extract} from '../../frontend/workbench/dist/core.js';
 
 export async function caseIntake(text) {
@@ -17,13 +17,22 @@ export async function caseIntake(text) {
   if(!call || call.name!=='record_inquiry' || choice.finish_reason==='length')throw Error('模型未返回完整摘录，请重新识别或手工填写');
   const found=JSON.parse(call.arguments);
   const {fields,evidence}=extract(text);
-  const quoted=k=>typeof found?.[k]==='string' && found[k].trim() && text.includes(found[k]) ? found[k] : '';
+  const quoted=k=>{
+    const value=typeof found?.[k]==='string'?found[k].trim():'';
+    if(!value || /^(?:待补充|待确认|待定|未知|不详|未提供|尚未确定)$/.test(value))return '';
+    return text.includes(value)?value:'';
+  };
   for(const k of ['goods','country']){fields[k]=quoted(k);if(fields[k])evidence[k]=fields[k];}
   const mixed=mixedCargoFollowup(text);
   if(mixed){fields.goods='';evidence.goods=mixed;}
-  const mode=quoted('mode');
+  const route=shipmentRouteFollowup(text);
+  if(route?.destinationIssue){
+    fields.country=route.statedDestination;
+    evidence.country=route.destinationIssue;
+  }
+  const mode=route?.modeIssue?'':quoted('mode');
   const required={goods:'具体品名',country:'目的国',mode:'运输方式',volume:'整票总体积',weight:'整票总毛重'};
   const gaps=Object.entries(required).filter(([k])=>k==='mode'?!mode:!fields[k]||(['weight','volume'].includes(k)&&Number(fields[k])<=0)).map(([,v])=>v);
-  const status=mixed || (gaps.length?'请补充或核对：'+gaps.join('、'):fields.country==='巴西'&&mode==='海运'?'资料已齐，请核对后选择合成运价表。':'当前样例仅覆盖巴西海运，请人工核对路线。');
+  const status=mixed || route?.message || (gaps.length?'请补充或核对：'+gaps.join('、'):fields.country==='巴西'&&mode==='海运'?'资料已齐，请核对后选择合成运价表。':'当前样例仅覆盖巴西海运，请人工核对路线。');
   return {fields,evidence,mode,status,file,sha,sop,...(mixed?{followup:mixed}:{})};
 }
