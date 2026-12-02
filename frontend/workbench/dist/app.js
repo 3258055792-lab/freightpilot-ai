@@ -8,6 +8,17 @@ let state=saved?.schema===1?saved:{schema:1,cases:[],rules:[],actor:'本机操�
 let view='overview',active=state.cases[0]?.id,filter={},demoStep=0;
 let pendingRestore=null,restoreSelection=0;
 const unsentReviewNotes=new Map();
+function readReviewNote(id){
+ try{return sessionStorage.getItem('freightpilot.reviewNote.'+id) ?? unsentReviewNotes.get(id);}
+ catch{return unsentReviewNotes.get(id);}
+}
+function writeReviewNote(id,text){
+ if(text)unsentReviewNotes.set(id,text);else unsentReviewNotes.delete(id);
+ try{
+  const key='freightpilot.reviewNote.'+id;
+  if(text)sessionStorage.setItem(key,text);else sessionStorage.removeItem(key);
+ }catch{/* The current page still retains the note if tab storage is unavailable. */}
+}
 const current=()=>state.cases.find(c=>c.id===active);
 class StorageConflict extends Error {
  constructor(){super('工作台记录已更新。请先复制未保存的输入，再刷新读取最新记录。');}
@@ -294,7 +305,7 @@ function draftCard(c){
  else if(selected && a?.state==='APPROVED' && a.scope==='classification_trial')controls.push(btn('生成内部报价草稿','draft-calculate'));
  else if(selected && a?.state==='CONSUMED' && d.quote)controls.push(btn('申请内部草稿审核','draft-review'));
  else if(activeApproval?.state==='PENDING'){
-  if(activeApproval.scope==='internal_quote_review')controls.push('<label>审核意见（选填）<textarea id="draft-review-note" maxlength="500" rows="2">'+esc(unsentReviewNotes.get(activeApproval.approval_id))+'</textarea></label>');
+  if(activeApproval.scope==='internal_quote_review')controls.push('<label>审核意见（选填）<textarea id="draft-review-note" maxlength="500" rows="2">'+esc(readReviewNote(activeApproval.approval_id))+'</textarea></label>');
   controls.push(btn('批准本版','draft-approve'),btn('拒绝本版','draft-reject'));
  }
  const intake=sameInquiry(c.intake?.inquiry_text,c.text)?c.intake:null;
@@ -521,7 +532,7 @@ async function action(a){
    const reason=$('#draft-review-note')?.value?.trim();
    if(reason && d.approval.scope==='internal_quote_review' && (a==='draft-approve'||a==='draft-reject'))body.reason=reason;
    await draftCall(c,a.slice(6),body);
-   if(a==='draft-approve'||a==='draft-reject')unsentReviewNotes.delete(body.id);
+   if(a==='draft-approve'||a==='draft-reject')writeReviewNote(body.id,'');
   }
   break;
  }
@@ -610,7 +621,7 @@ function bind(){
  const reviewNote=$('#draft-review-note');
  if(reviewNote){
   const id=current().serverDraft.approval.approval_id;
-  reviewNote.oninput=()=>{if(reviewNote.value)unsentReviewNotes.set(id,reviewNote.value);else unsentReviewNotes.delete(id);};
+  reviewNote.oninput=()=>writeReviewNote(id,reviewNote.value);
  }
  const inquiry=$('#inquiry'), mode=$('#draft-mode');
  if(inquiry && mode){
