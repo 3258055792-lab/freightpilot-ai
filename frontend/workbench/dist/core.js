@@ -147,4 +147,27 @@ export function reselectChannel(c,actor){
 }
 export function placeOrder(c,actor,customerConfirmed){if(!customerConfirmed||c.approval!=='已确认'||c.trial!=='已生成'||c.order!=='未下单')throw Error('需已生成试算、人工记录客户确认且尚未下单');c.order='待订舱';c.quote='客户已确认';c.events.push({at:new Date().toISOString(),node:'客户下单',location:'待补充',note:'工作台登记；未向承运商下单'});log(c,'登记客户确认与订单',actor);}
 export function cloneCase(c){const n=newCase(c.name+' · 副本');n.text=c.text;n.fields={...c.fields};n.evidence={...c.evidence};n.parentId=c.id;log(n,'复制案例','操作员',c.id);return n;}
-export function addEvent(c,event,actor){if(['未下单','已停止'].includes(c.order))throw Error('请先登记订单');if(!event.node||!event.location)throw Error('节点和当前位置必填');c.events.push({...event,at:new Date().toISOString()});c.order=event.node;c.exception=event.exception?'异常待处理':'无异常';log(c,'物流节点更新',actor,JSON.stringify(event));}
+export function addEvent(c,event,actor){
+ if(['未下单','已停止'].includes(c.order))throw Error('请先登记订单');
+ if(!event.node||!event.location)throw Error('节点和当前位置必填');
+ c.events.push({...event,at:new Date().toISOString()});
+ c.order=event.node;
+ if(event.exception)c.exception='异常待处理';
+ log(c,'物流节点更新',actor,JSON.stringify(event));
+}
+
+// Older versions cleared a pending exception whenever an ordinary checkpoint was saved.
+export function restoreOpenException(c){
+ if(c.exception!=='无异常' || !c.events.some(e=>e?.exception===true))return;
+ for(let i=c.logs.length-1;i>=0;i--){
+  const entry=c.logs[i];
+  if(entry?.action==='人工确认异常已解决')return;
+  if(entry?.action!=='物流节点更新')continue;
+  let checkpoint;
+  try{checkpoint=JSON.parse(entry.details);}catch{continue;}
+  if(checkpoint?.exception===true){
+   c.exception='异常待处理';
+   return;
+  }
+ }
+}

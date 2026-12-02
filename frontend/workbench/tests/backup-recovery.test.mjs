@@ -435,3 +435,36 @@ test('a report opened during a manual refresh accepts the same read and rejects 
   assert.equal(ui.state().cases[0].serverDraft.approval.state,'REJECTED');
  }
 });
+
+test('an order exception survives ordinary checkpoints, legacy restore and reload until explicitly resolved',async()=>{
+ const c=core.newCase('合成订单延误');
+ c.fields=core.extract('目的国：德国，货名：收纳盒，货物类别：普货，2方，320kg，20箱，40天，派送需求：到门，清关需求：代理清关，税费需求：DAP').fields;
+ c.selected='海运';
+ core.confirmClassification(c,'测试');core.requestApproval(c,rules,'测试');
+ core.decide(c,true,'测试');core.placeOrder(c,'测试',true);
+ const checkpoint=(node,exception)=>({node,exception,location:'合成港',note:'合成节点'});
+ core.addEvent(c,checkpoint('已订舱',true),'测试');
+ core.addEvent(c,checkpoint('运输中',false),'测试');
+ assert.equal(c.exception,'异常待处理');
+
+ // Older writers stored the last checkpoint flag while preserving every action in order.
+ c.exception='无异常';
+ const legacy=backup([c]),store={value:JSON.stringify(legacy)};
+ assert.equal(page(store).state().cases[0].exception,'异常待处理');
+ const ui=page({});
+ await ui.select(legacy);await ui.action('confirm-restore');await ui.action('orders');
+ assert.equal(ui.state().cases[0].exception,'异常待处理');
+ assert.match(ui.html(),/节点曾报异常/);
+ await ui.action('resolve-exception');
+ await assert.rejects(ui.action('resolve-exception'),/没有待处理异常/);
+ const resolved=ui.state().cases[0];
+ assert.equal(resolved.exception,'无异常');
+ assert.equal(resolved.logs.filter(log=>log.action==='人工确认异常已解决').length,1);
+ core.addEvent(resolved,checkpoint('目的港到达',false),'测试');
+ assert.equal(page({value:JSON.stringify(backup([resolved]))}).state().cases[0].exception,'无异常');
+
+ core.addEvent(resolved,checkpoint('清关中',true),'测试');
+ core.addEvent(resolved,checkpoint('派送中',false),'测试');
+ resolved.exception='无异常';
+ assert.equal(page({value:JSON.stringify(backup([resolved]))}).state().cases[0].exception,'异常待处理');
+});
