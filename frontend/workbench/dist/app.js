@@ -299,6 +299,9 @@ function pastTrialRejections(draft){
   return 'v'+case_version+' · '+source+' · 试算许可已拒绝。此许可未执行试算、未生成报价。\n许可记录 '+trial_id;
  });
 }
+function intakeReferenceLine(reference){
+ return '资料核对规范：'+reference.file+' · '+reference.section+' · SHA-256 '+reference.sha256;
+}
 function quoteHistoryLines(draft){
  const labels={PENDING:'待审核',APPROVED:'已批准',CONSUMED:'已使用',REJECTED:'已拒绝',INVALIDATED:'已失效'};
  return (draft.quote_history||[]).map(record=>{
@@ -308,7 +311,8 @@ function quoteHistoryLines(draft){
   return ['v'+record.case_version+' · '+source.file+' · '+record.calculation,
    source.sheet+'!'+source.band_cell+' / '+source.price_cell+' · SHA-256 '+source.sha256,
    '试算许可：'+labels[record.trial_state]+' · '+record.trial_id,
-   '草稿审核：'+reviewed+(record.review_id?' · '+record.review_id:''),...note].join('\n');
+   '草稿审核：'+reviewed+(record.review_id?' · '+record.review_id:''),...note,
+   ...(record.intake_reference?[intakeReferenceLine(record.intake_reference)]:[])].join('\n');
  });
 }
 function draftCard(c){
@@ -408,6 +412,8 @@ function backendReport(c,d=currentDraft(c)){
   lines.push('基础运费：'+q.base_freight_usd+' USD',q.calculation,'最终应付：待核定',
    '运价来源：'+q.source.file+' / '+q.source.sheet+'!'+q.source.price_cell,
    'SHA-256：'+q.source.sha256,...q.unresolved);
+  if(q.intake_reference)lines.push(intakeReferenceLine(q.intake_reference),q.intake_reference.text);
+  else lines.push('本版未留存资料核对规范的引用。');
  }else if(d.trial_issue)lines.push('本版试算受阻，未生成基础运费。',trialIssueText(d.trial_issue));
  else lines.push(d.unbound_inquiry?'当前原文尚无已核对的基础运费。':'本版尚未生成基础运费。');
  const states={PENDING:'待审批',APPROVED:'已批准',REJECTED:'已拒绝',CONSUMED:'已使用',INVALIDATED:'已失效'};

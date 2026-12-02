@@ -1,3 +1,4 @@
+import hashlib
 import sqlite3
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,14 @@ from workbench_draft import dispatch
 
 
 class SampleQuoteReviewTest(unittest.TestCase):
+    def test_an_unverified_sop_cannot_be_cited_as_a_quotation_reference(self):
+        from sample_quote import intake_reference
+        with tempfile.TemporaryDirectory() as tmp, patch("sample_quote.SAMPLES", Path(tmp)):
+            self.assertIsNone(intake_reference())
+            (Path(tmp) / "SOP-01-v1.md").write_text("## §1 新内容\n未登记的文本", encoding="utf-8")
+            (Path(tmp) / "SHA256SUMS").write_text("0" * 64 + "  SOP-01-v1.md\n", encoding="utf-8")
+            self.assertIsNone(intake_reference())
+
     def test_switch_back_and_reject_retries(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = ApprovalStore(Path(tmp) / "cases.db")
@@ -39,6 +48,12 @@ class SampleQuoteReviewTest(unittest.TestCase):
                 trial = call("approve", **decision_args(trial))
                 calculated = call("calculate", **decision_args(trial))
                 self.assertEqual(calculated["quote"]["base_freight_usd"], expected)
+                reference = calculated["quote"]["intake_reference"]
+                raw = (Path(__file__).resolve().parents[2] / "data/sample/fp01" / reference["file"]).read_bytes()
+                self.assertEqual(reference["sha256"], hashlib.sha256(raw).hexdigest())
+                self.assertIn(reference["section"], raw.decode("utf-8"))
+                self.assertIn(reference["text"], raw.decode("utf-8"))
+                self.assertEqual(calculated["quote_history"][-1]["intake_reference"], reference)
                 review = call("review", **request)
                 self.assertEqual(review["approval"]["snapshot"]["quote"], calculated["quote"])
                 previous = decision_args(review)

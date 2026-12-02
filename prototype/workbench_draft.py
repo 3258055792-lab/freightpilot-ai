@@ -35,6 +35,8 @@ def quote_history(db, key):
             record = {name: row[name] for name in row.keys() if name not in ("result_json", "review_reason")}
             if row["review_reason"] and row["review_reason"] != DEFAULT_DECISION_REASON:
                 record["review_reason"] = row["review_reason"]
+            if quote.get("intake_reference"):
+                record["intake_reference"] = quote["intake_reference"]
             history.append({**record, "calculation": quote["calculation"], "source": quote["source"]})
     return history
 
