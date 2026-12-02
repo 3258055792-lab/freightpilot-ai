@@ -1,5 +1,49 @@
 import {extract} from '../../frontend/workbench/dist/core.js';
 
+const shipmentDimensions = [
+  {
+    field: 'volume', label: '整票总体积', unit: 'CBM', request: '整票总体积（CBM）',
+    mention: /体积|方数|立方|容积|CBM|m[³3]|volume|cubic|cu\.?\s*ft|ft[³3]|lit(?:er|re)|[0-9０-９一二两三四五六七八九十半]\s*(?:方|升|L\b)/i,
+    explicit: /总体积|整票体积|total\s+volume/i,
+  },
+  {
+    field: 'weight', label: '整票总毛重', unit: 'KG', request: '整票总毛重（含包装，KG）',
+    mention: /重量|毛重|净重|总重|公斤|千克|吨|磅|weight|gross|G\.?\s*W\.?|kilos?|pounds?|tonnes?|[0-9０-９一二两三四五六七八九十半]\s*(?:克|斤|kgs?\b|lbs?\b|t\b|g\b)/i,
+    explicit: /总毛重|总重|整票毛重|gross\s+weight|G\.\s*W\./i,
+  },
+];
+const partialMeasurement = /每(?:个|一|\d+)?(?:纸箱|托盘|箱|托|件)|单(?:个|箱|托|件)|[/／]\s*(?:箱|托|件|ctn|carton|pallet)|\bper\s+(?:carton|box|pallet)|净重|不含包装|体积重|计费重|密度|net\s+weight|N\.?\s*W\.?/i;
+const notMeasured = /待(?:称|量|测|补|核|确认|过磅)|(?:仍|尚|还)(?:在(?:复核|核对|确认|测量|过磅)|没|未)|未(?:知|称|量|确认|提供|核定)|没有(?:称|量)|暂[无缺]|待定|不确定|不详/;
+
+// SOP-01 §1 calls for shipment totals. An unparsed dimension may still be
+// present in another format, in which case the operator checks the original.
+export function shipmentQuantityFollowup(prompt, {fields}) {
+  if (!/海运\s*(?:发往|运往|到|至)\s*巴西|巴西[，,、\s]*(?:走|选|用|运输方式[：:])?\s*海运/.test(prompt)) return;
+  const hasMeasurements = fields.boxes || shipmentDimensions.some(({mention}) => mention.test(prompt));
+  if (!hasMeasurements && !/(?:试算|计算|估算)(?:一下)?(?:基础)?运费/.test(prompt)) return;
+  const recorded = [];
+  const ask = [];
+  const check = [];
+  const clauses = prompt.split(/[，,。；;、\n]/);
+  for (const {field, label, unit, request, mention, explicit} of shipmentDimensions) {
+    if (Number(fields[field]) > 0 && Number.isFinite(Number(fields[field]))) {
+      recorded.push(label+' '+fields[field]+' '+unit);
+      continue;
+    }
+    const supplied = clauses.some(clause => mention.test(clause) && !notMeasured.test(clause)
+      && (explicit.test(clause) || !partialMeasurement.test(clause)));
+    if (supplied) check.push(request);
+    else ask.push(request);
+  }
+  if (!ask.length && !check.length) return;
+  if (fields.boxes) recorded.push('箱数 '+fields.boxes+' 箱');
+  const response = ['本次未试算。'];
+  if (recorded.length) response.push('已从原文记录'+recorded.join('、')+'。');
+  if (check.length) response.push('请操作员先核对原文中'+check.join('、')+'的单位、数值或范围。');
+  if (ask.length) response.push('请补充或确认'+ask.join('、')+'。');
+  return {reason: response.join(''), needsCustomer: ask.length > 0};
+}
+
 export function matchesBaseFreightProduct(modelName, {goods,args:{product_name:product}}) {
   if (typeof modelName !== 'string') return false;
   const name = modelName.trim();

@@ -4,7 +4,7 @@ export const emptyFields=()=>Object.fromEntries(Object.keys(FIELDS).map(k=>[k,''
 export const validBoxes=value=>typeof value==='string'&&/^\d+$/.test(value.trim())&&Number.isSafeInteger(Number(value))&&Number(value)>0;
 // Reject a numeric suffix when its left context still belongs to the quantity.
 function partialQuantity(prefix){
- return /(?:[0-9]\s*[,，~～至到]|[0-9]\s+|[0-9][eE]|[.．/／⁄×*^+＋\-−])\s*$/.test(prefix);
+ return /(?:[0-9]\s*[,，~～至到]|[0-9]\s+|[0-9][eE]|[.．/／⁄×*^+＋\-−–—])\s*$/.test(prefix);
 }
 const englishGross=/(?:\bG\.?\s*W\.?|\bgross\s+(?:weight|wt\.?))\s*[:：=]?\s*$/i;
 const totalLabel={

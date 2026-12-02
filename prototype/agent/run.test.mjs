@@ -169,7 +169,6 @@ test('incomplete or ambiguous inquiries and requests with extra services do not 
     [completeInquiry.replace('3CBM', '3到4CBM'), '塑料收纳盒（塑料收纳盒）'],
     [completeInquiry.replace('30箱', '30箱加泳镜'), '塑料收纳盒（塑料收纳盒）'],
     [completeInquiry.replace('，请试算', '，需熏蒸，试算'), '塑料收纳盒（塑料收纳盒）'],
-    [completeInquiry.replace('总体积3CBM，', ''), '塑料收纳盒'],
     [completeInquiry.replace('3CBM', '3到4CBM'), '塑料收纳盒'],
     [completeInquiry.replace('到巴西', '到巴西或墨西哥'), '塑料收纳盒'],
     [completeInquiry.replace('30箱', '30箱加泳镜'), '塑料收纳盒'],
@@ -294,5 +293,57 @@ test('a direct calculation must match the services in a fully recognized custome
   const result=await runAgent({prompt,customerInquiry:true,registry,...model(call('freight_calculate',projected))});
   assert.equal(result.status,'not_calculated');
   assert.match(result.reason,/附加服务与客户原文不一致/);
+ }
+});
+
+test('incomplete Brazil sea inquiries ask for the unconfirmed shipment total and preserve known values',async()=>{
+ const base='中国海运到巴西，塑料收纳盒30箱，';
+ for(const [text,known,question] of [
+  ['总体积3CBM，净重380公斤，含包装毛重待称。','整票总体积 3 CBM','整票总毛重（含包装，KG）'],
+  ['单箱体积0.1方，总毛重400公斤，总体积还在核对。','整票总毛重 400 KG','整票总体积（CBM）'],
+  ['总毛重400公斤，请试算基础运费。','箱数 30 箱','整票总体积（CBM）'],
+  ['请试算基础运费。','箱数 30 箱','整票总体积（CBM）、整票总毛重（含包装，KG）'],
+ ]){
+  const result=await runAgent({prompt:base+text,customerInquiry:true,
+   fetchImpl:async()=>assert.fail('explicitly missing totals need no model request'),
+   registry:toolRegistry({request:async()=>assert.fail('unconfirmed total reached approval')})});
+  assert.equal(result.status,'not_calculated');assert.equal(result.estimate,undefined);
+  assert.ok(result.reason.includes(known),result.reason);
+  assert.equal(result.reason.split('请补充或确认')[1],question+'。');
+  assert.doesNotMatch(result.reason,/具体商品|模型支持/);
+  assert.deepEqual(result.events,[]);
+ }
+});
+
+test('nonstandard units and ambiguous totals are routed to the operator using the original inquiry',async()=>{
+ for(const text of ['总毛重0.4吨','净重380公斤，总毛重0.4吨','总毛重四百公斤','总毛重为 350–400 kg','gross weight four hundred pounds']){
+  const prompt='塑料收纳盒从中国海运到巴西，总体积3CBM，'+text;
+  const result=await runAgent({prompt,customerInquiry:true,...model({content:'重新报一遍重量体积，报价 999 USD'})});
+  assert.equal(result.status,'not_calculated',text);
+  assert.match(result.reason,/请操作员先核对原文中整票总毛重/,text);
+  assert.match(result.reason,/整票总体积 3 CBM/,text);
+  assert.doesNotMatch(result.reason,/请补充|999/,text);
+ }
+});
+
+test('a shipment without totals does not interrupt a catalog lookup unrelated to calculating an estimate',async()=>{
+ const stub=model(call('freight_lookup',{}),{content:'本地目录查询完成'});
+ const result=await runAgent({prompt:'请查询巴西海运报价来源目录。',customerInquiry:true,...stub});
+ assert.equal(stub.requests.length,2);
+ assert.ok(result.events.some(e=>e.type==='tool_result'&&e.name==='freight_lookup'));
+ assert.doesNotMatch(result.reason,/请补充/);
+});
+
+
+test('an alternate-unit original takes precedence over a truncated reply or unsupported calculation',async()=>{
+ const prompt='中国海运到巴西，塑料收纳盒，总体积3CBM，总毛重0.4吨。';
+ const calculation=call('freight_calculate',{product_name:'塑料收纳盒',category:'普货一类',volume_cbm:'3',weight_kg:'400'});
+ const truncated=async()=>({ok:true,json:async()=>({choices:[{finish_reason:'length',message:{content:'999 USD'}}]})});
+ for(const fetchImpl of [truncated,model(calculation).fetchImpl]){
+  const result=await runAgent({prompt,customerInquiry:true,fetchImpl,
+   registry:toolRegistry({request:async()=>assert.fail('the original needs operator verification')})});
+  assert.equal(result.status,'not_calculated');
+  assert.match(result.reason,/操作员先核对原文中整票总毛重/);assert.doesNotMatch(result.reason,/请补充|999/);
+  assert.equal(result.estimate,undefined);assert.equal(result.events.filter(e=>e.type==='tool_call').length,0);
  }
 });

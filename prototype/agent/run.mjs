@@ -1,6 +1,6 @@
 import {settings,requestModel} from './model-settings.mjs';
 import {apply,runFreight} from '../harness/freight-plugin.mjs';
-import {matchesBaseFreightProduct,parseBaseFreightInquiry} from './base-freight-inquiry.mjs';
+import {matchesBaseFreightProduct,parseBaseFreightInquiry,shipmentQuantityFollowup} from './base-freight-inquiry.mjs';
 import {extract} from '../../frontend/workbench/dist/core.js';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
@@ -34,6 +34,11 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    return {status:'not_calculated',reason:'本次未试算。没有可用的已归档运价来源。',events};
   }
  }
+ const quantities=customerInquiry ? extract(prompt) : undefined;
+ const quantityQuestion=customerInquiry ? shipmentQuantityFollowup(prompt,quantities) : undefined;
+ if(quantityQuestion?.needsCustomer) {
+  return {status:'not_calculated',reason:quantityQuestion.reason,events,elapsed_ms:Date.now()-started};
+ }
  const baseFreight=sourceSha ? parseBaseFreightInquiry(prompt) : undefined;
  const schema=[...registry.values()].map(t=>{
   let parameters=t.parameters;
@@ -49,8 +54,12 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
   const response=await requestModel(config,{messages,tools:schema,tool_choice:'auto',temperature:0,max_tokens:1200,stream:false},fetchImpl);
   if(!response.ok)throw Error(`Local model HTTP ${response.status}`);
   const data=await response.json();const answer=data.choices?.[0]?.message;
-  if(!answer||data.choices[0].finish_reason==='length')throw Error('Incomplete model response');
+  if(!answer)throw Error('Incomplete model response');
   emit({type:'model_response',round,model:data.model??config.model,usage:data.usage??null});
+  if(data.choices[0].finish_reason==='length'){
+   if(quantityQuestion)return {status:'not_calculated',reason:quantityQuestion.reason,events,elapsed_ms:Date.now()-started};
+   throw Error('Incomplete model response');
+  }
   const calls=answer.tool_calls??[];
   if(!Array.isArray(calls)||calls.length>4)throw Error('Invalid tool batch');
   if(!calls.length) {
@@ -58,7 +67,7 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    if(customerInquiry) {
     return {
      status:'not_calculated',
-     reason:'本次未试算。请核对目的国、运输方式、具体商品、总体积（CBM）及总重量（KG），并确认模型支持工具调用。',
+     reason:quantityQuestion?.reason || '本次未试算。模型未提交可执行的试算请求，请操作员核对询价适用范围与工具调用记录。',
      events,elapsed_ms,
     };
    }
@@ -74,16 +83,17 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    let args;try{args=JSON.parse(call.function.arguments)}catch{throw Error('Invalid tool JSON')}
    if(!args||Array.isArray(args)||typeof args!=='object')throw Error('Tool arguments must be an object');
    if(customerInquiry && t.name==='freight_calculate') {
+    if(quantityQuestion)return {status:'not_calculated',reason:quantityQuestion.reason,events};
     if(baseFreight && ['fumigation','hinge_count','pallet_foot_count'].some(key=>{
      const unset=key==='fumigation'?false:0;
      return (args[key]??unset)!==(baseFreight.args[key]??unset);
     })) {
      return {status:'not_calculated',reason:'本次未试算。工具提交的附加服务与客户原文不一致，请核对熏蒸商检、合页和卡脚的选择与数量。',events};
     }
-    const {fields,evidence}=extract(prompt);
+    const {fields,evidence}=quantities;
     for(const [field,parameter,label] of [['weight','weight_kg','整票总毛重'],['volume','volume_cbm','整票总体积']]) {
      if(evidence[field] && (!fields[field] || Number(fields[field])!==Number(args[parameter]))) {
-      return {status:'not_calculated',reason:'本次未试算。请核对客户原文中的'+label+'。',events};
+      return {status:'not_calculated',reason:'本次未试算。请操作员核对工具提交的'+label+'与客户原文是否一致。',events};
      }
     }
    }
