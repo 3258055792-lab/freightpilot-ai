@@ -125,13 +125,14 @@ function followupMessage(id,draft,label,action){
 }
 function followupPanel(c){
  if(!c.text?.trim()||c.locked)return '';
- const full=customerFollowup(c.fields,c.text);
- if(!full)return '<p>目前没有需要向客户补问的事项。</p>';
- if(c.fields.country!=='巴西'||savedTransport(c,c.text)!=='海运'){
-  return followupMessage('customer-followup',full,'给客户的补充询问','copy-followup');
- }
  const intake=sameInquiry(c.intake?.inquiry_text,c.text)?c.intake:null;
- const base=intake?.followup || customerFollowup(c.fields,c.text,'base');
+ const country=c.fields.country,mode=savedTransport(c,c.text);
+ const askTransport=Boolean(intake && !mode);
+ const full=customerFollowup(c.fields,c.text,'full',askTransport);
+ if(!full)return '<p>目前没有需要向客户补问的事项。</p>';
+ const possibleBaseDestination=country==='巴西' || (intake && !country);
+ if(!possibleBaseDestination || (mode!=='海运' && !askTransport))return followupMessage('customer-followup',full,'给客户的补充询问','copy-followup');
+ const base=intake?.followup || customerFollowup(c.fields,c.text,'base',askTransport);
  const primary=base?followupMessage('customer-followup',base,'基础运费试算补问','copy-followup'):'<p>基础运费试算所需资料已齐。</p>';
  if(base===full)return primary;
  return primary+'<details><summary>完整运输方案补问</summary>'+followupMessage('service-followup',full,'给客户的补充询问','copy-service-followup')+'</details>';

@@ -452,3 +452,27 @@ test('a draft save receipt records the recognized version while retaining later 
  assert.equal(nodes['#inquiry'].value,'操作员继续输入的内容');
  assert.equal(context.renderCount,undefined);
 });
+
+test('the customer-facing question asks for pending transport or destination before service details',()=>{
+ const {context}=harness(), c=context.getCase();
+ c.text='中国发货到巴西，运输方式待确认。';
+ c.intake={inquiry_text:c.text,mode:''};
+ c.fields={...core.emptyFields(),country:'巴西',goods:'塑料收纳盒',weight:'400',volume:'3'};
+ let panel=context.followupPanel(c);
+ assert.match(panel.split('<details>')[0],/哪种运输方式/);
+ assert.doesNotMatch(panel.split('<details>')[0],/多久|清关|多少箱|总毛重|总体积/);
+ assert.match(panel,/service-followup/);
+ c.fields.volume='';
+ const primary=context.followupPanel(c).split('<details>')[0];
+ assert.match(primary,/哪种运输方式/);assert.match(primary,/总体积是多少立方米/);
+ c.text='从中国海运，目的国待确认。';c.intake={inquiry_text:c.text,mode:'海运'};
+ c.fields.country='';c.fields.volume='3';
+ panel=context.followupPanel(c);
+ assert.match(panel.split('<details>')[0],/发往哪个国家/);
+ assert.doesNotMatch(panel.split('<details>')[0],/哪种运输方式|清关/);
+ c.text='从中国发货，目的国和运输方式待确认。';c.intake={inquiry_text:c.text,mode:''};
+ panel=context.followupPanel(c).split('<details>')[0];
+ assert.match(panel,/发往哪个国家/);assert.match(panel,/哪种运输方式/);assert.doesNotMatch(panel,/清关/);
+ c.text='中国空运到德国。';c.intake={inquiry_text:c.text,mode:'空运'};c.fields.country='德国';
+ assert.match(context.followupPanel(c),/清关/);assert.doesNotMatch(context.followupPanel(c),/哪种运输方式|基础运费试算补问/);
+});

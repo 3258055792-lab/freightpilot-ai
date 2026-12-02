@@ -85,11 +85,12 @@ export function extract(text){
  return {fields:f,evidence,provisionalFields};
 }
 export function missing(f){return Object.keys(FIELDS).filter(k=>!String(f[k]??'').trim() || f[k]==='待核验' || ['volume','weight','boxes','days'].includes(k)&&(!Number.isFinite(+f[k])||+f[k]<=0) || k==='boxes'&&!validBoxes(f[k]));}
-export function customerFollowup(fields,text='',scope='full'){
+export function customerFollowup(fields,text='',scope='full',askTransport=false){
  const gaps=new Set(missing(fields));
  if(scope==='base'){
   for(const key of gaps)if(!['goods','country','volume','weight'].includes(key))gaps.delete(key);
  }
+ if(askTransport)gaps.add('mode');
  // An explicit preference can answer a customer question before it maps to a tariff field.
  const clauses=text.match(/[^。；;！？!?\n]+[？?]?/g)||[];
  const statements=clauses.filter(clause=>!/[？?]|是否|能否|可否|还是|吗|么|能不能|可不可以/.test(clause)).join('。');
@@ -106,6 +107,7 @@ export function customerFollowup(fields,text='',scope='full'){
  const questions=[];
  if(gaps.has('goods'))questions.push('这票货具体是什么产品？');
  if(gaps.has('country'))questions.push('货物准备发往哪个国家？');
+ if(gaps.has('mode'))questions.push('这票货准备采用哪种运输方式？');
  const quantities=[['boxes','一共有多少箱'],['volume','整票货物的总体积是多少立方米'],['weight','含包装的总毛重是多少公斤']]
   .filter(([key])=>gaps.has(key)).map(([,question])=>question);
  if(quantities.length)questions.push(quantities.join('，')+'？');
