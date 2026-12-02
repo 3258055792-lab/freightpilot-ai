@@ -284,6 +284,12 @@ function trialIssueText(issue){
 function pastTrialIssues(draft){
  return (draft.past_trial_issues||[]).map(issue=>'v'+issue.case_version+' · '+trialIssueText(issue));
 }
+function pastTrialRejections(draft){
+ return (draft.past_trial_rejections||[]).map(({case_version,source_ref,trial_id})=>{
+  const source=['A','B'].includes(source_ref)?'运价表 '+source_ref:'来源 '+source_ref;
+  return 'v'+case_version+' · '+source+' · 试算许可已拒绝。此许可未执行试算、未生成报价。\n许可记录 '+trial_id;
+ });
+}
 function quoteHistoryLines(draft){
  const labels={PENDING:'待审核',APPROVED:'已批准',CONSUMED:'已使用',REJECTED:'已拒绝',INVALIDATED:'已失效'};
  return (draft.quote_history||[]).map(record=>{
@@ -324,9 +330,11 @@ function draftCard(c){
  const history=quoteHistoryLines(d||{});
  const issue=d?.trial_issue;
  const issueCard=issue?'<div class="notice"><strong>本版试算受阻</strong><p>'+esc(trialIssueText(issue))+'</p>'+workbookButton(issue.source)+'</div>':'';
+ const rejections=pastTrialRejections(d||{});
+ const rejectedCard=rejections.length?'<details><summary>历史拒绝的试算许可（'+rejections.length+'）</summary>'+rejections.map(line=>'<pre>'+esc(line)+'</pre>').join('')+'</details>':'';
  const pastIssues=pastTrialIssues(d||{});
  const pastCard=pastIssues.length?'<details><summary>历史受阻版本（'+pastIssues.length+'）</summary>'+pastIssues.map(line=>'<p>'+esc(line)+'</p>').join('')+'</details>':'';
- return archive+card('后端分类试算审批（合成）',(intake?'<p>'+esc(intake.status)+'</p><details><summary>依据：SOP-01 §1</summary>'+esc(intake.sop)+'<p>'+esc(intake.file)+' · '+esc(intake.sha)+'</p></details>':'')+picker+routePicker+'<p>'+info+'</p>'+(d?.review_issue?'<p>'+esc(d.review_issue)+'</p>':'')+issueCard+(d?.quote?'<p>基础运费 '+esc(d.quote.calculation)+' · '+esc(d.quote.source.file)+' / '+esc(d.quote.source.price_cell)+'</p><p>来源 SHA-256：'+esc(d.quote.source.sha256)+'</p>'+workbookButton(d.quote.source)+'<p>'+d.quote.unresolved.map(esc).join(' ')+'</p>':'')+'<p>'+ (a && a.case.version===d?.version?(a.scope==='internal_quote_review'?'内部草稿审核 · ':'试算许可 · '):'')+esc(statuses[activeApproval?.state] || '本版尚未申请')+'</p><div class="actions">'+controls.join('')+'</div>'+(history.length?'<details><summary>历版试算与审核（'+history.length+'）</summary>'+history.map((line,index)=>'<pre>'+esc(line)+'</pre>'+workbookButton(d.quote_history[index].source)).join('')+'</details>':'')+pastCard+'<small>修改客户原文或试算资料后，请保存人工修改。请按当前原文核对目的国和运输方式。</small>');
+ return archive+card('后端分类试算审批（合成）',(intake?'<p>'+esc(intake.status)+'</p><details><summary>依据：SOP-01 §1</summary>'+esc(intake.sop)+'<p>'+esc(intake.file)+' · '+esc(intake.sha)+'</p></details>':'')+picker+routePicker+'<p>'+info+'</p>'+(d?.review_issue?'<p>'+esc(d.review_issue)+'</p>':'')+issueCard+(d?.quote?'<p>基础运费 '+esc(d.quote.calculation)+' · '+esc(d.quote.source.file)+' / '+esc(d.quote.source.price_cell)+'</p><p>来源 SHA-256：'+esc(d.quote.source.sha256)+'</p>'+workbookButton(d.quote.source)+'<p>'+d.quote.unresolved.map(esc).join(' ')+'</p>':'')+'<p>'+ (a && a.case.version===d?.version?(a.scope==='internal_quote_review'?'内部草稿审核 · ':'试算许可 · '):'')+esc(statuses[activeApproval?.state] || '本版尚未申请')+'</p><div class="actions">'+controls.join('')+'</div>'+(history.length?'<details><summary>历版试算与审核（'+history.length+'）</summary>'+history.map((line,index)=>'<pre>'+esc(line)+'</pre>'+workbookButton(d.quote_history[index].source)).join('')+'</details>':'')+pastCard+rejectedCard+'<small>修改客户原文或试算资料后，请保存人工修改。请按当前原文核对目的国和运输方式。</small>');
 }
 async function saveBackend(c,fields,text,mode=selectedTransport(c,text)){
  const rate=$('#draft-source')?.value;
@@ -406,6 +414,8 @@ function backendReport(c,d=currentDraft(c)){
   if(prior.approval)history.push('旧版审批：'+prior.approval.approval_id+' · '+(states[prior.approval.state]||prior.approval.state));
  }
  if(history.length)lines.push('','历版试算与审核',...history);
+ const rejections=pastTrialRejections(d);
+ if(rejections.length)lines.push('','历史拒绝的试算许可',...rejections);
  const pastIssues=pastTrialIssues(d);
  if(pastIssues.length)lines.push('','历史受阻版本',...pastIssues);
  lines.push('本记录仅供团队复核模拟业务。');

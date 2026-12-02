@@ -64,6 +64,50 @@ class SampleQuoteReviewTest(unittest.TestCase):
             self.assertEqual({row["trial_state"] for row in history}, {"CONSUMED"})
             self.assertEqual(len({row[key] for row in history for key in ("trial_id","review_id")}), 6)
 
+    def test_denied_trial_survives_revision_and_restart_as_a_separate_no_calculation_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "cases.db"
+            store = ApprovalStore(database)
+            store.seed_demo()
+            case = str(uuid.uuid4())
+            values = {"product_name": "塑料收纳盒", "weight_kg": "400", "volume_cbm": "3"}
+
+            def call(action, **body):
+                return dispatch(store, action, case, body)
+
+            def decide_args(draft):
+                approval = draft["approval"]
+                return dict(id=approval["approval_id"], version=draft["version"],
+                            hash=approval["snapshot_hash"], revision=approval["revision"])
+
+            old = call("save", input=values, expected_version=1, rate_source="A")
+            pending = call("request", input=values, version=old["version"])
+            rejected = call("reject", **decide_args(pending))
+            self.assertIsNone(rejected["quote"])
+            self.assertEqual(rejected["past_trial_rejections"], [])
+            record = {"case_version": old["version"], "source_ref": "A", "trial_id": pending["approval"]["approval_id"]}
+
+            fresh = call("save", input=values, expected_version=old["version"], rate_source="B")
+            self.assertEqual(fresh["quote_history"], [])
+            self.assertEqual(fresh["past_trial_rejections"], [record])
+            with self.assertRaises(ServiceError):
+                call("calculate", **decide_args(rejected))
+            trial = call("request", input=values, version=fresh["version"])
+            approved = call("approve", **decide_args(trial))
+            quote = call("calculate", **decide_args(approved))
+            self.assertEqual(quote["quote"]["base_freight_usd"], "2280.00")
+            review = call("review", input=values, version=fresh["version"])
+            call("approve", **decide_args(review))
+
+            store = ApprovalStore(database)
+            latest = call("read")
+            self.assertEqual(latest["past_trial_rejections"], [record])
+            self.assertEqual([r["source"]["file"] for r in latest["quote_history"]], ["rate-B-v1.xlsx"])
+            self.assertEqual(latest["approval"]["scope"], "internal_quote_review")
+            self.assertEqual(latest["approval"]["state"], "APPROVED")
+            other = dispatch(store, "save", str(uuid.uuid4()), dict(input=values, expected_version=1, rate_source="A"))
+            self.assertEqual(other["past_trial_rejections"], [])
+
     def test_rate_and_density_blocks_stay_with_their_versions_and_transient_errors_can_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "cases.db"

@@ -375,3 +375,20 @@ test('a blocked draft shows its source and next step; an amended version can req
  const [current,previous]=report().split('历史受阻版本');
  assert.doesNotMatch(current,/F5|本版试算受阻/);assert.match(previous,/v2.*F5/);
 });
+
+test('a previous refused trial stays read-only on the case and report as the next rate version advances',()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ nodes['meta[name=local-inquiries]']={};
+ c.serverDraft={version:3,rate_source:'B',input:{product_name:'塑料收纳盒',volume_cbm:'3',weight_kg:'400',inquiry_text:c.text},
+  quote:null,approval:null,past_trial_rejections:[{case_version:2,source_ref:'A',trial_id:'rejected-A-id'}]};
+ const card=()=>vm.runInContext('draftCard(current())',context);
+ const report=()=>vm.runInContext('backendReport(current())',context);
+ assert.match(card(),/data-action="draft-request"/);
+ for(const output of [card(),report()]){
+  assert.match(output,/历史拒绝的试算许可/);assert.match(output,/v2 · 运价表 A · 试算许可已拒绝/);
+  assert.match(output,/此许可未执行试算、未生成报价/);assert.match(output,/rejected-A-id/);
+  assert.doesNotMatch(output,/2460|data-action="draft-calculate"/);
+ }
+ const [now,past]=report().split('历史拒绝的试算许可');
+ assert.match(now,/本版尚无审批记录/);assert.doesNotMatch(now,/已拒绝/);assert.doesNotMatch(past,/B 表|运价表 B/);
+});

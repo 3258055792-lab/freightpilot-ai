@@ -66,6 +66,16 @@ def dispatch(store, action, case_id, body, *, browser_form=False):
         approval = store._approval_view(db, store._scoped_approval(db, human, latest[0])) if latest else None
         if action == "read":
             history = quote_history(db, key)
+            rejections = db.execute("""
+                SELECT a.case_version, a.source_ref, a.approval_id AS trial_id
+                FROM approvals a
+                JOIN decisions d ON d.approval_id=a.approval_id AND d.tenant_id=a.tenant_id
+                WHERE a.tenant_id=? AND a.case_id=? AND a.case_version<?
+                    AND a.scope='classification_trial' AND d.decision='REJECT'
+                    AND NOT EXISTS (SELECT 1 FROM operations o
+                                    WHERE o.tenant_id=a.tenant_id AND o.approval_id=a.approval_id)
+                ORDER BY a.case_version, a.rowid
+            """, (*key, version)).fetchall()
             blocks = db.execute("""
                 SELECT a.case_version, b.issue_json FROM trial_blocks b
                 JOIN approvals a ON a.approval_id=b.approval_id
@@ -84,6 +94,7 @@ def dispatch(store, action, case_id, body, *, browser_form=False):
         return {"version": version, "input": values, "approval": approval, "rate_source": source,
                 "review_issue": draft_review_issue(source, values or {}),
                 "trial_issue": trial_issue, "past_trial_issues": past_issues,
+                "past_trial_rejections": [dict(row) for row in rejections],
                 "quote_history": history, "quote": json.loads(result[0]).get("quote") if result else None}
     if action == "save":
         legacy_browser_save = browser_form
