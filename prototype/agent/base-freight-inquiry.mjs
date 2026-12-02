@@ -11,11 +11,10 @@ export function matchesBaseFreightProduct(modelName, {goods,args:{product_name:p
 
 // An explicit service list has one selection verb and a quantity for each counted service.
 // If any part needs interpretation, leave the whole inquiry to the normal model workflow.
+const selectionPrefix = /^(?:另需|还需|需要|另选|加选|选用|选择)\s*[:：]?\s*/;
 function selectedServices(clause) {
-  const list = /^(?:另需|还需|需要|另选|加选|选用|选择)\s*[:：]?\s*(.+)$/.exec(clause);
-  if (!list) return;
   const services = {};
-  for (const text of list[1].split(/[、和及]/).map(value => value.trim())) {
+  for (const text of clause.replace(selectionPrefix, '').split(/[、和及]/).map(value => value.trim())) {
     if (text === '熏蒸商检' && !services.fumigation) {
       services.fumigation = true;
       continue;
@@ -33,11 +32,17 @@ export function parseBaseFreightInquiry(prompt) {
   // Advance only when every clause is accounted for. Other formats and
   // service quantities or free-form requests continue through the regular model flow.
   const clauses = prompt.trim().replace(/[.!！]$/, '').split(/[，,；;。\n]/).map(clause => clause.trim()).filter(Boolean);
-  const includeServices = clauses.length === 6;
-  if (clauses.length !== 5 && !includeServices) return;
-  const serviceIndex = includeServices ? clauses.findIndex(clause => /^(?:另需|还需|需要|另选|加选|选用|选择)/.test(clause)) : -1;
-  const services = includeServices ? selectedServices(clauses[serviceIndex] || '') : {};
-  if (!services) return;
+  if (clauses.length < 5 || clauses.length > 8) return;
+  const includeServices = clauses.length > 5;
+  let services = {};
+  if (includeServices) {
+    const start = clauses.findIndex(clause => selectionPrefix.test(clause));
+    if (start < 0) return;
+    // Commas can separate services as well as the goods, route and shipment totals.
+    const listLength = clauses.length - 5;
+    services = selectedServices(clauses.splice(start, listLength).join('、'));
+    if (!services || clauses.length !== 5) return;
+  }
   const request = includeServices
     ? /^(?:请)?(?:试算|计算)(?:一下)?基础运费(?:及|和|与)(?:这些服务(?:的费用)?|所选服务费|附加服务费|服务费)$/
     : /^(?:请)?(?:试算|计算)(?:一下)?基础运费$/;
@@ -51,7 +56,6 @@ export function parseBaseFreightInquiry(prompt) {
     clauses.findIndex(clause => hasQuantity(clause, evidence.weight, /^(?:整票)?(?:总)?(?:毛重|重量)\s*[:：]?\s*$/)),
     clauses.findIndex(clause => request.test(clause)),
   ];
-  if (includeServices) positions.push(serviceIndex);
   const matched = new Set(positions);
   if (matched.has(-1) || matched.size !== positions.length) return;
   const goods = clauses.find((_, index) => !matched.has(index)).replace(/^(?:货名|货物名称)\s*[:：]\s*/, '');

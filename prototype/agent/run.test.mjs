@@ -274,6 +274,13 @@ test('an incomplete, conflicting or open-ended service selection cannot use the 
   assert.equal(parseBaseFreightInquiry(inquiry(services)),undefined,services);
  }
  assert.equal(parseBaseFreightInquiry(inquiry('选用卡脚3件')).args.pallet_foot_count,3);
+ const normalized=parseBaseFreightInquiry(inquiry('另需熏蒸商检、合页2件、卡脚4件'));
+ for(const list of ['另需熏蒸商检，合页2件，卡脚4件','另需熏蒸商检、合页2件，卡脚4件']) {
+  assert.deepEqual(parseBaseFreightInquiry(inquiry(list)),normalized);
+ }
+ for(const list of ['另需合页2件，是否需要熏蒸尚未决定','另需合页2件，合页5件','另需熏蒸商检，保险']) {
+  assert.equal(parseBaseFreightInquiry(inquiry(list)),undefined);
+ }
 });
 
 test('a direct calculation must match the services in a fully recognized customer inquiry',async()=>{
