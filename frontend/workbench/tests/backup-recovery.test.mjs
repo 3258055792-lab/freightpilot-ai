@@ -514,3 +514,20 @@ test('only a generated browser quote can register a customer order when the same
  assert.equal(reload.state().cases[0].events.length,1);assert.equal(reload.state().cases[0].order,'待订舱');
  assert.match(reload.html(),/1,260\.00/);assert.doesNotMatch(reload.html(),/2460\.00/);
 });
+
+test('competition steps and demo copies target a demo after a normal case was selected',async()=>{
+ const demo=core.newCase('合成演示案例'),ordinary=core.newCase('合成普通案例');
+ demo.demo=true;
+ const state={...backup([ordinary,demo]),demoLoaded:true};
+ const ui=page({value:JSON.stringify(state)});
+ for(const [step,view] of [[0,'detail'],[6,'orders']]){
+  ui.run('active=state.cases[0].id; demoStep='+step);
+  await ui.action('demo-operate');
+  assert.equal(ui.run('current().id'),demo.id);
+  assert.equal(ui.run('view'),view);
+ }
+ ui.run('active=state.cases[0].id');
+ await ui.action('demo-clone');
+ assert.equal(ui.run('current().parentId'),demo.id);
+ assert.deepEqual(ui.state().cases.find(c=>c.id===ordinary.id),ordinary);
+});
