@@ -12,6 +12,26 @@ from workbench_draft import dispatch
 
 
 class SampleQuoteReviewTest(unittest.TestCase):
+    def test_a_mixed_original_can_be_saved_but_its_total_cannot_authorize_one_product(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ApprovalStore(Path(tmp) / "cases.db")
+            store.seed_demo()
+            case = str(uuid.uuid4())
+            values = {"product_name": "塑料收纳盒", "weight_kg": "400", "volume_cbm": "3",
+                      "destination_country": "巴西", "transport_mode": "海运",
+                      "inquiry_text": "中国海运到巴西，混装塑料收纳盒和不锈钢水杯，总体积3方，总毛重400公斤。"}
+            row = dispatch(store, "save", case, {"expected_version": 1, "rate_source": "A", "input": values})
+            self.assertIn("按每个品名", row["review_issue"])
+            self.assertEqual(row["input"], values)
+            with self.assertRaisesRegex(ServiceError, "按每个品名"):
+                dispatch(store, "request", case, {"version": row["version"], "input": values})
+            self.assertIsNone(dispatch(store, "read", case, {})["approval"])
+            values["inquiry_text"] = "拆分后本票只有塑料收纳盒，总体积3方，总毛重400公斤。"
+            corrected = dispatch(store, "save", case, {"expected_version": row["version"], "rate_source": "A", "input": values})
+            self.assertIsNone(corrected["review_issue"])
+            request = dispatch(store, "request", case, {"version": corrected["version"], "input": values})
+            self.assertEqual(request["approval"]["state"], "PENDING")
+
     def test_an_unverified_sop_cannot_be_cited_as_a_quotation_reference(self):
         from sample_quote import intake_reference
         with tempfile.TemporaryDirectory() as tmp, patch("sample_quote.SAMPLES", Path(tmp)):

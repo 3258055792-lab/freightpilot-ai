@@ -15,6 +15,7 @@ import sys
 import unicodedata
 import uuid
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -70,7 +71,25 @@ def require_string(value: Any, name: str, minimum: int = 1, maximum: int = 128) 
     return value
 
 
+@lru_cache(maxsize=1)
+def mixed_cargo_rule():
+    rules = json.loads((Path(__file__).with_name("brazil-sea-scope.json")).read_text(encoding="utf-8"))
+    return tuple(re.compile(pattern) for pattern in rules["patterns"]), rules["followup"]
+
+
+def mixed_cargo_issue(source_ref, values):
+    text = values.get("inquiry_text")
+    if source_ref in ("A", "B") and text:
+        patterns, message = mixed_cargo_rule()
+        if any(pattern.search(text) for pattern in patterns):
+            return message
+    return None
+
+
 def draft_review_issue(source_ref: str, values: dict[str, Any]) -> Optional[str]:
+    mixed = mixed_cargo_issue(source_ref, values)
+    if mixed:
+        return mixed
     if "inquiry_text" in values:
         required = (("product_name", "具体品名"), ("volume_cbm", "总体积"), ("weight_kg", "总毛重"))
         missing = [label for key, label in required if not values.get(key)]
@@ -662,7 +681,11 @@ class ApprovalStore:
                                              (principal.tenant_id, approval["source_ref"], approval["source_version"])).fetchone()[0]
                     if hashlib.sha256(raw).hexdigest() != approval["source_bytes_sha256"]:
                         raise ServiceError(409, "SOURCE_CHANGED", "运价原件与审批快照不一致")
-                    sample = calculate_sample(approval["source_ref"], raw, json.loads(approval["snapshot_json"])["input"])
+                    values = json.loads(approval["snapshot_json"])["input"]
+                    mixed = mixed_cargo_issue(approval["source_ref"], values)
+                    if mixed:
+                        raise ServiceError(409, "MIXED_CARGO", mixed)
+                    sample = calculate_sample(approval["source_ref"], raw, values)
                     issue = sample.get("trial_issue")
                     if issue:
                         connection.execute("INSERT INTO trial_blocks(approval_id,issue_json) VALUES(?,?)",

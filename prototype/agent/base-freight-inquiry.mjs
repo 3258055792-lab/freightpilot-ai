@@ -1,5 +1,12 @@
 import {extract} from '../../frontend/workbench/dist/core.js';
 
+import scope from '../brazil-sea-scope.json' with {type:'json'};
+
+const mixedCargoPatterns=scope.patterns.map(pattern=>new RegExp(pattern,'u'));
+export function mixedCargoFollowup(text){
+  if(mixedCargoPatterns.some(pattern=>pattern.test(text)))return scope.followup;
+}
+
 const shipmentDimensions = [
   {
     field: 'volume', label: '整票总体积', unit: 'CBM', request: '整票总体积（CBM）',

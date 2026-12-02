@@ -1,6 +1,6 @@
 import {settings,requestModel} from './model-settings.mjs';
 import {apply,runFreight} from '../harness/freight-plugin.mjs';
-import {matchesBaseFreightProduct,parseBaseFreightInquiry,shipmentQuantityFollowup} from './base-freight-inquiry.mjs';
+import {mixedCargoFollowup,matchesBaseFreightProduct,parseBaseFreightInquiry,shipmentQuantityFollowup} from './base-freight-inquiry.mjs';
 import {extract} from '../../frontend/workbench/dist/core.js';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
@@ -22,6 +22,8 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
  const seen=new Set();const events=[];const started=Date.now();
  let sourceSha;
  if(customerInquiry) {
+  const mixed=mixedCargoFollowup(prompt);
+  if(mixed)return {status:'not_calculated',reason:'本次未试算。'+mixed,events};
   const catalog=JSON.parse(await runFreight('freight_lookup',{}));
   if(!Array.isArray(catalog.versions)) {
    return {status:'error',reason:'本次未试算。无法读取本地运价来源。',events};
