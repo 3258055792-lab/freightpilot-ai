@@ -11,11 +11,11 @@
   "dist/inquiry-panel.js": "f908d2ab696bb206a65e34e8c3f4997c88098359aba80a12d75a90a9e9032b35",
   "dist/style.css": "1b3b457896ee93fb892d4b69e6cde5699b182515cf0a2c1ae4ec9e7a48a93c37",
   "dist/tracking.html": "6050e6d8690e138228e4a59a859bac46aa8296577ddc1b1f87bcf58222ba3abc",
-  "dist/tracking.js": "a6694d4b2f18f75a1d1bdb36d56c4def820c279fcc9ef7669284f2060bee2564",
+  "dist/tracking.js": "e8bcd82647737d8368370bae841ddcce5e354e51f82bc2f4f0a7007c790f061e",
   "fixtures.json": "ad532c634b7952215941dba1ddb5af78d291d0ab923ff805544fa5f49d950023",
   "package.json": "9ae21b0d630d74f81b99f5c39b38c1a534aa34aa24f2d296195f1cafb1606b2f",
   "tests/backup-recovery.test.mjs": "57fccc1ee3a64feb51ad02ffe39d6c9322c7382e9e9835672a04d82243af97e3",
-  "tests/container-tracking.test.mjs": "179b5cfb3224e0d3e63ef57687d6f498001ba5520e40b3dc31a5a274426aa142",
+  "tests/container-tracking.test.mjs": "d61f6100be937107a70813c4779ffa6b398dca0228914ab0bde6eec315ddca6b",
   "tests/inquiry-panel.test.mjs": "6d6f66a9fb66346b7bda49b37d38d7e3f7f9aca0f441dc51a06ed3cce35cd076",
   "tests/ui-regression.test.mjs": "8c65854980942be59d6029a1f7de1323c8e54863325b8f292b9fdb14cf864162",
   "tests/workflow.test.mjs": "5272d66130c8d9e9829da43400110dde140add752a57cd0a351ab668e3d5fa9f"

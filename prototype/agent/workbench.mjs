@@ -1,4 +1,4 @@
-import {lookupContainers} from './container-tracking.mjs';
+import {lookupContainers,TrackingSourceError} from './container-tracking.mjs';
 import {estimateReceipt} from './estimate-receipt.mjs';
 import {settings,publicSettings,formSettings,saveSettings,probe} from './model-settings.mjs';
 import {execFile} from 'node:child_process';
@@ -144,5 +144,5 @@ createServer(async(req,res)=>{
     if(file==='tracking.html')body=body.replace('</head>','<meta name="container-tracking" content="enabled"></head>');
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
-  }catch(error){json(400,{error:error.message});}
+  }catch(error){json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}
 }).listen(port,'127.0.0.1',()=>console.log('工作台 '+origin));

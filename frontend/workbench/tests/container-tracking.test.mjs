@@ -32,7 +32,7 @@ test('invalid input, upstream error, and no exact match are distinct', async () 
     await assert.rejects(lookupContainers(input, () => calls++), /完整提单号/);
   }
   assert.equal(calls, 0);
-  for (const response of [new Response('', {status: 503}), json({Data: null}), json({Data: [], ErrMsg:'error'})]) {
+  for (const response of [new Response('', {status: 503}), json({Data: [], ErrMsg:'error'})]) {
     await assert.rejects(lookupContainers(bill, async () => response), /暂时不可用/);
   }
   const none = await lookupContainers(bill, async () => json({Data:[{tdh:'UNRELATED'}]}));
@@ -83,4 +83,43 @@ test('changing bills removes old results and ignores delayed replies, including 
   await c;
   assert.equal(ui.results.children.length, 0);
   assert.match(ui.status.textContent, /不符/);
+});
+
+test('H07 rejects an unidentifiable row, even alongside a match', async () => {
+  for (const data of [null, [{}], [null], [{tdh:'  '}], [sourceRow, {}]]) {
+    await assert.rejects(lookupContainers(bill, async () => json({Data:data})), /来源响应异常/);
+  }
+});
+
+test('empty, partial, unknown and malformed responses each clear previous details', async () => {
+  const cases = [
+    [{Data:[], Total:0}, false, /未找到完全匹配的提单/],
+    [{Data:[{tdh:'OTHER'}], Total:'1'}, false, /未找到完全匹配的提单/],
+    [{Data:[{tdh:'OTHER'}], Total:2}, true, /本页未匹配，后续页待核对/],
+    [{Data:[]}, null, /本页未匹配，站方未确认总页数/],
+    [{Data:[{}]}, undefined, /来源响应异常/],
+  ];
+  for (const [data, expectedPages, message] of cases) {
+    const ui = createUi();
+    const previous = ui.submit('DEMO-OLD');
+    ui.pending[0](json({bill:'DEMO-OLD', checkedAt:new Date().toISOString(),
+      orders:[{bill:'DEMO-OLD', milestones:[], containers:[]}]}));
+    await previous;
+    assert.equal(ui.results.children.length, 1);
+    const current = ui.submit(bill);
+    assert.equal(ui.results.children.length, 0);
+    let response;
+    try {
+      const result = await lookupContainers(bill, async () => json(data));
+      assert.equal(result.morePages, expectedPages);
+      response = json(result);
+    } catch (error) {
+      if (expectedPages !== undefined) throw error;
+      response = Response.json({error:error.message}, {status:502});
+    }
+    ui.pending[1](response);
+    await current;
+    assert.match(ui.status.textContent, message);
+    assert.equal(ui.results.children.length, 0);
+  }
 });

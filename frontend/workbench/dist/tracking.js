@@ -79,9 +79,16 @@ form.addEventListener('submit', async event => {
       throw Error('返回提单号与当前查询不符，请重新查询。');
     }
     const time = new Date(result.checkedAt).toLocaleString('zh-CN', {hour12:false});
-    status.textContent = (result.orders.length ? '找到 ' + result.orders.length + ' 条同号记录，点开查看详情。' :
-      '未找到完全匹配的提单。') + ' 查询时间 ' + time +
-      (result.morePages ? '。结果仅含站方第一页，请前往泛洋核对其余记录。' : '');
+    let message;
+    if (result.orders.length) {
+      message = '找到 ' + result.orders.length + ' 条同号记录，点开查看详情。';
+      if (result.morePages) message += ' 后续页请前往泛洋核对。';
+    } else if (result.morePages === false) {
+      message = '未找到完全匹配的提单。';
+    } else {
+      message = result.morePages ? '本页未匹配，后续页待核对。' : '本页未匹配，站方未确认总页数。';
+    }
+    status.textContent = message + ' 查询时间 ' + time;
     results.replaceChildren(...result.orders.map(orderDetails));
   } catch (error) {
     if (request === current) {

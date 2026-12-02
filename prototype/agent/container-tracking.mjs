@@ -7,6 +7,8 @@ const stages = [
 
 const cell = value => typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
 
+export class TrackingSourceError extends Error {}
+
 export async function lookupContainers(input, fetcher = fetch) {
   const bill = typeof input === 'string' ? input.trim().toUpperCase() : '';
   if (!/^[A-Z0-9][A-Z0-9./-]{3,63}$/.test(bill)) {
@@ -14,20 +16,25 @@ export async function lookupContainers(input, fetcher = fetch) {
   }
   const url = new URL(endpoint);
   url.search = new URLSearchParams({tdh: bill, wybh: '', Page: '1'});
-  let data;
+  let response;
   try {
-    const response = await fetcher(url, {redirect: 'error', signal: AbortSignal.timeout(20000)});
+    response = await fetcher(url, {redirect: 'error', signal: AbortSignal.timeout(20000)});
     if (!response.ok) throw Error();
-    data = await response.json();
-    if (data?.ErrMsg || !Array.isArray(data?.Data)) throw Error();
   } catch {
-    throw Error('泛洋查询暂时不可用，请稍后重试或打开站方查询页。');
+    throw new TrackingSourceError('泛洋查询暂时不可用，请稍后重试或打开站方查询页。');
   }
+  const data = await response.json().catch(() => null);
+  if (data?.ErrMsg) throw new TrackingSourceError('泛洋查询暂时不可用，请稍后重试或打开站方查询页。');
+  if (!Array.isArray(data?.Data) || data.Data.some(row => !cell(row?.tdh))) {
+    throw new TrackingSourceError('来源响应异常，无法核对提单号，请稍后重试或打开站方查询页。');
+  }
+  const total = cell(data.Total);
+  const morePages = /^\d+$/.test(total) ? Number(total) > 1 : null;
   // The public site returns additional parties and contact details. The workbench
   // receives only displayed tracking fields for exact matches on this page.
   const matches = data.Data.filter(row => cell(row?.tdh).toUpperCase() === bill);
   return {
-    bill, checkedAt: new Date().toISOString(), morePages: Number(data.Total) > 1,
+    bill, checkedAt: new Date().toISOString(), morePages,
     orders: matches.map(row => ({
       bill, vessel: cell(row.cm), voyage: cell(row.hc), equipment: cell(row.xxxcs),
       loadingPort: cell(row.zhg), dischargePort: cell(row.xhg), destination: cell(row.jhdd),
