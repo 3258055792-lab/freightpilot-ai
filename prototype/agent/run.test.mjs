@@ -228,6 +228,8 @@ test('calculation arguments must match unambiguous shipment quantities in the in
   ['每个纸箱的体积0.1方，共30箱，总毛重400kg。',{...base,volume_cbm:'0.1'},'整票总体积'],
   ['总体积3方，净重380kg，总毛重400kg。',{...base,weight_kg:'380'},'整票总毛重'],
   ['单箱体积3方，总毛重400kg。',base,'整票总体积'],
+  ['总体积3CBM（待确认），总毛重400kg。',base,'整票总体积'],
+  ['总体积3CBM，总毛重预估400kg。',base,'整票总毛重'],
  ]){
   const registry=toolRegistry({request:async()=>assert.fail('ambiguous or contradictory quantities reached approval')});
   const reply=await runAgent({prompt:'塑料收纳盒从中国海运到巴西，'+quantities,customerInquiry:true,registry,
@@ -300,6 +302,7 @@ test('incomplete Brazil sea inquiries ask for the unconfirmed shipment total and
  const base='中国海运到巴西，塑料收纳盒30箱，';
  for(const [text,known,question] of [
   ['总体积3CBM，净重380公斤，含包装毛重待称。','整票总体积 3 CBM','整票总毛重（含包装，KG）'],
+  ['整票总体积3CBM（待确认），总毛重400kg。','整票总毛重 400 KG','整票总体积（CBM）'],
   ['单箱体积0.1方，总毛重400公斤，总体积还在核对。','整票总毛重 400 KG','整票总体积（CBM）'],
   ['总毛重400公斤，请试算基础运费。','箱数 30 箱','整票总体积（CBM）'],
   ['请试算基础运费。','箱数 30 箱','整票总体积（CBM）、整票总毛重（含包装，KG）'],

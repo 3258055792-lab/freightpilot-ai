@@ -17,7 +17,7 @@ const notMeasured = /待(?:称|量|测|补|核|确认|过磅)|(?:仍|尚|还)(?:
 
 // SOP-01 §1 calls for shipment totals. An unparsed dimension may still be
 // present in another format, in which case the operator checks the original.
-export function shipmentQuantityFollowup(prompt, {fields}) {
+export function shipmentQuantityFollowup(prompt, {fields, provisionalFields = []}) {
   if (!/海运\s*(?:发往|运往|到|至)\s*巴西|巴西[，,、\s]*(?:走|选|用|运输方式[：:])?\s*海运/.test(prompt)) return;
   const hasMeasurements = fields.boxes || shipmentDimensions.some(({mention}) => mention.test(prompt));
   if (!hasMeasurements && !/(?:试算|计算|估算)(?:一下)?(?:基础)?运费/.test(prompt)) return;
@@ -28,6 +28,10 @@ export function shipmentQuantityFollowup(prompt, {fields}) {
   for (const {field, label, unit, request, mention, explicit} of shipmentDimensions) {
     if (Number(fields[field]) > 0 && Number.isFinite(Number(fields[field]))) {
       recorded.push(label+' '+fields[field]+' '+unit);
+      continue;
+    }
+    if (provisionalFields.includes(field)) {
+      ask.push(request);
       continue;
     }
     const supplied = clauses.some(clause => mention.test(clause) && !notMeasured.test(clause)

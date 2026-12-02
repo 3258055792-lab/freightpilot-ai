@@ -87,3 +87,20 @@ test('only shipment gross weight and volume can fill the quotation fields',()=>{
   if(!weight)assert.ok(result.evidence.weight,text);
  }
 });
+
+test('provisional quantities remain evidence until a shipment total is confirmed',()=>{
+ const cases=[
+  ['总体积3CBM（待确认），总毛重400kg。','','400'],
+  ['预计总体积为3CBM，总毛重400kg。','','400'],
+  ['总体积未达到3CBM，总毛重至少400kg。','',''],
+  ['总体积3方，总毛重400kg左右。','3',''],
+  ['原预估总体积3CBM，实测总体积4CBM，总毛重400kg。','4','400'],
+  ['总体积3CBM，总毛重400kg，清关费待确认。','3','400'],
+ ];
+ for(const [text,volume,weight] of cases){
+  const result=extract(text);
+  assert.equal(result.fields.volume,volume,text);
+  assert.equal(result.fields.weight,weight,text);
+  for(const key of ['volume','weight'])if(!result.fields[key])assert.match(result.evidence[key],/须核对/);
+ }
+});

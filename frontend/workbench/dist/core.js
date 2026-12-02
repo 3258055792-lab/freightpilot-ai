@@ -23,12 +23,16 @@ const clauseBoundary=/[，,、；;。！？!?\n]|(?:但是|但|且|而|另外)(?
 const otherWeight=/净重(?:量)?|体积重(?:量)?|计费重(?:量)?|材积重|抛重|皮重|密度|(?:不含|未含)外?包装|\bN\.?\s*W\.?|\bnet\s+(?:weight|wt\.?)/i;
 const otherWeightBefore=new RegExp('(?:'+otherWeight.source+')\\s*(?:(?:合计|共计|总计|约为|约|为|是|[:：])\\s*)*$','i');
 const otherWeightAfter=new RegExp('^\\s*[（(]?\\s*(?:为|是|系)?(?:'+otherWeight.source+')(?=\\s*(?:[）)]|$))','i');
+// A quoted estimate or bound is useful evidence, but is not a confirmed total.
+const estimateBefore=/(?:预估|预计|估算|暂估|估计|大约|约|最多|至少|不到|未达(?:到)?|不超过|不低于|[<>≤≥])\s*(?:整票)?(?:总体积|体积|总毛重|毛重|总重量|重量|总重)?\s*(?:为|是|[:：=])?\s*$/;
+const estimateAfter=/^\s*[（(]?\s*(?:左右|上下|以内|以下|以上|起步|待确认|待复核|待核实|待实测|暂估|预估|估算值|未确认)/;
 function quantityScope(text,match,field){
  const prefix=text.slice(0,match.index);
  const before=prefix.split(clauseBoundary).at(-1);
  const after=text.slice(match.index+match[0].length).split(clauseBoundary,1)[0];
  const total=totalLabel[field].exec(before) || (field==='weight' && englishGross.exec(before));
  if(field==='weight'&&(otherWeightBefore.test(before)||otherWeightAfter.test(after)||/^\s*[/／]\s*(?:m[³3]|CBM|立方米|方)/i.test(after)))return 'otherWeight';
+ if((field==='volume'||field==='weight') && (estimateBefore.test(before)||estimateAfter.test(after)))return 'provisional';
  const firstUnit=unitLabel.exec(text);
  if(!firstUnit)return total || (field==='weight' && /毛重\s*(?:为|是|[:：])?\s*$/.test(before))?'total':'plain';
  if(immediatelyPerPackage.test(after) || (field==='boxes' && /每\s*$/.test(before)))return 'unit';
@@ -43,7 +47,7 @@ function quantityScope(text,match,field){
  return 'uncertain';
 }
 export function extract(text){
- const f=emptyFields(), evidence={};
+ const f=emptyFields(), evidence={}, provisionalFields=[];
  const patterns={country:/(?:目的国|国家)\s*[:：]\s*([^\n，,；;]+)/,goods:/(?:货物名称|货名)\s*[:：]\s*([^\n，,；;]+)/,category:/货物类别\s*[:：]\s*(普货|敏感货|危险品|待核验)/,volume:/(\d+(?:\.\d+)?)\s*(?:m³|m3|立方米|CBM|方)/i,weight:/(\d+(?:\.\d+)?)\s*(?:kg|公斤|千克)/i,boxes:/([+＋\-−]?\s*(?:[.．]\d+|\d+)(?:(?:[.,，．/／⁄~～至到×*^]|[eE]\s*[+＋\-−]?)\s*\d+)*)\s*(?:箱|cartons)/i,days:/(\d+)\s*天/,delivery:/派送需求\s*[:：]\s*(到门|自提)/,customs:/清关需求\s*[:：]\s*(代理清关|自行清关)/,tax:/税费需求\s*[:：]\s*(DDP|DAP|双清包税|待核验)/i};
  for(const [key, pattern] of Object.entries(patterns)){
   const matches=[...text.matchAll(new RegExp(pattern.source,pattern.flags+'g'))];
@@ -52,7 +56,7 @@ export function extract(text){
   const scoped=matches.map(match=>({match,scope:numeric?quantityScope(text,match,key):'plain'}));
   let selected=scoped[0];
   if(scoped.length>1){
-   const candidates=scoped.filter(item=>item.scope!=='unit' && item.scope!=='otherWeight');
+   const candidates=scoped.filter(({scope})=>!['unit','otherWeight','provisional'].includes(scope));
    if(candidates.length!==1||candidates[0].scope!=='total'){
     evidence[key]='多处数值或描述，需要人工确认：'+(key==='boxes'?text:matches.map(m=>m[0]).join(' / '));
     continue;
@@ -63,6 +67,9 @@ export function extract(text){
   const prefix=text.slice(0,match.index);
   if(key==='boxes'&&(!validBoxes(match[1])||/[A-Za-z0-9/／⁄.^+＋\-−]\s*$/.test(prefix))){
    evidence[key]='无效箱数，须人工确认正整数：'+text;
+  }else if(scope==='provisional'){
+   provisionalFields.push(key);
+   evidence[key]='原文为估算、界限或待确认数值，须核对整票实测总量：'+text;
   }else if(scope==='otherWeight'){
    evidence[key]='该数值不是整票毛重，须核对含包装的总毛重：'+text;
   }else if(numeric&&(scope==='unit'||scope==='uncertain'||(partialQuantity(prefix)&&!(key==='weight'&&englishGross.test(prefix))))){
@@ -72,7 +79,7 @@ export function extract(text){
    evidence[key]=match[0];
   }
  }
- return {fields:f,evidence};
+ return {fields:f,evidence,provisionalFields};
 }
 export function missing(f){return Object.keys(FIELDS).filter(k=>!String(f[k]??'').trim() || f[k]==='待核验' || ['volume','weight','boxes','days'].includes(k)&&(!Number.isFinite(+f[k])||+f[k]<=0) || k==='boxes'&&!validBoxes(f[k]));}
 export function customerFollowup(fields,text=''){
