@@ -468,3 +468,49 @@ test('an order exception survives ordinary checkpoints, legacy restore and reloa
  resolved.exception='无异常';
  assert.equal(page({value:JSON.stringify(backup([resolved]))}).state().cases[0].exception,'异常待处理');
 });
+
+test('order registration shows the last read internal review and keeps confirmation unavailable across revisions and restore',async()=>{
+ const c=backendCase(),store={};let live=structuredClone(c.serverDraft);
+ const ui=page(store,()=>live);
+ await ui.select(backup([c]));await ui.action('confirm-restore');await ui.action('orders');
+ const blocked=()=>{
+  assert.match(ui.html(),/id="customer-confirmed" disabled/);
+  assert.match(ui.html(),/data-action="place-order"[^>]* disabled/);
+ };
+ blocked();assert.match(ui.html(),/后端记录已归档/);
+ assert.doesNotMatch(ui.html(),/2460\.00/);
+ for(const [state,label] of [['PENDING','内部草稿待审核'],['APPROVED','内部草稿已批准'],['REJECTED','内部草稿已拒绝']]){
+  live.approval.state=state;
+  await ui.action('draft-read');blocked();
+  assert.match(ui.html(),new RegExp(label));
+  assert.match(ui.html(),/内部草稿 v3 · 运价表 A/);assert.match(ui.html(),/2460\.00 USD/);
+  assert.match(ui.html(),/最终应付待核定/);
+  assert.throws(()=>core.placeOrder(ui.state().cases[0],'测试',true));
+ }
+ live={...live,rate_source:'B',version:4,quote:null,approval:null};
+ await ui.action('draft-read');blocked();assert.match(ui.html(),/内部草稿 v4 · 运价表 B/);
+ assert.match(ui.html(),/本版尚未生成基础运费/);assert.doesNotMatch(ui.html(),/2460\.00|内部草稿已批准/);
+ const reload=page(store,()=>live);await reload.action('orders');
+ assert.match(reload.html(),/id="customer-confirmed" disabled/);
+ assert.match(reload.html(),/内部草稿 v4 · 运价表 B/);assert.equal(reload.state().cases[0].events.length,0);
+});
+
+test('only a generated browser quote can register a customer order when the same case has another internal review',async()=>{
+ const c=backendCase();
+ c.text='目的国：德国，货名：收纳盒，货物类别：普货，3CBM，400kg，20箱，40天，派送需求：到门，清关需求：代理清关，税费需求：DAP';
+ c.fields=core.extract(c.text).fields;c.selected='海运';
+ core.confirmClassification(c,'测试');core.requestApproval(c,rules,'测试');
+ const pending=page({value:JSON.stringify(backup([c]))});await pending.action('orders');
+ assert.match(pending.html(),/id="customer-confirmed" disabled/);
+ assert.doesNotMatch(pending.html(),/1,260\.00|2460\.00|内部草稿已批准/);
+ core.decide(c,true,'测试');
+ const store={value:JSON.stringify(backup([c]))},ui=page(store);await ui.action('orders');
+ assert.match(ui.html(),/浏览器锁定试算 v1 · 德国 · 海运/);assert.match(ui.html(),/1,260\.00/);
+ assert.doesNotMatch(ui.html(),/id="customer-confirmed" disabled|2460\.00|内部草稿已批准/);
+ await assert.rejects(ui.action('place-order'),/记录客户确认/);
+ ui.run("$('#customer-confirmed').checked=true");await ui.action('place-order');
+ assert.match(ui.html(),/id="customer-confirmed" disabled/);assert.match(ui.html(),/客户已确认/);
+ const reload=page(store);await reload.action('orders');
+ assert.equal(reload.state().cases[0].events.length,1);assert.equal(reload.state().cases[0].order,'待订舱');
+ assert.match(reload.html(),/1,260\.00/);assert.doesNotMatch(reload.html(),/2460\.00/);
+});

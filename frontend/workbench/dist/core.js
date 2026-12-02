@@ -145,7 +145,10 @@ export function reselectChannel(c,actor){
  c.quote='草稿';
  log(c,'重选货运方式',actor,'上一版试算已保留，请选择渠道并重新试算');
 }
-export function placeOrder(c,actor,customerConfirmed){if(!customerConfirmed||c.approval!=='已确认'||c.trial!=='已生成'||c.order!=='未下单')throw Error('需已生成试算、人工记录客户确认且尚未下单');c.order='待订舱';c.quote='客户已确认';c.events.push({at:new Date().toISOString(),node:'客户下单',location:'待补充',note:'工作台登记；未向承运商下单'});log(c,'登记客户确认与订单',actor);}
+export function canPlaceOrder(c){
+ return !!(c.locked && c.snapshot?.row && c.approval==='已确认' && c.trial==='已生成' && c.order==='未下单');
+}
+export function placeOrder(c,actor,customerConfirmed){if(!customerConfirmed||!canPlaceOrder(c))throw Error('需已生成试算、人工记录客户确认且尚未下单');c.order='待订舱';c.quote='客户已确认';c.events.push({at:new Date().toISOString(),node:'客户下单',location:'待补充',note:'工作台登记；未向承运商下单'});log(c,'登记客户确认与订单',actor);}
 export function cloneCase(c){const n=newCase(c.name+' · 副本');n.text=c.text;n.fields={...c.fields};n.evidence={...c.evidence};n.parentId=c.id;log(n,'复制案例','操作员',c.id);return n;}
 export function addEvent(c,event,actor){
  if(['未下单','已停止'].includes(c.order))throw Error('请先登记订单');
