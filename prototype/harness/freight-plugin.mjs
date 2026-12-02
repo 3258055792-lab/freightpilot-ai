@@ -120,7 +120,10 @@ export function apply(ctx) {
           ].join('\n'),
         });
       } catch {
-        return blocked('人工确认通道不可用，停止试算。');
+        if (!exec.signal.aborted) return blocked('人工确认通道不可用，停止试算。');
+      }
+      if (exec.signal.aborted && exec.signal.reason?.name === 'TimeoutError') {
+        return blocked('等待操作员确认已超时，本次未执行试算。请核对原文后重新发起询价。');
       }
       if (outcome !== 'allowed-once' || exec.signal.aborted) {
         return blocked('本次商品分类未获得人工确认，停止试算。');

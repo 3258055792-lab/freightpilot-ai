@@ -71,7 +71,8 @@ createServer(async(req,res)=>{
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     if(req.headers.host!=='127.0.0.1:'+port)return json(403,{error:'仅本机使用'});
-    const path=new URL(req.url,origin).pathname;
+    const url=new URL(req.url,origin);
+    const path=url.pathname;
     if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));
     if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req)));
     if(path==='/model-probe' && req.method==='POST')return json(200,await probe(formSettings(await payload(req))));
@@ -115,7 +116,7 @@ createServer(async(req,res)=>{
       const {prompt}=await payload(req);
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
-      const job={id:randomUUID(),status:'running',detail:'本地模型正在读取客户询价'};
+      const job={id:randomUUID(),prompt,status:'running',detail:'本地模型正在读取客户询价'};
       jobs.set(job.id,job);void processInquiry(job,prompt);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
@@ -126,7 +127,9 @@ createServer(async(req,res)=>{
         if(!job.decide||!['approve','reject'].includes(decision))return json(409,{error:'当前无法确认'});
         job.decide(decision==='approve'?'allowed-once':'denied');
       }else if(req.method!=='GET')return json(405,{error:'请求无效'});
-      return json(200,snapshot(job));
+      const result=snapshot(job);
+      if(req.method==='GET' && url.searchParams.get('include')==='prompt')result.prompt=job.prompt;
+      return json(200,result);
     }
     const file=path==='/'?'index.html':path.slice(1);
     if(req.method!=='GET'||!files.has(file))return json(404,{error:'不存在'});

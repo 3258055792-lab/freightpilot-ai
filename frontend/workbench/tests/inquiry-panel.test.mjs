@@ -130,14 +130,15 @@ test('reopening the panel after a tab reload reads the original job without rese
   assert.deepEqual([...saved.values()],[pending.id]);
 
   const after=workbench(saved);
-  after.responses.push(()=>response(200,pending),()=>response(200,{...pending,status:'not_calculated',detail:'已拒绝，未试算'}));
+  after.responses.push(()=>response(200,{...pending,prompt:before.el('textarea').value}),()=>response(200,{...pending,status:'not_calculated',detail:'已拒绝，未试算'}));
   await after.open();
   assert.equal(after.el('pre').textContent,pending.detail);
+  assert.equal(after.el('textarea').value,before.el('textarea').value);
   assert.equal(after.button('send').disabled,true);
   assert.equal(after.button('yes').hidden,false);
   await after.button('no').onclick();
   assert.equal(after.button('send').disabled,false);
-  assert.deepEqual(after.requests,[{path:'/inquiries/first',method:'GET'},{path:'/inquiries/first',method:'POST'}]);
+  assert.deepEqual(after.requests,[{path:'/inquiries/first?include=prompt',method:'GET'},{path:'/inquiries/first',method:'POST'}]);
   assert.equal(saved.size,0);
   const again=workbench(saved);
   await again.open();

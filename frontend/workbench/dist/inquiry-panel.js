@@ -5,7 +5,7 @@ document.body.append(panel);
 const field=panel.querySelector('textarea'),output=panel.querySelector('pre');
 const button=name=>panel.querySelector('[data-'+name+']');
 const activeInquiryKey='freightpilot.activeLocalInquiry';
-let jobId, timer;
+let jobId, timer, needsOriginal=false;
 document.addEventListener('click',async event=>{
   if(!event.target.closest('#local-inquiry'))return;
   panel.showModal();
@@ -13,6 +13,7 @@ document.addEventListener('click',async event=>{
   try{jobId=sessionStorage.getItem(activeInquiryKey);}catch{return;}
   if(!jobId)return;
   field.disabled=button('send').disabled=true;
+  needsOriginal=true;
   output.textContent='正在读取上次询价状态…';
   await refresh(jobId);
 });
@@ -28,6 +29,7 @@ async function api(path,body){
   return data;
 }
 function display(job){
+  needsOriginal=false;
   const busy=['running','review'].includes(job.status);
   if(!busy || jobId!==job.id){
     // Keep only the pending handle for this tab. The server owns all decisions.
@@ -51,8 +53,11 @@ async function refresh(id){
   clearTimeout(timer);
   button('refresh').hidden=true;
   try{
-    const job=await api('/inquiries/'+id);
-    if(previous===generation)display(job);
+    const job=await api('/inquiries/'+id+(needsOriginal?'?include=prompt':''));
+    if(previous===generation){
+      if(needsOriginal && typeof job.prompt==='string')field.value=job.prompt;
+      display(job);
+    }
   }catch(error){
     if(previous!==generation)return;
     if(error.status===404){

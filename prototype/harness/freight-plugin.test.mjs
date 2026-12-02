@@ -215,6 +215,18 @@ test('approval binds a snapshot despite argument mutation while waiting', async 
   assert.equal(result.classification_review.input.volume_cbm,'5');
 });
 
+test('an expired human review explains the timeout and produces no estimate',async()=>{
+ const controller=new AbortController();
+ const tools=registered({request:async()=>{
+  controller.abort(new DOMException('review elapsed','TimeoutError'));
+  return 'denied';
+ }});
+ const result=JSON.parse(await tools.get('freight_calculate').execute(calculation(),execution(controller.signal)));
+ assert.equal(result.status,'blocked');
+ assert.match(result.reason,/确认已超时/);
+ assertNoAmounts(result);
+});
+
 test('cancellation after approval prevents calculation', async () => {
   const controller=new AbortController();
   const tools=registered({request:async () => {controller.abort();return 'allowed-once';}});
