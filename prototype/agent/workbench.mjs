@@ -1,6 +1,8 @@
 import {estimateReceipt} from './estimate-receipt.mjs';
 import {settings,publicSettings,formSettings,saveSettings,probe} from './model-settings.mjs';
 import {execFile} from 'node:child_process';
+import {existsSync} from 'node:fs';
+import {projectPython} from '../harness/freight-plugin.mjs';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:http';
 import {createHash,randomUUID} from 'node:crypto';
@@ -9,6 +11,8 @@ import {lookupSop} from './sop.mjs';
 import {caseIntake} from './case-intake.mjs';
 import {runAgent,toolRegistry} from './run.mjs';
 
+const systemPython=process.platform==='win32'?'python':'python3';
+const draftPython=process.env.FREIGHT_PYTHON || (existsSync(projectPython)?projectPython:systemPython);
 const port=Number(process.env.FREIGHT_PORT || 4178);
 const origin='http://127.0.0.1:'+port;
 const jobs=new Map();
@@ -98,7 +102,7 @@ createServer(async(req,res)=>{
     if(req.method==='POST' && path==='/drafts'){
       const input=await payload(req);
       const result=await new Promise((resolve,reject)=>{
-        const child=execFile(process.env.FREIGHT_PYTHON || (process.platform==='win32'?'python':'python3'),
+        const child=execFile(draftPython,
           [fileURLToPath(new URL('../workbench_draft.py',import.meta.url)),'--browser-form'],{timeout:15000},
           (err,out)=>err?reject(Error('审批服务暂不可用')):resolve(out));
         child.stdin.on('error',()=>{});
