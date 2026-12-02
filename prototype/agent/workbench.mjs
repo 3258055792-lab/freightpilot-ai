@@ -1,3 +1,4 @@
+import {estimateReceipt} from './estimate-receipt.mjs';
 import {settings,publicSettings,formSettings,saveSettings,probe} from './model-settings.mjs';
 import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -37,9 +38,9 @@ async function processInquiry(job,prompt) {
   })});
   try {
     const r=await runAgent({prompt,customerInquiry:true,registry});
-    const q=r.estimate;
-    if(q?.status==='pending_review_estimate' && q.classification_confirmed===true && q.base_freight_usd!=null) {
-      job.detail=['基础运费：'+q.calculation,'来源：'+q.source.file+' / '+q.source.sheet+' / '+q.source.price_cell,...q.selected_fees.map(f=>f.code+' '+f.amount+' '+f.currency),'最终应付：待核定',...q.unresolved].join('\n');
+    const receipt=estimateReceipt(r.estimate);
+    if(receipt) {
+      job.detail=receipt;
       job.status='done';
     } else if(r.status==='not_calculated') {
       job.status='not_calculated';

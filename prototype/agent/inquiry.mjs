@@ -1,3 +1,4 @@
+import {estimateReceipt} from './estimate-receipt.mjs';
 import {createInterface} from 'node:readline/promises';
 import {stdin, stdout} from 'node:process';
 import {runAgent, toolRegistry} from './run.mjs';
@@ -15,12 +16,9 @@ async function main() {
       }
     });
     const result = await runAgent({prompt: inquiry, registry, customerInquiry:true});
-    if (result.estimate?.status === 'pending_review_estimate') {
-      const quote = result.estimate;
-      console.log('\n报价草稿（合成运价）\n基础运费：', quote.calculation);
-      for (const fee of quote.selected_fees) console.log(fee.code, fee.amount, fee.currency);
-      console.log('依据：', quote.source.file, quote.source.sheet, quote.source.price_cell);
-      console.log('最终应付：待核定。', quote.unresolved.join('\n'));
+    const receipt = estimateReceipt(result.estimate);
+    if (receipt) {
+      console.log('\n报价草稿（合成运价）\n' + receipt);
     } else {
       console.log('尚未生成报价草稿。', result.reason || (result.text ? '模型的询价反馈（待核对）：'+result.text : result.status));
     }
