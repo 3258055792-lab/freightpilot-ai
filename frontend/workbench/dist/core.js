@@ -24,15 +24,18 @@ const otherWeight=/净重(?:量)?|体积重(?:量)?|计费重(?:量)?|材积重|
 const otherWeightBefore=new RegExp('(?:'+otherWeight.source+')\\s*(?:(?:合计|共计|总计|约为|约|为|是|[:：])\\s*)*$','i');
 const otherWeightAfter=new RegExp('^\\s*[（(]?\\s*(?:为|是|系)?(?:'+otherWeight.source+')(?=\\s*(?:[）)]|$))','i');
 // A quoted estimate or bound is useful evidence, but is not a confirmed total.
-const estimateBefore=/(?:预估|预计|估算|估计|暂(?:估|按|记|定)|先按|可能|大约|约|上限|下限|最大|最小|最高|最低|最多|至少|不到|未达(?:到)?|不超过|不高于|不低于|[<>≤≥])\s*(?:整票)?(?:总体积|体积|总毛重|毛重|总重量|重量|总重)?\s*(?:为|是|[:：=])?\s*$/;
+const estimateBefore=/(?:预估|预计|估算|估计|先估|顶多|暂(?:估|按|记|定)|先按|可能|大约|约|上限|下限|最大|最小|最高|最低|最多|至少|不到|未达(?:到)?|不超过|不高于|不低于|[<>≤≥])\s*(?:整票)?(?:总体积|体积|总毛重|毛重|总重量|重量|总重)?\s*(?:为|是|[:：=])?\s*$/;
 const estimateAfter=/^\s*[（(]?\s*(?:左右|上下|以内|以下|以上|封顶|起步|待确认|待复核|待核实|待实测|暂估|预估|估算值|未确认)/;
+// English shipment documents place the qualifier before a label or after the unit.
+const estimateBeforeEnglish=/\b(?:approx(?:imately)?\.?|est(?:imated|imate)?\.?|about|up to|at (?:least|most)|(?:max|min)(?:imum)?\.?)\s*(?:(?:total|gross)\s+)?(?:(?:weight|volume|wt\.?)\s*)?[:=：]?\s*$/i;
+const estimateAfterEnglish=/^\s*[(（]?\s*(?:est(?:imated|imate)?\.?|approx(?:imately)?\.?|(?:max|min)(?:imum)?\.?|unconfirmed|to be confirmed)\s*(?=[)）.]|$)/i;
 function quantityScope(text,match,field){
  const prefix=text.slice(0,match.index);
  const before=prefix.split(clauseBoundary).at(-1);
  const after=text.slice(match.index+match[0].length).split(clauseBoundary,1)[0];
  const total=totalLabel[field].exec(before) || (field==='weight' && englishGross.exec(before));
  if(field==='weight'&&(otherWeightBefore.test(before)||otherWeightAfter.test(after)||/^\s*[/／]\s*(?:m[³3]|CBM|立方米|方)/i.test(after)))return 'otherWeight';
- if((field==='volume'||field==='weight') && (estimateBefore.test(before)||estimateAfter.test(after)))return 'provisional';
+ if((field==='volume'||field==='weight') && (estimateBefore.test(before)||estimateAfter.test(after)||estimateBeforeEnglish.test(before)||estimateAfterEnglish.test(after)))return 'provisional';
  const firstUnit=unitLabel.exec(text);
  if(!firstUnit)return total || (field==='weight' && /毛重\s*(?:为|是|[:：])?\s*$/.test(before))?'total':'plain';
  if(immediatelyPerPackage.test(after) || (field==='boxes' && /每\s*$/.test(before)))return 'unit';

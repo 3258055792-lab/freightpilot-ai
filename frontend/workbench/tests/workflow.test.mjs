@@ -110,3 +110,21 @@ test('provisional quantities remain evidence until a shipment total is confirmed
   for(const key of ['volume','weight'])if(!result.fields[key])assert.match(result.evidence[key],/须核对/);
  }
 });
+
+test('English estimate labels and bounds keep the confirmed dimension and prefer a later measured total',()=>{
+ const cases=[
+  ['总体积3CBM，Gross weight: max 400 kg','3',''],
+  ['3 CBM (estimated)，总毛重400kg','','400'],
+  ['Volume: approx. 3 CBM，总毛重400kg','','400'],
+  ['总体积顶多3方，总毛重400kg','','400'],
+  ['先估总体积3方，最终实测总体积4方，总毛重400kg','4','400'],
+  ['Estimated volume 3 CBM，最终实测总体积4方，G.W. 400 kg','4','400'],
+  ['总体积3CBM，总毛重400kg，estimated arrival in 10 days','3','400'],
+ ];
+ for(const [text,volume,weight] of cases){
+  const result=extract(text);
+  assert.equal(result.fields.volume,volume,text);
+  assert.equal(result.fields.weight,weight,text);
+  for(const key of ['volume','weight'])if(!result.fields[key])assert.ok(result.provisionalFields.includes(key),text);
+ }
+});
