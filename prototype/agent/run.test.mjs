@@ -238,3 +238,54 @@ test('calculation arguments must match unambiguous shipment quantities in the in
   assert.ok(!reply.events.some(e=>e.type==='tool_call'&&e.name==='freight_calculate'));
  }
 });
+
+test('explicit freight and service requests preserve quantities, currencies and their source after review',async()=>{
+ const prompt=completeInquiry.replace('请试算基础运费','另需熏蒸商检、合页2件、卡脚4件，请试算基础运费及这些服务');
+ for (const decision of ['allowed-once','denied']) {
+  const stub=model(call('freight_classify',{product_name:'塑料收纳盒30箱'}));
+  let reviewed=0;
+  const registry=toolRegistry({request:async({reason})=>{
+   reviewed++;
+   assert.match(reason,/熏蒸商检已选择；合页 2 件；卡脚 4 件/);
+   assert.doesNotMatch(reason,/2460|1240/);
+   return decision;
+  }});
+  const result=await runAgent({prompt,customerInquiry:true,registry,...stub});
+  assert.equal(reviewed,1);
+  assert.equal(stub.requests.length,1);
+  if (decision==='denied') {
+   assert.equal(result.status,'blocked');
+   assert.equal(result.estimate,undefined);
+  } else {
+   assert.equal(result.estimate.base_freight_usd,'2460.00');
+   assert.deepEqual(result.estimate.known_subtotals,{USD:'2460.00',CNY:'1240.00'});
+   assert.deepEqual(result.estimate.selected_fees.map(f=>[f.code,f.quantity,f.source_cell]),[
+    ['fumigation',1,'B23'],['hinges',2,'B23'],['pallet_feet',4,'B23']]);
+   assert.equal(result.estimate.total_payable,null);
+  }
+ }
+});
+
+test('an incomplete, conflicting or open-ended service selection cannot use the explicit-list shortcut',async()=>{
+ const {parseBaseFreightInquiry}=await import('./base-freight-inquiry.mjs');
+ const inquiry=services=>completeInquiry.replace('请试算基础运费',services+'，请试算基础运费及这些服务');
+ for(const services of ['另需合页','另需合页2至4件','另需合页2件、合页3件','另需熏蒸商检、另询保险',
+    '暂不选择合页2件','另需卡脚100001件','另需熏蒸商检、','另需合页2件，但先不要算费用']) {
+  assert.equal(parseBaseFreightInquiry(inquiry(services)),undefined,services);
+ }
+ assert.equal(parseBaseFreightInquiry(inquiry('选用卡脚3件')).args.pallet_foot_count,3);
+});
+
+test('a direct calculation must match the services in a fully recognized customer inquiry',async()=>{
+ const standard={product_name:'塑料收纳盒',category:'普货一类',volume_cbm:'3',weight_kg:'400'};
+ for(const [prompt,projected] of [
+  [completeInquiry,{...standard,fumigation:true}],
+  [completeInquiry.replace('请试算基础运费','另需合页2件，请试算基础运费及服务费'),standard],
+  [completeInquiry.replace('请试算基础运费','另需合页2件，请试算基础运费及服务费'),{...standard,hinge_count:3}],
+ ]) {
+  const registry=toolRegistry({request:async()=>assert.fail('service mismatch reached review')});
+  const result=await runAgent({prompt,customerInquiry:true,registry,...model(call('freight_calculate',projected))});
+  assert.equal(result.status,'not_calculated');
+  assert.match(result.reason,/附加服务与客户原文不一致/);
+ }
+});

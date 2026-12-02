@@ -34,7 +34,7 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    return {status:'not_calculated',reason:'本次未试算。没有可用的已归档运价来源。',events};
   }
  }
- const baseFreight=sourceSha && config.mode==='local' ? parseBaseFreightInquiry(prompt) : undefined;
+ const baseFreight=sourceSha ? parseBaseFreightInquiry(prompt) : undefined;
  const schema=[...registry.values()].map(t=>{
   let parameters=t.parameters;
   if(customerInquiry && Object.hasOwn(parameters.properties??{},'source_sha256')) {
@@ -74,6 +74,12 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
    let args;try{args=JSON.parse(call.function.arguments)}catch{throw Error('Invalid tool JSON')}
    if(!args||Array.isArray(args)||typeof args!=='object')throw Error('Tool arguments must be an object');
    if(customerInquiry && t.name==='freight_calculate') {
+    if(baseFreight && ['fumigation','hinge_count','pallet_foot_count'].some(key=>{
+     const unset=key==='fumigation'?false:0;
+     return (args[key]??unset)!==(baseFreight.args[key]??unset);
+    })) {
+     return {status:'not_calculated',reason:'本次未试算。工具提交的附加服务与客户原文不一致，请核对熏蒸商检、合页和卡脚的选择与数量。',events};
+    }
     const {fields,evidence}=extract(prompt);
     for(const [field,parameter,label] of [['weight','weight_kg','整票总毛重'],['volume','volume_cbm','整票总体积']]) {
      if(evidence[field] && (!fields[field] || Number(fields[field])!==Number(args[parameter]))) {
@@ -81,7 +87,7 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
      }
     }
    }
-   const canAdvance=baseFreight && calls.length===1 && t.name==='freight_classify' && registry.has('freight_calculate') &&
+   const canAdvance=baseFreight && config.mode==='local' && calls.length===1 && t.name==='freight_classify' && registry.has('freight_calculate') &&
     matchesBaseFreightProduct(args.product_name,baseFreight);
    if(canAdvance)args.product_name=baseFreight.args.product_name;
    if(sourceSha) {
