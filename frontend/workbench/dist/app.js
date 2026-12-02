@@ -7,6 +7,7 @@ try{storedText=localStorage.getItem(KEY);saved=JSON.parse(storedText);}catch{}
 let state=saved?.schema===1?saved:{schema:1,cases:[],rules:[],actor:'本机操作员',demoLoaded:false};
 let view='overview',active=state.cases[0]?.id,filter={},demoStep=0;
 let pendingRestore=null,restoreSelection=0;
+const unsentReviewNotes=new Map();
 const current=()=>state.cases.find(c=>c.id===active);
 class StorageConflict extends Error {
  constructor(){super('工作台记录已更新。请先复制未保存的输入，再刷新读取最新记录。');}
@@ -268,10 +269,11 @@ function quoteHistoryLines(draft){
  return (draft.quote_history||[]).map(record=>{
   const source=record.source;
   const reviewed=record.decision==='APPROVE' && record.review_state==='INVALIDATED'?'曾批准，现已失效':labels[record.review_state]||'未申请';
+  const note=record.review_reason?['审核意见：'+record.review_reason]:[];
   return ['v'+record.case_version+' · '+source.file+' · '+record.calculation,
    source.sheet+'!'+source.band_cell+' / '+source.price_cell+' · SHA-256 '+source.sha256,
    '试算许可：'+labels[record.trial_state]+' · '+record.trial_id,
-   '草稿审核：'+reviewed+(record.review_id?' · '+record.review_id:'')].join('\n');
+   '草稿审核：'+reviewed+(record.review_id?' · '+record.review_id:''),...note].join('\n');
  });
 }
 function draftCard(c){
@@ -291,7 +293,10 @@ function draftCard(c){
  else if(!d.review_issue && (!a || a.case.version!==d.version))controls.push(btn('申请本版审批','draft-request'));
  else if(selected && a?.state==='APPROVED' && a.scope==='classification_trial')controls.push(btn('生成内部报价草稿','draft-calculate'));
  else if(selected && a?.state==='CONSUMED' && d.quote)controls.push(btn('申请内部草稿审核','draft-review'));
- else if(a?.state==='PENDING')controls.push(btn('批准本版','draft-approve'),btn('拒绝本版','draft-reject'));
+ else if(activeApproval?.state==='PENDING'){
+  if(activeApproval.scope==='internal_quote_review')controls.push('<label>审核意见（选填）<textarea id="draft-review-note" maxlength="500" rows="2">'+esc(unsentReviewNotes.get(activeApproval.approval_id))+'</textarea></label>');
+  controls.push(btn('批准本版','draft-approve'),btn('拒绝本版','draft-reject'));
+ }
  const intake=sameInquiry(c.intake?.inquiry_text,c.text)?c.intake:null;
  const mode=savedTransport(c,c.text);
  const modes=[...new Set([...CHANNELS,'其他',...(mode?[mode]:[])])];
@@ -489,7 +494,13 @@ async function action(a){
   if(Object.keys({...values,...d.input}).some(k=>values[k]!==d.input[k]))throw Error('页面和后台草稿不同，请先核对并保存字段');
   if(($('#draft-source')?.value||'')!==(['A','B'].includes(d.rate_source)?d.rate_source:''))throw Error('请先保存所选运价表');
   if(a==='draft-request'||a==='draft-review')await draftCall(c,a.slice(6),{input:values,version:d.version});
-  else await draftCall(c,a.slice(6),{id:d.approval.approval_id,version:d.version,revision:d.approval.revision,hash:d.approval.snapshot_hash});
+  else {
+   const body={id:d.approval.approval_id,version:d.version,revision:d.approval.revision,hash:d.approval.snapshot_hash};
+   const reason=$('#draft-review-note')?.value?.trim();
+   if(reason && d.approval.scope==='internal_quote_review' && (a==='draft-approve'||a==='draft-reject'))body.reason=reason;
+   await draftCall(c,a.slice(6),body);
+   if(a==='draft-approve'||a==='draft-reject')unsentReviewNotes.delete(body.id);
+  }
   break;
  }
  case 'new':{const n=newCase();state.cases.unshift(n);active=n.id;view='detail';break;}
@@ -574,6 +585,11 @@ async function action(a){
  case 'template':{const response=await fetch('demo-rates.json');const d=await response.json();const r=d.rules[0];delete r.demo;delete r.verified;r.id='YOUR-RULE-ID';r.originalFile='请填写真实报价表.xlsx';r.originalSha='请用原文件 SHA 功能生成64位哈希';r.version='请填写版本';r.pending=['请核验所有价格、服务范围和费用后清空'];download('freightpilot-rule-template.json',JSON.stringify({rules:[r]},null,2));return;}
  }await persist();render();}
 function bind(){
+ const reviewNote=$('#draft-review-note');
+ if(reviewNote){
+  const id=current().serverDraft.approval.approval_id;
+  reviewNote.oninput=()=>{if(reviewNote.value)unsentReviewNotes.set(id,reviewNote.value);else unsentReviewNotes.delete(id);};
+ }
  const inquiry=$('#inquiry'), mode=$('#draft-mode');
  if(inquiry && mode){
   mode.onchange=()=>{mode.confirmedText=inquiry.value;};

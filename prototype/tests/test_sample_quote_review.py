@@ -42,7 +42,11 @@ class SampleQuoteReviewTest(unittest.TestCase):
                 if version < 4:
                     call("approve", **previous)
                 else:
-                    call("reject", **previous)
+                    call("reject", **previous, reason="请核对 B23 的打托服务费")
+                    replay = call("reject", **previous, reason="请核对 B23 的打托服务费")
+                    self.assertEqual(replay["approval"]["decision_record"]["reason"], "请核对 B23 的打托服务费")
+                    with self.assertRaises(ServiceError):
+                        call("reject", **previous, reason="另一条理由")
                     self.assertEqual(call("review", **request)["approval"]["state"], "REJECTED")
                     with self.assertRaises(ServiceError):
                         call("approve", **previous)
@@ -53,6 +57,7 @@ class SampleQuoteReviewTest(unittest.TestCase):
                              ["rate-A-v1.xlsx", "rate-B-v1.xlsx", "rate-A-v1.xlsx"])
             self.assertEqual([row["review_state"] for row in history], ["INVALIDATED","INVALIDATED","REJECTED"])
             self.assertEqual([row["decision"] for row in history], ["APPROVE","APPROVE","REJECT"])
+            self.assertEqual(history[-1]["review_reason"], "请核对 B23 的打托服务费")
             self.assertEqual({row["trial_state"] for row in history}, {"CONSUMED"})
             self.assertEqual(len({row[key] for row in history for key in ("trial_id","review_id")}), 6)
 

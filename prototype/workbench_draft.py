@@ -10,11 +10,14 @@ from approval_service import (ApprovalStore, Principal, ServiceError, SYNTHETIC_
                               SYNTHETIC_SOURCE_VERSION, SYNTHETIC_TENANT, _connect, now_utc, draft_review_issue)
 
 
+DEFAULT_DECISION_REASON = "工作台操作员决定（本机模拟）"
+
+
 def quote_history(db, key):
     """Read completed calculations and their separate review records for one case."""
     rows = db.execute("""
         SELECT trial.case_version, trial.approval_id AS trial_id, trial.state AS trial_state,
-               review.approval_id AS review_id, review.state AS review_state, decision.decision,
+               review.approval_id AS review_id, review.state AS review_state, decision.decision, decision.reason AS review_reason,
                result.result_json
         FROM approvals trial
         JOIN operations op ON op.approval_id=trial.approval_id AND op.tenant_id=trial.tenant_id
@@ -29,8 +32,10 @@ def quote_history(db, key):
     for row in rows:
         quote = json.loads(row["result_json"]).get("quote")
         if quote:
-            history.append({**{name: row[name] for name in row.keys() if name != "result_json"},
-                            "calculation": quote["calculation"], "source": quote["source"]})
+            record = {name: row[name] for name in row.keys() if name not in ("result_json", "review_reason")}
+            if row["review_reason"] and row["review_reason"] != DEFAULT_DECISION_REASON:
+                record["review_reason"] = row["review_reason"]
+            history.append({**record, "calculation": quote["calculation"], "source": quote["source"]})
     return history
 
 
@@ -90,9 +95,10 @@ def dispatch(store, action, case_id, body, *, browser_form=False):
     elif action in ("approve", "reject"):
         if not approval or approval["approval_id"] != body["id"] or approval["case"]["version"] != version or version != body["version"]:
             raise ServiceError(409, "STALE", "审批已变化，请重新读取")
+        reason = body.get("reason", DEFAULT_DECISION_REASON)
         store.decide(human, body["id"], {"decision": "APPROVE" if action == "approve" else "REJECT",
             "expected_revision": body["revision"], "snapshot_hash": body["hash"],
-            "idempotency_key": f"{action}-{body['id']}", "reason": "工作台操作员决定（本机模拟）"})
+            "idempotency_key": f"{action}-{body['id']}", "reason": reason})
     else:
         raise ValueError("未知操作")
     return dispatch(store, "read", case_id, {})
