@@ -39,6 +39,6 @@ def calculate_sample(key, data, values):
             raise ValueError("该商品没有唯一的合成运价分类")
         result = dispatch("freight_calculate", {"category": candidates[0]["category"], "source_sha256": sha,
                           "weight_kg": values["weight_kg"], "volume_cbm": values["volume_cbm"]}, db)
-        if result["base_freight_usd"] is None:
+        if result["base_freight_usd"] is None and not result.get("trial_issue"):
             raise ValueError(result.get("reason", "无法试算"))
         return result

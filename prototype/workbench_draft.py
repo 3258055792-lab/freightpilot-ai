@@ -64,11 +64,26 @@ def dispatch(store, action, case_id, body, *, browser_form=False):
                             "JOIN approvals a ON a.approval_id=o.approval_id WHERE a.tenant_id=? AND a.case_id=? AND a.case_version=? ORDER BY a.rowid DESC LIMIT 1",
                             (*key, version)).fetchone()
         approval = store._approval_view(db, store._scoped_approval(db, human, latest[0])) if latest else None
-        history = quote_history(db, key) if action == "read" else []
+        if action == "read":
+            history = quote_history(db, key)
+            blocks = db.execute("""
+                SELECT a.case_version, b.issue_json FROM trial_blocks b
+                JOIN approvals a ON a.approval_id=b.approval_id
+                WHERE a.tenant_id=? AND a.case_id=? ORDER BY a.case_version
+            """, key).fetchall()
+            trial_issue = None
+            past_issues = []
+            for row in blocks:
+                issue = json.loads(row["issue_json"])
+                if row["case_version"] == version:
+                    trial_issue = issue
+                else:
+                    past_issues.append({"case_version": row["case_version"], **issue})
     values = json.loads(draft[0]) if draft else None
     if action == "read":
         return {"version": version, "input": values, "approval": approval, "rate_source": source,
                 "review_issue": draft_review_issue(source, values or {}),
+                "trial_issue": trial_issue, "past_trial_issues": past_issues,
                 "quote_history": history, "quote": json.loads(result[0]).get("quote") if result else None}
     if action == "save":
         legacy_browser_save = browser_form
@@ -88,10 +103,14 @@ def dispatch(store, action, case_id, body, *, browser_form=False):
     elif action == "calculate":
         if not approval or approval["approval_id"] != body["id"] or approval["case"]["version"] != version:
             raise ServiceError(409, "STALE", "草稿已更新")
-        store.execute(Principal("", "workbench-calculator", key[0], "executor"), {
-            "operation_id": "calc-"+body["id"], "approval_id": body["id"], "expected_approval_revision": body["revision"],
-            "case": {"id": case_id, "version": body["version"]}, "snapshot_hash": body["hash"],
-            "action": "simulate_classification_trial"})
+        try:
+            store.execute(Principal("", "workbench-calculator", key[0], "executor"), {
+                "operation_id": "calc-"+body["id"], "approval_id": body["id"], "expected_approval_revision": body["revision"],
+                "case": {"id": case_id, "version": body["version"]}, "snapshot_hash": body["hash"],
+                "action": "simulate_classification_trial"})
+        except ServiceError as error:
+            if error.code != "TRIAL_BLOCKED":
+                raise
     elif action in ("approve", "reject"):
         if not approval or approval["approval_id"] != body["id"] or approval["case"]["version"] != version or version != body["version"]:
             raise ServiceError(409, "STALE", "审批已变化，请重新读取")

@@ -213,9 +213,15 @@ class FreightTools:
         header_cell = col + '4'
         basis.update(price_cell=price_cell, band_cell=header_cell, minimum_charge_cell='B19')
 
-        def blocked(coordinate, reason):
-            return {**output, 'status': 'blocked',
-                    'reason': f'{basis["file"]} / {CHANNEL}!{coordinate}：{reason}'}
+        def blocked(coordinate, reason, *, code=None, next_step=None):
+            result = {**output, 'status': 'blocked',
+                      'reason': f'{basis["file"]} / {CHANNEL}!{coordinate}：{reason}'}
+            if code:
+                result['trial_issue'] = {
+                    'code': code, 'reason': reason, 'next_step': next_step,
+                    'source': {'file': basis['file'], 'sheet': CHANNEL, 'cell': coordinate, 'sha256': v['sha256']},
+                }
+            return result
 
         for coordinate in (basis['category_cell'], basis['weight_rule_cell'], header_cell, price_cell):
             if coordinate in cells and cells[coordinate]['formula'] is not None:
@@ -225,7 +231,8 @@ class FreightTools:
             if values.get(condition_cell) in ('单寻', '不走'):
                 return blocked(condition_cell, '该类别需单独询价或不可承运，请人工核对。')
         if not values.get(price_cell):
-            return blocked(price_cell, f'{band} 档未列单价，请人工询价。')
+            return blocked(price_cell, f'{band} 档未列单价，请人工询价。',
+                           code='MISSING_RATE', next_step='请向运价负责人核实本票档位单价，或选用覆盖该档的运价来源后重新审批。')
         if not values.get('E'+str(row)):
             return blocked('E'+str(row), '该类别缺少首档基础资料，请人工核对。')
         if cells[price_cell]['cell_type'] != 'n':
@@ -233,7 +240,8 @@ class FreightTools:
         if values.get('H'+str(row)) != '1CBM:300KG':
             return blocked(basis['weight_rule_cell'], '该类别体积重规则与当前支持规则不一致。')
         if weight > volume * Decimal(300):
-            return blocked(basis['weight_rule_cell'], '实际密度超过300KG/CBM；表内未明确超限换算，不能推测重量/300作为计费方数。')
+            return blocked(basis['weight_rule_cell'], '实际密度超过300KG/CBM；表内未明确超限换算，不能推测重量/300作为计费方数。',
+                           code='DENSITY_EXCEEDED', next_step='请核对整票总毛重及总体积。资料有误时更正并重新审批。资料无误时请运价负责人核定超限计费。')
         compact = ''.join((values.get(header_cell) or '').upper().split())
         if compact not in (band+'USD/CBM', band+'(USD/CBM)', band+'（USD/CBM）'):
             return blocked(header_cell, '档位表头发生变化，请人工核对档位、币种和单位。')

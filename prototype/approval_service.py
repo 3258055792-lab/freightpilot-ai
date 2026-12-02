@@ -185,6 +185,10 @@ class ApprovalStore:
                     updated_at TEXT NOT NULL,
                     UNIQUE (tenant_id, requester_principal, idempotency_key)
                 );
+                CREATE TABLE IF NOT EXISTS trial_blocks (
+                    approval_id TEXT PRIMARY KEY REFERENCES approvals(approval_id),
+                    issue_json TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS decisions (
                     decision_id TEXT PRIMARY KEY,
                     tenant_id TEXT NOT NULL,
@@ -627,10 +631,6 @@ class ApprovalStore:
                 "status": "SUCCEEDED",
                 "action": action,
             }
-            connection.execute(
-                "INSERT INTO operations(operation_id,tenant_id,request_digest,approval_id,status,created_at) VALUES(?,?,?,?,?,?)",
-                (operation_id, principal.tenant_id, digest, approval_id, "SUCCEEDED", timestamp),
-            )
             effect = {
                 "effect_id": effect_id,
                 "operation_id": operation_id,
@@ -652,12 +652,32 @@ class ApprovalStore:
             }
             if approval["source_ref"] in ("A", "B"):
                 from sample_quote import calculate_sample
-                raw = connection.execute("SELECT raw_bytes FROM source_versions WHERE tenant_id=? AND source_ref=? AND source_version=?",
-                                         (principal.tenant_id, approval["source_ref"], approval["source_version"])).fetchone()[0]
-                if hashlib.sha256(raw).hexdigest() != approval["source_bytes_sha256"]:
-                    raise ServiceError(409, "SOURCE_CHANGED", "运价原件与审批快照不一致")
-                result["quote"] = calculate_sample(approval["source_ref"], raw, json.loads(approval["snapshot_json"])["input"])
+                previous_block = connection.execute(
+                    "SELECT issue_json FROM trial_blocks WHERE approval_id=?", (approval_id,)
+                ).fetchone()
+                if previous_block:
+                    issue = json.loads(previous_block["issue_json"])
+                else:
+                    raw = connection.execute("SELECT raw_bytes FROM source_versions WHERE tenant_id=? AND source_ref=? AND source_version=?",
+                                             (principal.tenant_id, approval["source_ref"], approval["source_version"])).fetchone()[0]
+                    if hashlib.sha256(raw).hexdigest() != approval["source_bytes_sha256"]:
+                        raise ServiceError(409, "SOURCE_CHANGED", "运价原件与审批快照不一致")
+                    sample = calculate_sample(approval["source_ref"], raw, json.loads(approval["snapshot_json"])["input"])
+                    issue = sample.get("trial_issue")
+                    if issue:
+                        connection.execute("INSERT INTO trial_blocks(approval_id,issue_json) VALUES(?,?)",
+                                           (approval_id, canonical_json(issue)))
+                        connection.commit()
+                if issue:
+                    source = issue["source"]
+                    message = f'{source["file"]} / {source["sheet"]}!{source["cell"]}：{issue["reason"]} {issue["next_step"]}'
+                    raise ServiceError(422, "TRIAL_BLOCKED", message)
+                result["quote"] = sample
                 result["message"] = "已生成合成内部报价草稿，等待另行审核。"
+            connection.execute(
+                "INSERT INTO operations(operation_id,tenant_id,request_digest,approval_id,status,created_at) VALUES(?,?,?,?,?,?)",
+                (operation_id, principal.tenant_id, digest, approval_id, "SUCCEEDED", timestamp),
+            )
             result_json = canonical_json(result)
             result_hash = sha256_text(result_json)
             connection.execute(

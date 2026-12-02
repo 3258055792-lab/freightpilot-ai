@@ -354,3 +354,24 @@ test('case filters use local calendar dates on both sides of midnight',()=>{
  assert.ok(context.inCreationRange('unavailable','',''));
  assert.ok(!context.inCreationRange('unavailable','','2026-12-01'));
 });
+
+test('a blocked draft shows its source and next step; an amended version can request a fresh trial',()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ nodes['meta[name=local-inquiries]']={};
+ const issue={code:'MISSING_RATE',reason:'5-10CBM 档未列单价。',next_step:'请向运价负责人询价。',
+  source:{file:'rate-A-v1.xlsx',sheet:'巴西海运双清包税',cell:'F5',sha256:'a'.repeat(64)}};
+ const draft={version:2,rate_source:'A',input:{product_name:'塑料收纳盒',volume_cbm:'8',weight_kg:'400',inquiry_text:c.text},
+  trial_issue:issue,approval:{case:{id:c.id,version:2},approval_id:'trial-2',scope:'classification_trial',state:'APPROVED'}};
+ c.serverDraft=draft;
+ const card=()=>vm.runInContext('draftCard(current())',context);
+ const report=()=>vm.runInContext('backendReport(current())',context);
+ for(const output of [card(),report()]){
+  assert.match(output,/本版试算受阻/);assert.match(output,/rate-A-v1.xlsx \/ 巴西海运双清包税!F5/);assert.match(output,/请向运价负责人询价/);
+ }
+ assert.doesNotMatch(card(),/data-action="draft-calculate"/);
+ assert.match(card(),/data-workbook="rate-A-v1.xlsx"/);
+ c.serverDraft={...draft,version:3,rate_source:'B',trial_issue:null,past_trial_issues:[{case_version:2,...issue}]};
+ assert.match(card(),/data-action="draft-request"/);
+ const [current,previous]=report().split('历史受阻版本');
+ assert.doesNotMatch(current,/F5|本版试算受阻/);assert.match(previous,/v2.*F5/);
+});

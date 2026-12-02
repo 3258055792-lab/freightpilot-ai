@@ -1,4 +1,7 @@
+import sqlite3
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 import unittest
 import uuid
 from pathlib import Path
@@ -60,6 +63,62 @@ class SampleQuoteReviewTest(unittest.TestCase):
             self.assertEqual(history[-1]["review_reason"], "请核对 B23 的打托服务费")
             self.assertEqual({row["trial_state"] for row in history}, {"CONSUMED"})
             self.assertEqual(len({row[key] for row in history for key in ("trial_id","review_id")}), 6)
+
+    def test_rate_and_density_blocks_stay_with_their_versions_and_transient_errors_can_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "cases.db"
+            store = ApprovalStore(db)
+            store.seed_demo()
+            case_id = str(uuid.uuid4())
+
+            def call(action, **body):
+                return dispatch(store, action, case_id, body)
+
+            def decision(draft):
+                approval = draft["approval"]
+                return dict(id=approval["approval_id"], version=draft["version"],
+                            revision=approval["revision"], hash=approval["snapshot_hash"])
+
+            version = 1
+            history = []
+            for source, volume, weight, cell in [("A", "8", "400", "F5"), ("B", "8", "400", "F5"),
+                                                  ("B", "3", "1000", "H5"), ("B", "3", "400", None)]:
+                values = {"product_name":"塑料收纳盒", "volume_cbm":volume, "weight_kg":weight}
+                draft = call("save", expected_version=version, rate_source=source, input=values)
+                version = draft["version"]
+                self.assertIsNone(draft["trial_issue"])
+                self.assertEqual(draft["past_trial_issues"], history)
+                requested = call("request", version=version, input=values)
+                approved = call("approve", **decision(requested))
+                args = decision(approved)
+                if cell is None:
+                    with patch("sample_quote.calculate_sample", side_effect=OSError("temporary source error")):
+                        with self.assertRaises(OSError):
+                            call("calculate", **args)
+                    self.assertIsNone(call("read")["trial_issue"])
+                    successful = call("calculate", **args)
+                    self.assertEqual(successful["quote"]["base_freight_usd"], "2280.00")
+                    self.assertEqual(successful["past_trial_issues"], history)
+                    continue
+
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    results = list(workers.map(lambda _: call("calculate", **args), range(2)))
+                issue = results[0]["trial_issue"]
+                self.assertEqual(results[1]["trial_issue"], issue)
+                self.assertEqual(issue["source"]["cell"], cell)
+                self.assertEqual(issue["source"]["file"], f"rate-{source}-v1.xlsx")
+                self.assertEqual(issue["source"]["sha256"], approved["approval"]["snapshot"]["source"]["bytes_sha256"])
+                self.assertTrue(issue["next_step"])
+                with patch("sample_quote.calculate_sample", side_effect=AssertionError("must reuse saved block")):
+                    self.assertEqual(call("calculate", **args)["trial_issue"], issue)
+                self.assertIsNone(results[0]["quote"])
+                with self.assertRaises(ServiceError):
+                    call("review", version=version, input=values)
+                self.assertEqual(call("read")["trial_issue"], issue)
+                history.append({"case_version": version, **issue})
+            with sqlite3.connect(db) as connection:
+                for table, count in [("trial_blocks", 3), ("decisions", 4), ("operations", 1), ("effects", 1), ("results", 1)]:
+                    self.assertEqual(connection.execute("SELECT COUNT(*) FROM "+table).fetchone()[0], count)
 
     def test_destination_confirmation_revises_approved_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
