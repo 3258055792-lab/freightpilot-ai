@@ -9,15 +9,16 @@ let view='overview',active=state.cases[0]?.id,filter={},demoStep=0;
 let pendingRestore=null,restoreSelection=0;
 const unsentReviewNotes=new Map();
 function readReviewNote(id){
- try{return sessionStorage.getItem('freightpilot.reviewNote.'+id) ?? unsentReviewNotes.get(id);}
- catch{return unsentReviewNotes.get(id);}
+ if(unsentReviewNotes.has(id))return unsentReviewNotes.get(id);
+ try{return sessionStorage.getItem('freightpilot.reviewNote.'+id);}
+ catch{return '';}
 }
 function writeReviewNote(id,text){
  if(text)unsentReviewNotes.set(id,text);else unsentReviewNotes.delete(id);
  try{
   const key='freightpilot.reviewNote.'+id;
   if(text)sessionStorage.setItem(key,text);else sessionStorage.removeItem(key);
- }catch{/* The current page still retains the note if tab storage is unavailable. */}
+ }catch{unsentReviewNotes.set(id,text);}
 }
 const current=()=>state.cases.find(c=>c.id===active);
 class StorageConflict extends Error {
