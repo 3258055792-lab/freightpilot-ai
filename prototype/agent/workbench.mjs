@@ -1,3 +1,4 @@
+import {lookupContainers} from './container-tracking.mjs';
 import {estimateReceipt} from './estimate-receipt.mjs';
 import {settings,publicSettings,formSettings,saveSettings,probe} from './model-settings.mjs';
 import {execFile} from 'node:child_process';
@@ -18,6 +19,8 @@ const origin='http://127.0.0.1:'+port;
 const jobs=new Map();
 const inquiryRetryMessage='本次未试算。请检查模型连接和工具调用后重试。';
 const files=new Map(Object.entries({'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','core.js':'text/javascript','inquiry-panel.js':'text/javascript','demo-rates.json':'application/json'}));
+files.set('tracking.html', 'text/html');
+files.set('tracking.js', 'text/javascript');
 files.set('fx.html', 'text/html');
 files.set('fx.js', 'text/javascript');
 function snapshot(job) {
@@ -73,6 +76,10 @@ createServer(async(req,res)=>{
     if(req.headers.host!=='127.0.0.1:'+port)return json(403,{error:'仅本机使用'});
     const url=new URL(req.url,origin);
     const path=url.pathname;
+    if(path==='/container-tracking' && req.method==='POST'){
+      const {bill}=await payload(req);
+      return json(200,await lookupContainers(bill));
+    }
     if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));
     if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req)));
     if(path==='/model-probe' && req.method==='POST')return json(200,await probe(formSettings(await payload(req))));
@@ -134,6 +141,7 @@ createServer(async(req,res)=>{
     const file=path==='/'?'index.html':path.slice(1);
     if(req.method!=='GET'||!files.has(file))return json(404,{error:'不存在'});
     let body=await readFile(new URL('../../frontend/workbench/dist/'+file,import.meta.url),'utf8');
+    if(file==='tracking.html')body=body.replace('</head>','<meta name="container-tracking" content="enabled"></head>');
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
   }catch(error){json(400,{error:error.message});}

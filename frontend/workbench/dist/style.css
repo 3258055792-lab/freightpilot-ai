@@ -6,3 +6,8 @@
 @media print{.sidebar,.topbar,button,.filters,.file-label,.footer{display:none!important}.shell{display:block}.content{padding:0}.card{break-inside:avoid}.grid{display:block}body{background:white}}
 
 .nav a{text-decoration:none;border-radius:8px}
+.tracking-fields{display:grid;grid-template-columns:auto 1fr;gap:.4rem 1.5rem;margin:1.2rem 0}
+.tracking-fields dd{margin:0;overflow-wrap:anywhere}
+.tracking-stages{display:flex;flex-wrap:wrap;gap:.5rem;padding:0;list-style:none}
+.tracking-scroll{overflow:auto}
+#tracking-results summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
