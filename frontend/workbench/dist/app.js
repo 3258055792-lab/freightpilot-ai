@@ -237,8 +237,10 @@ async function draftCall(c,action,body={}){
  const result=await response.json();
  if(!response.ok)throw Error(result.error || '草稿服务暂不可用');
  if(action==='read'){
-  if(current()!==c || c.serverDraft!==previous)throw Error('案例已切换或更新，请重新读取草稿');
+  const updated=c.serverDraft!==previous;
+  if(current()!==c || (updated && recordKey(c.serverDraft)!==recordKey(result)))throw Error('案例已切换或更新，请重新读取草稿');
   assertSavedInputs(c);
+  if(updated)return;
  }
  if(action==='read' && !result.input && c.serverDraft?.input)archiveDraft(c,c.serverDraft,'本机上次读取的后端记录');
  if(action==='read' && result.input && !c.serverDraft?.input && c.archivedDrafts?.length && c.baseSelectionVersion===result.version){

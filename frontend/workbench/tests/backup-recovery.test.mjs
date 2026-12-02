@@ -410,3 +410,28 @@ test('upgrade repairs a previous automatic restore but keeps later manual edits 
  const manual=page({value:JSON.stringify(backup([c]))}).state().cases[0];
  assert.equal(manual.fields.boxes,'6');assert.equal(manual.version,before);
 });
+
+test('a report opened during a manual refresh accepts the same read and rejects an outdated response',async()=>{
+ const c=backendCase(),current={...c.serverDraft,approval:{...c.serverDraft.approval,state:'REJECTED'}};
+ for(const stale of [false,true]){
+  const finish=[];
+  const ui=page({value:JSON.stringify(backup([c]))},()=>new Promise(resolve=>finish.push(resolve)));
+  await ui.action('detail');
+  const manual=ui.action('draft-read');
+  const opening=ui.action('export');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(finish.length,2);
+  finish[0](structuredClone(current));
+  await manual;
+  finish[1](structuredClone(stale?c.serverDraft:current));
+  if(stale){
+   await assert.rejects(opening,/案例已切换或更新/);
+   assert.equal(ui.run('view'),'detail');
+  }else{
+   await opening;
+   assert.equal(ui.run('view'),'export');
+   assert.match(ui.html(),/内部草稿审核：已拒绝/);
+  }
+  assert.equal(ui.state().cases[0].serverDraft.approval.state,'REJECTED');
+ }
+});
