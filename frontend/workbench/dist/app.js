@@ -570,17 +570,26 @@ async function action(a){
  }
  case 'case-intake':{
   if(c.locked)throw Error('版本已锁定');
-  const text=$('#inquiry').value;
-  const fieldsBefore=JSON.stringify(fieldsFromForm()),beforeDraft=c.serverDraft;
+  const editor=$('#fields-form'), text=$('#inquiry').value, name=$('#case-name').value;
+  const snapshot=()=>JSON.stringify([fieldsFromForm(),$('#draft-source')?.value,$('#draft-mode')?.value]);
+  const inputsBefore=snapshot(), beforeDraft=c.serverDraft;
+  const sameEditor=()=>current()===c && $('#fields-form')===editor && $('#inquiry')?.value===text &&
+   $('#case-name')?.value===name && snapshot()===inputsBefore;
   toast('本地模型正在识别询价');
   const res=await fetch('/case-intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:text})});
   const recognized=await res.json();
   if(!res.ok)throw Error(recognized.error || '识别失败');
-  if(current()!==c || !$('#inquiry') || $('#inquiry').value!==text || fieldsBefore!==JSON.stringify(fieldsFromForm()) || c.serverDraft!==beforeDraft)throw Error('案例已变化，请重新识别');
+  if(!sameEditor() || c.serverDraft!==beforeDraft)throw Error('案例已变化，请核对当前表单后重新识别。');
   if(beforeDraft?.input)await saveBackend(c,recognized.fields,text,recognized.mode);
-  c.text=text;c.name=$('#case-name').value.trim()||c.name;
+  c.text=text;c.name=name.trim()||c.name;
   edit(c,recognized.fields,state.actor);c.evidence=recognized.evidence;c.intake={...recognized,inquiry_text:text};
-  log(c,'模型识别询价','本地模型',recognized.status);break;
+  log(c,'模型识别询价','本地模型',recognized.status);
+  await persist();
+  // Saving an existing draft is asynchronous too. Its receipt belongs to the
+  // original case; keep any later edits or navigation visible in the browser.
+  if(sameEditor())render();
+  else if(current()===c && $('#fields-form')===editor)toast('已记录上次识别结果，请核对并保存当前修改。');
+  return;
  }
  case 'draft-read':
   assertSavedInputs(c);

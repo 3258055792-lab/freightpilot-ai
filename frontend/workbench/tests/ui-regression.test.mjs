@@ -413,3 +413,42 @@ test('a previous refused trial stays read-only on the case and report as the nex
  const [now,past]=report().split('历史拒绝的试算许可');
  assert.match(now,/本版尚无审批记录/);assert.doesNotMatch(now,/已拒绝/);assert.doesNotMatch(past,/B 表|运价表 B/);
 });
+
+test('changing a visible selection during model recognition leaves the current draft alone',async()=>{
+ for(const [id,initial,next] of [['#draft-source','A','B'],['#draft-mode','海运','空运'],['#case-name','旧案例名','新案例名']]){
+  const {context,nodes}=harness(),c=context.getCase();
+  nodes[id]={value:initial};
+  const draft={version:2,rate_source:'A',input:{inquiry_text:c.text}};
+  c.serverDraft=draft;
+  context.fetch=async url=>{
+   assert.equal(url,'/case-intake');
+   nodes[id].value=next;
+   return {ok:true,json:async()=>({fields:c.fields,mode:'海运',evidence:{},status:'已识别'})};
+  };
+  await assert.rejects(context.run('case-intake'),/案例已变化/);
+  assert.equal(c.serverDraft,draft);
+  assert.equal(nodes[id].value,next);
+  assert.equal(context.renderCount,undefined);
+ }
+});
+
+test('a draft save receipt records the recognized version while retaining later form edits',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ const revised=c.text+' 补充说明。';
+ nodes['#inquiry'].value=revised;
+ nodes['#draft-source']={value:'A'};
+ c.serverDraft={version:2,rate_source:'A',input:{inquiry_text:c.text}};
+ context.fetch=async(url,options)=>{
+  if(url==='/case-intake')return {ok:true,json:async()=>({fields:c.fields,mode:'海运',evidence:{},status:'已识别'})};
+  const {input}=JSON.parse(options.body).body;
+  nodes['#inquiry'].value='操作员继续输入的内容';
+  nodes['#case-name'].value='操作员尚未保存的新名称';
+  return {ok:true,json:async()=>({version:3,rate_source:'A',input})};
+ };
+ await context.run('case-intake');
+ assert.equal(c.serverDraft.version,3);
+ assert.equal(c.text,revised);
+ assert.notEqual(c.name,nodes['#case-name'].value);
+ assert.equal(nodes['#inquiry'].value,'操作员继续输入的内容');
+ assert.equal(context.renderCount,undefined);
+});

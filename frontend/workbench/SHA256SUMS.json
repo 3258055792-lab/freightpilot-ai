@@ -2,7 +2,7 @@
   "HANDOFF.md": "3dba332cfb23c1ee27f5af25d9d3ab66be9830ca940c51e1f046b2d5341b2bbe",
   "README.md": "678f328b5be534de5459aba8f0af8dbbff4adeed61d3d2c2dd791d817b5a93c8",
   "TEST-RESULTS.txt": "1adadf0d748f796afd57ec07b2802239456e81665a446d4afb57c9cecfefe85e",
-  "dist/app.js": "f4f46071e2515d3f8c32bfe74e22115242a93fad82039cd2a008df71de0090ad",
+  "dist/app.js": "53b06d675ea06044bc868a85ae05cfe9ecd93d2611936b983432a8ac5dc1974e",
   "dist/core.js": "b5a90c8f6932734816749e257d327b832d5b5c4ffeb173b042a39498b0080e99",
   "dist/demo-rates.json": "b88c43e080e9a6595cf8836be75de805bcd88d400f6c16e32f88e058bda70951",
   "dist/fx.html": "176ab4a9446882715dc4005f36483e342981a8f03e9d3fdfb0897392e7742444",
@@ -17,6 +17,6 @@
   "tests/backup-recovery.test.mjs": "379b4e7ed7aed0440339f256c860907ef41cdfe06c03918d4162bcd4f07b4554",
   "tests/container-tracking.test.mjs": "d61f6100be937107a70813c4779ffa6b398dca0228914ab0bde6eec315ddca6b",
   "tests/inquiry-panel.test.mjs": "6d6f66a9fb66346b7bda49b37d38d7e3f7f9aca0f441dc51a06ed3cce35cd076",
-  "tests/ui-regression.test.mjs": "8c65854980942be59d6029a1f7de1323c8e54863325b8f292b9fdb14cf864162",
+  "tests/ui-regression.test.mjs": "676cfcdd3906c59a5becfca31b1cb453989a341b91c0a027d9f247122b10412c",
   "tests/workflow.test.mjs": "f4f27aea72f8e935b0c41c6c384bfac1d9f406e1f12f47b79eb79f1904a0aa55"
 }
