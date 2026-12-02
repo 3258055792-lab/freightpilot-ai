@@ -2,8 +2,8 @@
   "HANDOFF.md": "3dba332cfb23c1ee27f5af25d9d3ab66be9830ca940c51e1f046b2d5341b2bbe",
   "README.md": "678f328b5be534de5459aba8f0af8dbbff4adeed61d3d2c2dd791d817b5a93c8",
   "TEST-RESULTS.txt": "1adadf0d748f796afd57ec07b2802239456e81665a446d4afb57c9cecfefe85e",
-  "dist/app.js": "89aa08d04b65941128851b7991519d175e6312bbc45b5d02494a9ec3385af33c",
-  "dist/core.js": "4e77246c626b36f7efc24e10471b264103e9fb83c57cad0e7f9b91812d46b519",
+  "dist/app.js": "f5ebd39ed8676aff3bf2ae436c3c82efee13a149724ac9d6f2b284ac9f0e65bd",
+  "dist/core.js": "8af7b660611f8ad794b24fbfc1efb2b16905a460996ea97df6c87e7b1ea3731f",
   "dist/demo-rates.json": "b88c43e080e9a6595cf8836be75de805bcd88d400f6c16e32f88e058bda70951",
   "dist/fx.html": "176ab4a9446882715dc4005f36483e342981a8f03e9d3fdfb0897392e7742444",
   "dist/fx.js": "da90ff601a31601a384e0943a5a4f1452df047b216da0a9d25a3d1bdbf1aa1f5",
@@ -14,6 +14,6 @@
   "package.json": "9ae21b0d630d74f81b99f5c39b38c1a534aa34aa24f2d296195f1cafb1606b2f",
   "tests/backup-recovery.test.mjs": "57fccc1ee3a64feb51ad02ffe39d6c9322c7382e9e9835672a04d82243af97e3",
   "tests/inquiry-panel.test.mjs": "8fa6d8dab8bc4d7d6931b0411a35379c81681dad24345a02cce48e7e5a4633ad",
-  "tests/ui-regression.test.mjs": "0755f238a37acf8ef4d55e4f6cdb973b19e4a059e4b0b4dea4f0e4da9f64a092",
+  "tests/ui-regression.test.mjs": "8c65854980942be59d6029a1f7de1323c8e54863325b8f292b9fdb14cf864162",
   "tests/workflow.test.mjs": "3aa0ba8ab2f5b23ebf5a21f2b8679956463ac67fcfa317b027b7060f2a742126"
 }

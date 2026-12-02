@@ -128,6 +128,27 @@ test('customer followup asks only for missing or invalid fields and copies the e
  await context.run('copy-followup');assert.equal(copied,nodes['#customer-followup'].value);
 });
 
+test('Brazil sea base quote asks only for required quantities and preserves the full-service follow-up',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ c.text='从中国海运到巴西，塑料收纳盒30箱，总毛重400公斤，请试算基础运费。';
+ c.intake={inquiry_text:c.text,mode:'海运'};
+ c.fields={...core.emptyFields(),country:'巴西',goods:'塑料收纳盒',weight:'400',boxes:'30'};
+ const initial=context.followupPanel(c);
+ const primary=initial.split('<details>')[0];
+ assert.match(primary,/总体积是多少立方米/);
+ assert.doesNotMatch(primary,/清关|税费|自提|多久|毛重/);
+ assert.match(initial,/id="service-followup"/);
+ c.fields.volume='3';
+ assert.match(context.followupPanel(c),/基础运费试算所需资料已齐/);
+ assert.doesNotMatch(context.followupPanel(c),/id="customer-followup"/);
+ nodes['#fields-form'].values={...c.fields};nodes['#inquiry'].value=c.text;
+ nodes['#service-followup']={value:'请确认收货方是否自提。'};
+ let copied;context.navigator={clipboard:{writeText:async value=>{copied=value}}};
+ await context.run('copy-service-followup');assert.equal(copied,nodes['#service-followup'].value);
+ c.text+=' 现在改走空运。';
+ assert.doesNotMatch(context.followupPanel(c),/基础运费试算所需资料已齐/);
+});
+
 test('Brazil base estimate appears with current review while full service remains unmatched',()=>{
  const {context}=harness(),c=context.getCase();c.fields.country='巴西';
  c.serverDraft={rate_source:'A',version:2,quote:{calculation:'3 CBM × 820 = 2460 USD'},approval:{case:{id:c.id,version:2},scope:'internal_quote_review',state:'APPROVED'}};

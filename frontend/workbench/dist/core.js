@@ -82,8 +82,11 @@ export function extract(text){
  return {fields:f,evidence,provisionalFields};
 }
 export function missing(f){return Object.keys(FIELDS).filter(k=>!String(f[k]??'').trim() || f[k]==='待核验' || ['volume','weight','boxes','days'].includes(k)&&(!Number.isFinite(+f[k])||+f[k]<=0) || k==='boxes'&&!validBoxes(f[k]));}
-export function customerFollowup(fields,text=''){
+export function customerFollowup(fields,text='',scope='full'){
  const gaps=new Set(missing(fields));
+ if(scope==='base'){
+  for(const key of gaps)if(!['goods','country','volume','weight'].includes(key))gaps.delete(key);
+ }
  // An explicit preference can answer a customer question before it maps to a tariff field.
  const clauses=text.match(/[^。；;！？!?\n]+[？?]?/g)||[];
  const statements=clauses.filter(clause=>!/[？?]|是否|能否|可否|还是|吗|么|能不能|可不可以/.test(clause)).join('。');
