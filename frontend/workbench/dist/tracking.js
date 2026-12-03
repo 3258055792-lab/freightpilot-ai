@@ -81,8 +81,9 @@ form.addEventListener('submit', async event => {
     const time = new Date(result.checkedAt).toLocaleString('zh-CN', {hour12:false});
     let message;
     if (result.orders.length) {
-      message = '找到 ' + result.orders.length + ' 条同号记录，点开查看详情。';
-      if (result.morePages) message += ' 后续页待核对。';
+      message = '本页找到 ' + result.orders.length + ' 条同号记录，点开查看详情。';
+      if (result.morePages === true) message += ' 后续页待核对。';
+      if (result.morePages === null) message += ' 来源未确认总页数。';
     } else if (result.morePages === false) {
       message = '未找到完全匹配的提单。';
     } else {

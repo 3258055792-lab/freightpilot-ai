@@ -140,3 +140,19 @@ test('empty, partial, unknown and malformed responses each clear previous detail
     assert.equal(ui.results.children.length, 0);
   }
 });
+
+test('a matching record keeps the pagination status for the current page', async () => {
+  for (const [morePages, expected] of [
+    [false, '本页找到 1 条同号记录，点开查看详情。'],
+    [true, '本页找到 1 条同号记录，点开查看详情。 后续页待核对。'],
+    [null, '本页找到 1 条同号记录，点开查看详情。 来源未确认总页数。'],
+  ]) {
+    const ui = createUi();
+    const current = ui.submit(bill);
+    ui.pending[0](json({bill, morePages, checkedAt: new Date().toISOString(),
+      orders: [{bill, milestones: [], containers: []}]}));
+    await current;
+    assert.equal(ui.results.children.length, 1);
+    assert.equal(ui.status.textContent.split(' 查询时间 ')[0], expected);
+  }
+});
