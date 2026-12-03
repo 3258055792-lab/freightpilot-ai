@@ -8,19 +8,20 @@ function partialQuantity(prefix){
 }
 const englishGross=/(?:\bG\.?\s*W\.?|\bgross\s+(?:weight|wt\.?))\s*[:：=]?\s*$/i;
 const totalLabel={
- weight:/(?:总毛重|总重量|总重|整票(?:毛重|重量))\s*(?:为|是|[:：])?\s*$/,
- volume:/(?:总体积|整票体积|总方数)\s*(?:为|是|[:：])?\s*$/,
+ weight:/(?:总毛重|总重量|总重|整票(?:毛重|重量)|\bpeso bruto(?: total)?)\s*(?:为|是|[:：])?\s*$/i,
+ volume:/(?:总体积|整票体积|总方数|\bvolume total|\btotal volume)\s*(?:为|是|[:：])?\s*$/i,
  boxes:/(?:总箱数|共计|合计|总计|一共|共)\s*(?:为|是|[:：])?\s*$/,
  days:/(?:运输时效|时效|交期)\s*(?:为|是|[:：])?\s*$/,
 };
 const packageUnit=/(?:个)?(?:纸箱|木箱|包装箱|托盘|托|箱|件)/;
 const englishPackage=/(?:ctns?|cartons?|boxes|box|pallets?|pieces?|pcs?)/i;
 const perPackage=new RegExp('(?:每(?:\\s*(?:\\d+|[一二两三四五六七八九十百]+)\\s*)?|单)'+packageUnit.source);
-const unitLabel=new RegExp(perPackage.source+'|[/／]\\s*'+packageUnit.source+'|(?:[/／]\\s*|\\bper\\s+)'+englishPackage.source+'\\b','i');
+const portuguesePackage=/\bpor\s+(?:caixa|palete|unidade)\b/i;
+const unitLabel=new RegExp(perPackage.source+'|[/／]\\s*'+packageUnit.source+'|(?:[/／]\\s*|\\bper\\s+)'+englishPackage.source+'\\b|'+portuguesePackage.source,'i');
 const immediatelyPerPackage=new RegExp('^\\s*[（(]?\\s*(?:'+unitLabel.source+')','i');
 const packageOwnTotal=new RegExp('(?:'+perPackage.source+')(?:的)?\\s*$');
 const clauseBoundary=/[，,、；;。！？!?\n]|(?:但是|但|且|而|另外)(?=整票|总重|总毛重|总体积|合计|共计)/;
-const otherWeight=/净重(?:量)?|体积重(?:量)?|计费重(?:量)?|材积重|抛重|皮重|密度|(?:不含|未含)外?包装|\bN\.?\s*W\.?|\bnet\s+(?:weight|wt\.?)/i;
+const otherWeight=/\bpeso l[íi]quido\b|净重(?:量)?|体积重(?:量)?|计费重(?:量)?|材积重|抛重|皮重|密度|(?:不含|未含)外?包装|\bN\.?\s*W\.?|\bnet\s+(?:weight|wt\.?)/i;
 const otherWeightBefore=new RegExp('(?:'+otherWeight.source+')\\s*(?:(?:合计|共计|总计|约为|约|为|是|[:：])\\s*)*$','i');
 const otherWeightAfter=new RegExp('^\\s*[（(]?\\s*(?:为|是|系)?(?:'+otherWeight.source+')(?=\\s*(?:[）)]|$))','i');
 // A quoted estimate or bound is useful evidence, but is not a confirmed total.
@@ -29,13 +30,20 @@ const estimateAfter=/^\s*[（(]?\s*(?:左右|上下|以内|以下|以上|封顶|
 // English shipment documents place the qualifier before a label or after the unit.
 const estimateBeforeEnglish=/\b(?:approx(?:imately)?\.?|est(?:imated|imate)?\.?|about|roughly|around|under|over|(?:less|more|fewer) than|up to|at (?:least|most)|(?:max|min)(?:imum)?\.?)\s*(?:(?:total|gross)\s+)?(?:(?:weight|volume|wt\.?)\s*)?[:=：]?\s*$/i;
 const estimateAfterEnglish=/^\s*[(（]?\s*(?:est(?:imated|imate)?\.?|approx(?:imately)?\.?|(?:max|min)(?:imum)?\.?|unconfirmed|to be confirmed|or (?:less|more|fewer))\s*(?=[)）.]|$)/i;
+const estimateBeforePortuguese=/\b(?:at[eé]|no m[áa]ximo|no m[íi]nimo|estimad[oa]|aproximadamente|aprox\.?)\s*(?:[:：=])?\s*$/i;
+const estimateAfterPortuguese=/^\s*[(（]?\s*(?:estimad[oa]|aprox(?:imadamente)?\.?)\s*(?=[)）.]|$)/i;
+const estimatesBeforeQuantity=[estimateBefore,estimateBeforeEnglish,estimateBeforePortuguese];
+const estimatesAfterQuantity=[estimateAfter,estimateAfterEnglish,estimateAfterPortuguese];
 function quantityScope(text,match,field){
  const prefix=text.slice(0,match.index);
  const before=prefix.split(clauseBoundary).at(-1);
  const after=text.slice(match.index+match[0].length).split(clauseBoundary,1)[0];
  const total=totalLabel[field].exec(before) || (field==='weight' && englishGross.exec(before));
  if(field==='weight'&&(otherWeightBefore.test(before)||otherWeightAfter.test(after)||/^\s*[/／]\s*(?:m[³3]|CBM|立方米|方)/i.test(after)))return 'otherWeight';
- if((field==='volume'||field==='weight') && (estimateBefore.test(before)||estimateAfter.test(after)||estimateBeforeEnglish.test(before)||estimateAfterEnglish.test(after)))return 'provisional';
+ if(field==='volume'||field==='weight'){
+  if(estimatesBeforeQuantity.some(pattern=>pattern.test(before)) ||
+     estimatesAfterQuantity.some(pattern=>pattern.test(after)))return 'provisional';
+ }
  const firstUnit=unitLabel.exec(text);
  if(!firstUnit)return total || (field==='weight' && /毛重\s*(?:为|是|[:：])?\s*$/.test(before))?'total':'plain';
  if(immediatelyPerPackage.test(after) || (field==='boxes' && /每\s*$/.test(before)))return 'unit';

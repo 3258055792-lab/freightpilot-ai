@@ -47,7 +47,7 @@ const shipmentDimensions = [
     explicit: /总毛重|总重|整票毛重|gross\s+weight|G\.\s*W\./i,
   },
 ];
-const partialMeasurement = /每(?:个|一|\d+)?(?:纸箱|托盘|箱|托|件)|单(?:个|箱|托|件)|[/／]\s*(?:箱|托|件|ctn|carton|pallet)|\bper\s+(?:carton|box|pallet)|净重|不含包装|体积重|计费重|密度|net\s+weight|N\.?\s*W\.?/i;
+const partialMeasurement = /每(?:个|一|\d+)?(?:纸箱|托盘|箱|托|件)|单(?:个|箱|托|件)|[/／]\s*(?:箱|托|件|ctn|carton|pallet)|\bper\s+(?:carton|box|pallet)|净重|不含包装|体积重|计费重|密度|peso l[íi]quido|\bpor\s+(?:caixa|palete|unidade)\b|net\s+weight|N\.?\s*W\.?/i;
 const notMeasured = /待(?:称|量|测|补|核|确认|过磅)|(?:仍|尚|还)(?:在(?:复核|核对|确认|测量|过磅)|没|未)|未(?:知|称|量|确认|提供|核定)|没有(?:称|量)|暂[无缺]|待定|不确定|不详/;
 
 // SOP-01 §1 calls for shipment totals. An unparsed dimension may still be

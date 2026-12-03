@@ -148,3 +148,23 @@ test('approximate signs and comparative bounds leave just the affected shipment 
   assert.equal(final.fields.weight, '398');
   assert.equal(final.fields.volume, '3');
 });
+
+test('Brazil packing-list rows separate net, unit and estimated figures from stated shipment totals', () => {
+  const rows = [
+    ['Peso líquido: 400 kg，Volume total: 3 CBM', '', '3'],
+    ['Peso liquido: 350 kg，Peso bruto total: 400 kg，Volume total: 3 CBM', '400', '3'],
+    ['Peso bruto: até 400 kg，Volume total: 3 CBM', '', '3'],
+    ['Peso bruto total: 400 kg，Volume: no máximo 3 CBM', '400', ''],
+    ['Peso bruto total: 400 kg，Volume: 3 CBM (estimado)', '400', ''],
+    ['Peso bruto total: 400 kg，Volume estimado: 3 CBM，实测总体积3.5方', '400', '3.5'],
+    ['Peso bruto: 20 kg por caixa，Volume total: 3 CBM', '', '3'],
+    ['Peso bruto total: 400 kg，Volume por palete: 0.15 CBM', '400', ''],
+    ['Peso bruto por caixa: 20 kg，Peso bruto total: 400 kg，Volume total: 3 CBM', '400', '3'],
+    ['Peso bruto total: 400.5 kg，Volume total: 3.5 CBM', '400.5', '3.5'],
+    ['Peso bruto total: 400 kg，Volume total: 3,5 CBM', '400', ''],
+  ];
+  for (const [text, weight, volume] of rows) {
+    const result = extract(text);
+    assert.deepEqual([result.fields.weight, result.fields.volume], [weight, volume], text);
+  }
+});
