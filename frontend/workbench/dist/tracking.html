@@ -12,13 +12,11 @@
     <h1>箱货跟踪</h1>
     <section class="card card-body spaced">
       <h2>按提单号查询</h2>
-      <p>数据来源于泛洋公开查询。提交后，提单号会通过 HTTP 发送至泛洋。</p>
       <form id="tracking-form" hidden>
         <label>完整提单号<input name="bill" required maxlength="64" autocomplete="off" spellcheck="false"></label>
         <button type="submit" class="primary spaced">查询箱货</button>
       </form>
-      <p id="static-mode">静态工作台可直接前往泛洋查询。</p>
-      <p><a href="http://service.nbtos.net:9091/Web/#/search/list" target="_blank" rel="noopener noreferrer">打开泛洋箱货跟踪 ↗</a></p>
+      <p id="static-mode">箱货跟踪尚未接入数据来源。</p>
     </section>
     <p id="tracking-status" role="status" aria-live="polite"></p>
     <div id="tracking-results"></div>

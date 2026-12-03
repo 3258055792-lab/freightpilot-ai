@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import test from 'node:test';
+import {nbtosTestSource} from '../../frontend/workbench/tests/fixtures/nbtos-tracking-source.mjs';
+import {startWorkbench} from './workbench.mjs';
+
+const request = globalThis.fetch;
+const bill = 'DEMO-TEST-001';
+
+async function start(t, trackingSource) {
+  const server = startWorkbench({trackingSource, port: 0});
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  return {
+    page: async () => (await request(origin + '/tracking.html')).text(),
+    query: input => request(origin + '/container-tracking', {
+      method: 'POST', headers: {origin, 'content-type': 'application/json'},
+      body: JSON.stringify(input),
+    }),
+  };
+}
+
+test('default workbench startup leaves tracking unavailable with no outgoing call', async t => {
+  const outgoing = t.mock.method(globalThis, 'fetch', () => assert.fail('测试禁止候选直接请求外网'));
+  const workbench = await start(t);
+  const html = await workbench.page();
+  assert.match(html, /尚未接入数据来源/);
+  assert.match(html, /id="tracking-form" hidden/);
+  assert.doesNotMatch(html, /name="container-tracking"|泛洋|nbtos/i);
+  const response = await workbench.query({bill, url: 'https://source.invalid'});
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /尚未接入数据来源/);
+  assert.equal(outgoing.mock.callCount(), 0);
+});
+
+test('website and API fixtures share the normal route and display model', async t => {
+  const outgoing = t.mock.method(globalThis, 'fetch', () => assert.fail('测试禁止候选直接请求外网'));
+  const calls = [];
+  const website = nbtosTestSource(async (url, {signal}) => {
+    calls.push('website');
+    assert.ok(signal instanceof AbortSignal);
+    assert.equal(url.searchParams.get('tdh'), bill);
+    return Response.json({Total:1, Data:[{tdh:bill, hc:'F01', czrydh:'PRIVATE',
+      XZXX:[{Xh:'DEMO-BOX', Fh:'PRIVATE'}]}, {tdh:'DEMO-OTHER'}]});
+  });
+  const api = {
+    async searchByBill(number, {signal}) {
+      calls.push('api');
+      assert.ok(signal instanceof AbortSignal);
+      assert.equal(number, bill);
+      const response = {hasNext: false, items: [{reference: bill, trip: 'F01',
+        packages: [{id:'DEMO-BOX', internal:'PRIVATE'}]}, {reference:'DEMO-OTHER'}]};
+      return {morePages:response.hasNext, orders:response.items.map(item => ({
+        bill:item.reference, voyage:item.trip, internal:'PRIVATE',
+        containers:item.packages?.map(box => ({number:box.id, internal:box.internal})),
+      }))};
+    },
+  };
+  const receipts = [];
+  for (const source of [website, api]) {
+    const workbench = await start(t, source);
+    assert.match(await workbench.page(), /name="container-tracking" content="enabled"/);
+    const response = await workbench.query({bill:bill.toLowerCase(), url:'https://source.invalid'});
+    assert.equal(response.status, 200);
+    const receipt = await response.json();
+    assert.equal(receipt.bill, bill);
+    assert.equal(receipt.morePages, false);
+    assert.deepEqual(receipt.orders.map(order => order.bill), [bill]);
+    assert.doesNotMatch(JSON.stringify(receipt), /PRIVATE|DEMO-OTHER/);
+    const [{milestones, ...order}] = receipt.orders;
+    receipts.push(order);
+  }
+  assert.deepEqual(receipts[0], receipts[1]);
+  assert.equal(receipts[0].containers[0].number, 'DEMO-BOX');
+  assert.deepEqual(calls, ['website', 'api']);
+  assert.equal(outgoing.mock.callCount(), 0);
+});
+
+test('the same HTTP route distinguishes missing identity and source failure', async t => {
+  const outgoing = t.mock.method(globalThis, 'fetch', () => assert.fail('测试禁止候选直接请求外网'));
+  const workbench = await start(t, {async searchByBill(number) {
+    if (number === 'DEMO-ERROR') throw Error('测试专用内部信息');
+    return {orders:[{}], morePages:false};
+  }});
+  const malformed = await workbench.query({bill});
+  assert.equal(malformed.status, 502);
+  assert.match((await malformed.json()).error, /来源响应异常/);
+  const unavailable = await workbench.query({bill:'DEMO-ERROR'});
+  assert.equal(unavailable.status, 502);
+  const {error} = await unavailable.json();
+  assert.match(error, /暂时不可用/);
+  assert.doesNotMatch(error, /测试专用内部信息/);
+  assert.equal(outgoing.mock.callCount(), 0);
+});

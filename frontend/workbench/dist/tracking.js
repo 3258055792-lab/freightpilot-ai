@@ -19,7 +19,7 @@ function orderDetails(order) {
   for (const [name, value] of [['船名', order.vessel], ['航次', order.voyage],
     ['起运港', order.loadingPort], ['卸货港', order.dischargePort], ['目的港', order.destination],
     ['箱型箱量', order.equipment]]) {
-    fields.append(element('dt', name), element('dd', value || '站方未提供'));
+    fields.append(element('dt', name), element('dd', value || '来源未提供'));
   }
   details.append(fields, element('h3', '物流节点'));
   const milestones = element('ul', undefined, 'tracking-stages');
@@ -29,7 +29,7 @@ function orderDetails(order) {
   }
   details.append(milestones, element('h3', '箱动态'));
   if (!order.containers.length) {
-    details.append(element('p', '站方未提供箱动态。'));
+    details.append(element('p', '来源未提供箱动态。'));
     return details;
   }
   const wrap = element('div', undefined, 'tracking-scroll');
@@ -40,7 +40,7 @@ function orderDetails(order) {
   for (const box of order.containers) {
     const row = body.insertRow();
     for (const value of [box.number, box.type, box.gateIn, box.departure]) {
-      row.insertCell().textContent = value || '站方未提供';
+      row.insertCell().textContent = value || '来源未提供';
     }
   }
   wrap.append(table);
@@ -66,7 +66,7 @@ form.addEventListener('submit', async event => {
   const current = new AbortController();
   request = current;
   const bill = input.value.trim().toUpperCase();
-  status.textContent = '正在查询泛洋…';
+  status.textContent = '正在查询箱货跟踪…';
   try {
     const response = await fetch('/container-tracking', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, signal: current.signal,
@@ -82,11 +82,11 @@ form.addEventListener('submit', async event => {
     let message;
     if (result.orders.length) {
       message = '找到 ' + result.orders.length + ' 条同号记录，点开查看详情。';
-      if (result.morePages) message += ' 后续页请前往泛洋核对。';
+      if (result.morePages) message += ' 后续页待核对。';
     } else if (result.morePages === false) {
       message = '未找到完全匹配的提单。';
     } else {
-      message = result.morePages ? '本页未匹配，后续页待核对。' : '本页未匹配，站方未确认总页数。';
+      message = result.morePages ? '本页未匹配，后续页待核对。' : '本页未匹配，来源未确认总页数。';
     }
     status.textContent = message + ' 查询时间 ' + time;
     results.replaceChildren(...result.orders.map(orderDetails));

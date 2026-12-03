@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import {lookupContainers} from '../../../prototype/agent/container-tracking.mjs';
+import {nbtosTestSource} from './fixtures/nbtos-tracking-source.mjs';
 
 const bill = 'DEMO-TEST-001';
 const sourceRow = {
@@ -11,13 +12,14 @@ const sourceRow = {
   XZXX: [{Xh: 'DEMOBOX', Xxxc: '模拟箱型', zxjgsj: '模拟进港时间', Fh: '模拟封号'}],
 };
 const json = data => new Response(JSON.stringify(data));
+const websiteResponse = data => nbtosTestSource(async () => json(data));
 test('exact lookup only projects tracking fields and preserves multiple matching records', async () => {
-  const result = await lookupContainers(bill.toLowerCase(), async (url, options) => {
+  const result = await lookupContainers(bill.toLowerCase(), nbtosTestSource(async (url, options) => {
     assert.equal(url.origin, 'http://service.nbtos.net:9091');
     assert.equal(url.searchParams.get('tdh'), bill);
     assert.equal(options.redirect, 'error');
     return json({Total: 2, Data: [sourceRow, {...sourceRow, tdh: bill + 'X'}, {...sourceRow, hc:'V002'}]});
-  });
+  }));
   assert.equal(result.morePages, true);
   assert.deepEqual(result.orders.map(o => o.voyage), ['V001', 'V002']);
   const order = result.orders[0];
@@ -26,16 +28,31 @@ test('exact lookup only projects tracking fields and preserves multiple matching
   assert.deepEqual(order.milestones.slice(0,2), [{label: '订舱', marked: true}, {label: '放舱', marked: false}]);
   assert.doesNotMatch(JSON.stringify(result), /模拟封号|模拟联系号码/);
 });
+test('terminal release and loaded on board follow their own source flags', async () => {
+  for (const release of [0, 1]) {
+    for (const loaded of [0, 1]) {
+      const row = {...sourceRow, mtzt: release, zczt: String(loaded)};
+      const result = await lookupContainers(bill, websiteResponse({Data: [row], Total: 1}));
+      const stages = result.orders[0].milestones.filter(stage => ['码头放行', '装船'].includes(stage.label));
+      assert.deepEqual(stages, [
+        {label: '码头放行', marked: release === 1},
+        {label: '装船', marked: loaded === 1},
+      ]);
+    }
+  }
+});
+
 test('invalid input, upstream error, and no exact match are distinct', async () => {
   let calls = 0;
+  const source = {searchByBill: () => calls++};
   for (const input of ['', null, 'A*', 'XX YY', 'DEMO%25']) {
-    await assert.rejects(lookupContainers(input, () => calls++), /完整提单号/);
+    await assert.rejects(lookupContainers(input, source), /完整提单号/);
   }
   assert.equal(calls, 0);
   for (const response of [new Response('', {status: 503}), json({Data: [], ErrMsg:'error'})]) {
-    await assert.rejects(lookupContainers(bill, async () => response), /暂时不可用/);
+    await assert.rejects(lookupContainers(bill, nbtosTestSource(async () => response)), /暂时不可用/);
   }
-  const none = await lookupContainers(bill, async () => json({Data:[{tdh:'UNRELATED'}]}));
+  const none = await lookupContainers(bill, websiteResponse({Data:[{tdh:'UNRELATED'}]}));
   assert.deepEqual(none.orders, []);
 });
 
@@ -87,7 +104,7 @@ test('changing bills removes old results and ignores delayed replies, including 
 
 test('H07 rejects an unidentifiable row, even alongside a match', async () => {
   for (const data of [null, [{}], [null], [{tdh:'  '}], [sourceRow, {}]]) {
-    await assert.rejects(lookupContainers(bill, async () => json({Data:data})), /来源响应异常/);
+    await assert.rejects(lookupContainers(bill, websiteResponse({Data:data})), /来源响应异常/);
   }
 });
 
@@ -96,7 +113,7 @@ test('empty, partial, unknown and malformed responses each clear previous detail
     [{Data:[], Total:0}, false, /未找到完全匹配的提单/],
     [{Data:[{tdh:'OTHER'}], Total:'1'}, false, /未找到完全匹配的提单/],
     [{Data:[{tdh:'OTHER'}], Total:2}, true, /本页未匹配，后续页待核对/],
-    [{Data:[]}, null, /本页未匹配，站方未确认总页数/],
+    [{Data:[]}, null, /本页未匹配，来源未确认总页数/],
     [{Data:[{}]}, undefined, /来源响应异常/],
   ];
   for (const [data, expectedPages, message] of cases) {
@@ -110,7 +127,7 @@ test('empty, partial, unknown and malformed responses each clear previous detail
     assert.equal(ui.results.children.length, 0);
     let response;
     try {
-      const result = await lookupContainers(bill, async () => json(data));
+      const result = await lookupContainers(bill, websiteResponse(data));
       assert.equal(result.morePages, expectedPages);
       response = json(result);
     } catch (error) {
