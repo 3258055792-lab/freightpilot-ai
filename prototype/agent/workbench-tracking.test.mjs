@@ -9,7 +9,10 @@ const bill = 'DEMO-TEST-001';
 
 async function start(t, trackingSource) {
   const server = startWorkbench({trackingSource, port: 0});
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => new Promise(resolve => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   return {

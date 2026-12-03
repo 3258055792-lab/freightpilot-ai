@@ -164,8 +164,10 @@ export function startWorkbench({trackingSource, port=Number(process.env.FREIGHT_
   const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,jobs}));
   return server.listen(port,'127.0.0.1',()=>{
     origin='http://127.0.0.1:'+server.address().port;
-    console.log('工作台 '+origin);
   });
 }
 
-if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)startWorkbench();
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
+  const server=startWorkbench();
+  server.once('listening',()=>console.log('工作台 http://127.0.0.1:'+server.address().port));
+}
