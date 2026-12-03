@@ -1,0 +1,582 @@
+From d5b2359de2dc0e28dd38f879e919c8afb44ac1b5 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?FreightPilot=20=E6=9C=AC=E5=9C=B0=E5=BC=80=E5=8F=91?=
+ <freightpilot-author@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 18:47:26 +0800
+Subject: [PATCH] =?UTF-8?q?=E7=AE=B1=E8=B4=A7=E8=B7=9F=E8=B8=AA=E6=94=B9?=
+ =?UTF-8?q?=E7=94=A8=E9=80=9A=E7=94=A8=E7=9A=84=E6=95=B0=E6=8D=AE=E6=9D=A5?=
+ =?UTF-8?q?=E6=BA=90=E6=8E=A5=E5=8F=A3?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+工作台默认不启用查询。服务端注入网站或 API 适配器后，按既有结果格式返回同号记录。泛洋逻辑留在隔离测试夹具，补充回环和来源异常回归。
+---
+ README.md                                     |  2 +-
+ frontend/workbench/SHA256SUMS.json            |  7 +-
+ frontend/workbench/dist/tracking.html         |  4 +-
+ frontend/workbench/dist/tracking.js           | 12 +--
+ .../tests/container-tracking.test.mjs         | 19 ++--
+ .../tests/fixtures/nbtos-tracking-source.mjs  | 35 +++++++
+ prototype/agent/README.md                     |  8 ++
+ prototype/agent/container-tracking.mjs        | 59 +++++-------
+ prototype/agent/workbench-tracking.test.mjs   | 95 +++++++++++++++++++
+ prototype/agent/workbench.mjs                 | 53 +++++++----
+ 10 files changed, 220 insertions(+), 74 deletions(-)
+ create mode 100644 frontend/workbench/tests/fixtures/nbtos-tracking-source.mjs
+ create mode 100644 prototype/agent/workbench-tracking.test.mjs
+
+diff --git a/README.md b/README.md
+index 3f85d32..2ff1f38 100644
+--- a/README.md
++++ b/README.md
+@@ -72,7 +72,7 @@ printf '%s' '{"product_name":"塑料收纳盒"}' | .venv/bin/python prototype/fr
+ 
+ - **巴西海运内部草稿。** 点「新建询价」，录入三立方米、四百公斤的塑料收纳盒，核对目的国和运输方式后选择 A 表。保存、批准本版试算许可，再生成内部草稿。A 表基础费为 2,460 USD，B 表为 2,280 USD。申请内部草稿审核时可填写审核意见。「历版试算与审核」及导出材料保留各版的来源和决定。
+ - **本地模型询价。** 首页打开「本地模型询价」，核对模型识别的商品、数量和选定服务后决定是否试算。此入口保留临时作业回执。需要跨服务重启交接时，使用上面的案例草稿流程。
+-- **箱货跟踪。** 从侧栏或「订单与物流」打开，输入完整提单号，点击同号结果查看船名航次、港口、物流节点和箱动态。运行本机工作台可在页内查询；静态版提供泛洋公开查询入口。
++- **箱货跟踪。** 从侧栏或「订单与物流」打开。服务端接入数据来源后，可输入完整提单号并点击同号结果查看船名航次、港口、物流节点和箱动态。默认启动和静态版提示尚未接入，来源接口见 [Agent 工作台说明](prototype/agent/README.md)。
+ - **模拟订单。** 在「比赛演示」载入浏览器示例，用已锁定的报价演练客户确认、订单登记和物流更新。德国示例的锁定金额为 1,260 CNY。出现异常后，由操作员登记解决情况。
+ - **恢复浏览器备份。** 在空白工作台首页的「本机数据」选择备份 JSON，核对预览后确认导入。备份中的后端记录可作为只读材料查看。
+ 
+diff --git a/frontend/workbench/SHA256SUMS.json b/frontend/workbench/SHA256SUMS.json
+index f4c51a7..13bd46e 100644
+--- a/frontend/workbench/SHA256SUMS.json
++++ b/frontend/workbench/SHA256SUMS.json
+@@ -10,12 +10,13 @@
+   "dist/index.html": "9a4e1132ad53240628610cffedf92fb6d3fd7c7819941eea029bad40fd5373cb",
+   "dist/inquiry-panel.js": "f908d2ab696bb206a65e34e8c3f4997c88098359aba80a12d75a90a9e9032b35",
+   "dist/style.css": "1b3b457896ee93fb892d4b69e6cde5699b182515cf0a2c1ae4ec9e7a48a93c37",
+-  "dist/tracking.html": "6050e6d8690e138228e4a59a859bac46aa8296577ddc1b1f87bcf58222ba3abc",
+-  "dist/tracking.js": "e8bcd82647737d8368370bae841ddcce5e354e51f82bc2f4f0a7007c790f061e",
++  "dist/tracking.html": "343ed897ab63fddadb3c7b195a1fda8fa42349f112fa2e031863947ca45391f0",
++  "dist/tracking.js": "9aee54944291b8c1961e5e1e696eca80e7ff71ce2a22ffaf5ef56853b60bdf2c",
+   "fixtures.json": "ad532c634b7952215941dba1ddb5af78d291d0ab923ff805544fa5f49d950023",
+   "package.json": "9ae21b0d630d74f81b99f5c39b38c1a534aa34aa24f2d296195f1cafb1606b2f",
+   "tests/backup-recovery.test.mjs": "57fccc1ee3a64feb51ad02ffe39d6c9322c7382e9e9835672a04d82243af97e3",
+-  "tests/container-tracking.test.mjs": "d61f6100be937107a70813c4779ffa6b398dca0228914ab0bde6eec315ddca6b",
++  "tests/container-tracking.test.mjs": "9e705db0ea4f94f89cd6212de12b0f509b8c0c4d8f8cbf014e2a5bac68b7e65b",
++  "tests/fixtures/nbtos-tracking-source.mjs": "ad28a90cbc9daba4490d9b284d2e151463127116f8a3e4b7f9c935b61e8bc544",
+   "tests/inquiry-panel.test.mjs": "6d6f66a9fb66346b7bda49b37d38d7e3f7f9aca0f441dc51a06ed3cce35cd076",
+   "tests/ui-regression.test.mjs": "8c65854980942be59d6029a1f7de1323c8e54863325b8f292b9fdb14cf864162",
+   "tests/workflow.test.mjs": "5272d66130c8d9e9829da43400110dde140add752a57cd0a351ab668e3d5fa9f"
+diff --git a/frontend/workbench/dist/tracking.html b/frontend/workbench/dist/tracking.html
+index 0253ea3..0b510c9 100644
+--- a/frontend/workbench/dist/tracking.html
++++ b/frontend/workbench/dist/tracking.html
+@@ -12,13 +12,11 @@
+     <h1>箱货跟踪</h1>
+     <section class="card card-body spaced">
+       <h2>按提单号查询</h2>
+-      <p>数据来源于泛洋公开查询。提交后，提单号会通过 HTTP 发送至泛洋。</p>
+       <form id="tracking-form" hidden>
+         <label>完整提单号<input name="bill" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+         <button type="submit" class="primary spaced">查询箱货</button>
+       </form>
+-      <p id="static-mode">静态工作台可直接前往泛洋查询。</p>
+-      <p><a href="http://service.nbtos.net:9091/Web/#/search/list" target="_blank" rel="noopener noreferrer">打开泛洋箱货跟踪 ↗</a></p>
++      <p id="static-mode">箱货跟踪尚未接入数据来源。</p>
+     </section>
+     <p id="tracking-status" role="status" aria-live="polite"></p>
+     <div id="tracking-results"></div>
+diff --git a/frontend/workbench/dist/tracking.js b/frontend/workbench/dist/tracking.js
+index 58d57c4..8ce4274 100644
+--- a/frontend/workbench/dist/tracking.js
++++ b/frontend/workbench/dist/tracking.js
+@@ -19,7 +19,7 @@ function orderDetails(order) {
+   for (const [name, value] of [['船名', order.vessel], ['航次', order.voyage],
+     ['起运港', order.loadingPort], ['卸货港', order.dischargePort], ['目的港', order.destination],
+     ['箱型箱量', order.equipment]]) {
+-    fields.append(element('dt', name), element('dd', value || '站方未提供'));
++    fields.append(element('dt', name), element('dd', value || '来源未提供'));
+   }
+   details.append(fields, element('h3', '物流节点'));
+   const milestones = element('ul', undefined, 'tracking-stages');
+@@ -29,7 +29,7 @@ function orderDetails(order) {
+   }
+   details.append(milestones, element('h3', '箱动态'));
+   if (!order.containers.length) {
+-    details.append(element('p', '站方未提供箱动态。'));
++    details.append(element('p', '来源未提供箱动态。'));
+     return details;
+   }
+   const wrap = element('div', undefined, 'tracking-scroll');
+@@ -40,7 +40,7 @@ function orderDetails(order) {
+   for (const box of order.containers) {
+     const row = body.insertRow();
+     for (const value of [box.number, box.type, box.gateIn, box.departure]) {
+-      row.insertCell().textContent = value || '站方未提供';
++      row.insertCell().textContent = value || '来源未提供';
+     }
+   }
+   wrap.append(table);
+@@ -66,7 +66,7 @@ form.addEventListener('submit', async event => {
+   const current = new AbortController();
+   request = current;
+   const bill = input.value.trim().toUpperCase();
+-  status.textContent = '正在查询泛洋…';
++  status.textContent = '正在查询箱货跟踪…';
+   try {
+     const response = await fetch('/container-tracking', {
+       method: 'POST', headers: {'Content-Type': 'application/json'}, signal: current.signal,
+@@ -82,11 +82,11 @@ form.addEventListener('submit', async event => {
+     let message;
+     if (result.orders.length) {
+       message = '找到 ' + result.orders.length + ' 条同号记录，点开查看详情。';
+-      if (result.morePages) message += ' 后续页请前往泛洋核对。';
++      if (result.morePages) message += ' 后续页待核对。';
+     } else if (result.morePages === false) {
+       message = '未找到完全匹配的提单。';
+     } else {
+-      message = result.morePages ? '本页未匹配，后续页待核对。' : '本页未匹配，站方未确认总页数。';
++      message = result.morePages ? '本页未匹配，后续页待核对。' : '本页未匹配，来源未确认总页数。';
+     }
+     status.textContent = message + ' 查询时间 ' + time;
+     results.replaceChildren(...result.orders.map(orderDetails));
+diff --git a/frontend/workbench/tests/container-tracking.test.mjs b/frontend/workbench/tests/container-tracking.test.mjs
+index dbebcaf..20b2c84 100644
+--- a/frontend/workbench/tests/container-tracking.test.mjs
++++ b/frontend/workbench/tests/container-tracking.test.mjs
+@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
+ import test from 'node:test';
+ import vm from 'node:vm';
+ import {lookupContainers} from '../../../prototype/agent/container-tracking.mjs';
++import {nbtosTestSource} from './fixtures/nbtos-tracking-source.mjs';
+ 
+ const bill = 'DEMO-TEST-001';
+ const sourceRow = {
+@@ -11,13 +12,14 @@ const sourceRow = {
+   XZXX: [{Xh: 'DEMOBOX', Xxxc: '模拟箱型', zxjgsj: '模拟进港时间', Fh: '模拟封号'}],
+ };
+ const json = data => new Response(JSON.stringify(data));
++const websiteResponse = data => nbtosTestSource(async () => json(data));
+ test('exact lookup only projects tracking fields and preserves multiple matching records', async () => {
+-  const result = await lookupContainers(bill.toLowerCase(), async (url, options) => {
++  const result = await lookupContainers(bill.toLowerCase(), nbtosTestSource(async (url, options) => {
+     assert.equal(url.origin, 'http://service.nbtos.net:9091');
+     assert.equal(url.searchParams.get('tdh'), bill);
+     assert.equal(options.redirect, 'error');
+     return json({Total: 2, Data: [sourceRow, {...sourceRow, tdh: bill + 'X'}, {...sourceRow, hc:'V002'}]});
+-  });
++  }));
+   assert.equal(result.morePages, true);
+   assert.deepEqual(result.orders.map(o => o.voyage), ['V001', 'V002']);
+   const order = result.orders[0];
+@@ -28,14 +30,15 @@ test('exact lookup only projects tracking fields and preserves multiple matching
+ });
+ test('invalid input, upstream error, and no exact match are distinct', async () => {
+   let calls = 0;
++  const source = {searchByBill: () => calls++};
+   for (const input of ['', null, 'A*', 'XX YY', 'DEMO%25']) {
+-    await assert.rejects(lookupContainers(input, () => calls++), /完整提单号/);
++    await assert.rejects(lookupContainers(input, source), /完整提单号/);
+   }
+   assert.equal(calls, 0);
+   for (const response of [new Response('', {status: 503}), json({Data: [], ErrMsg:'error'})]) {
+-    await assert.rejects(lookupContainers(bill, async () => response), /暂时不可用/);
++    await assert.rejects(lookupContainers(bill, nbtosTestSource(async () => response)), /暂时不可用/);
+   }
+-  const none = await lookupContainers(bill, async () => json({Data:[{tdh:'UNRELATED'}]}));
++  const none = await lookupContainers(bill, websiteResponse({Data:[{tdh:'UNRELATED'}]}));
+   assert.deepEqual(none.orders, []);
+ });
+ 
+@@ -87,7 +90,7 @@ test('changing bills removes old results and ignores delayed replies, including
+ 
+ test('H07 rejects an unidentifiable row, even alongside a match', async () => {
+   for (const data of [null, [{}], [null], [{tdh:'  '}], [sourceRow, {}]]) {
+-    await assert.rejects(lookupContainers(bill, async () => json({Data:data})), /来源响应异常/);
++    await assert.rejects(lookupContainers(bill, websiteResponse({Data:data})), /来源响应异常/);
+   }
+ });
+ 
+@@ -96,7 +99,7 @@ test('empty, partial, unknown and malformed responses each clear previous detail
+     [{Data:[], Total:0}, false, /未找到完全匹配的提单/],
+     [{Data:[{tdh:'OTHER'}], Total:'1'}, false, /未找到完全匹配的提单/],
+     [{Data:[{tdh:'OTHER'}], Total:2}, true, /本页未匹配，后续页待核对/],
+-    [{Data:[]}, null, /本页未匹配，站方未确认总页数/],
++    [{Data:[]}, null, /本页未匹配，来源未确认总页数/],
+     [{Data:[{}]}, undefined, /来源响应异常/],
+   ];
+   for (const [data, expectedPages, message] of cases) {
+@@ -110,7 +113,7 @@ test('empty, partial, unknown and malformed responses each clear previous detail
+     assert.equal(ui.results.children.length, 0);
+     let response;
+     try {
+-      const result = await lookupContainers(bill, async () => json(data));
++      const result = await lookupContainers(bill, websiteResponse(data));
+       assert.equal(result.morePages, expectedPages);
+       response = json(result);
+     } catch (error) {
+diff --git a/frontend/workbench/tests/fixtures/nbtos-tracking-source.mjs b/frontend/workbench/tests/fixtures/nbtos-tracking-source.mjs
+new file mode 100644
+index 0000000..6f2518d
+--- /dev/null
++++ b/frontend/workbench/tests/fixtures/nbtos-tracking-source.mjs
+@@ -0,0 +1,35 @@
++import {TrackingSourceError} from '../../../../prototype/agent/container-tracking.mjs';
++
++const endpoint = 'http://service.nbtos.net:9091/api/Td/GetTdDataList';
++const stages = [
++  ['dczt', '订舱'], ['fczt', '放舱'], ['fxzt', '放箱'], ['ypzt', '预配'],
++  ['vgmzt', 'VGM'], ['cdzt', '舱单'], ['ydzt', '运抵'], ['hgzt', '海关放行'],
++  ['sldzt', '三联单'], ['mtzt', '装船'],
++];
++
++// The caller explicitly supplies transport so ordinary tests use a fixture.
++export function nbtosTestSource(fetcher) {
++  return {
++    async searchByBill(bill, {signal}) {
++      const url = new URL(endpoint);
++      url.search = new URLSearchParams({tdh: bill, wybh: '', Page: '1'});
++      const response = await fetcher(url, {redirect: 'error', signal});
++      if (!response.ok) throw new TrackingSourceError();
++      const data = await response.json().catch(() => null);
++      if (data?.ErrMsg) throw new TrackingSourceError();
++      if (!Array.isArray(data?.Data)) throw new TrackingSourceError('invalid-response');
++      const total = String(data.Total ?? '').trim();
++      return {
++        morePages: /^\d+$/.test(total) ? Number(total) > 1 : null,
++        orders: data.Data.map(row => ({
++          bill: row?.tdh, vessel: row?.cm, voyage: row?.hc, equipment: row?.xxxcs,
++          loadingPort: row?.zhg, dischargePort: row?.xhg, destination: row?.jhdd,
++          milestones: stages.map(([key, label]) => ({label, marked: String(row?.[key]) === '1'})),
++          containers: (Array.isArray(row?.XZXX) ? row.XZXX : []).filter(Boolean).map(box => ({
++            number: box.Xh, type: box.Xxxc, gateIn: box.zxjgsj, departure: box.sjkhsj,
++          })),
++        })),
++      };
++    },
++  };
++}
+diff --git a/prototype/agent/README.md b/prototype/agent/README.md
+index 62e223e..b8dc1d5 100644
+--- a/prototype/agent/README.md
++++ b/prototype/agent/README.md
+@@ -11,6 +11,14 @@ node --test prototype/agent/run.test.mjs
+ 
+ 运行 `npm run workbench`，从首页打开「模型设置」。本地示例地址为 `http://127.0.0.1:1234/v1`，模型 ID 示例为 `qwen3.5-9b-mlx`。无已保存配置时，默认使用本地服务，可用 FREIGHT_MODEL 和 FREIGHT_MODEL_URL 设置初值。外部模式需主动选择，输入兼容服务的 HTTPS API 根地址和实际模型 ID。测试连接发送合成 ping 请求，单独报告工具能力。保存后，原文识别、模拟询价及 CLI 共用配置。密钥保存在用户目录 .freightpilot/model.json，只在服务端使用。
+ 
++## 箱货跟踪来源
++
++部署方通过 `startWorkbench({trackingSource})` 在服务端接入网站或 API 适配器。默认 `npm run workbench` 和静态工作台显示尚未接入。本机 `POST /container-tracking` 接收 `{bill}`，未接入时返回 503。
++
++适配器实现 `searchByBill(bill, {signal})`，遵守超时信号，返回 `{orders, morePages}`。`morePages` 为 `true`、`false` 或 `null`，分别表示有后续页、已知没有后续页和信息未知。每条记录必须提供提单号 `bill`。可选字段包括 `vessel`、`voyage`、`equipment`、`loadingPort`、`dischargePort`、`destination`、`milestones`（`{label, marked}` 数组）和 `containers`（`{number, type, gateIn, departure}` 数组）。适配器负责查询和转换来源格式，工作台核验提单号并只返回同号记录的展示字段。
++
++合成回环测试通过 `node --test prototype/agent/workbench-tracking.test.mjs` 运行。网站测试适配器显式接收合成传输函数。
++
+ ## 边界
+ 
+ - `freight_lookup` / `freight_classify` 真正调用 Python 和本地数据库，不靠模型编造来源。
+diff --git a/prototype/agent/container-tracking.mjs b/prototype/agent/container-tracking.mjs
+index 30f50dd..77eef5e 100644
+--- a/prototype/agent/container-tracking.mjs
++++ b/prototype/agent/container-tracking.mjs
+@@ -1,46 +1,39 @@
+-const endpoint = 'http://service.nbtos.net:9091/api/Td/GetTdDataList';
+-const stages = [
+-  ['dczt', '订舱'], ['fczt', '放舱'], ['fxzt', '放箱'], ['ypzt', '预配'],
+-  ['vgmzt', 'VGM'], ['cdzt', '舱单'], ['ydzt', '运抵'], ['hgzt', '海关放行'],
+-  ['sldzt', '三联单'], ['mtzt', '码头放行'], ['zczt', '装船'],
+-];
+-
++const billPattern = /^[A-Z0-9][A-Z0-9./-]{3,63}$/;
+ const cell = value => typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+ 
+-export class TrackingSourceError extends Error {}
++export class TrackingSourceError extends Error {
++  constructor(kind) {
++    super(kind === 'invalid-response' ? '来源响应异常，无法核对提单号，请稍后重试。' :
++      '箱货跟踪来源暂时不可用，请稍后重试。');
++  }
++}
+ 
+-export async function lookupContainers(input, fetcher = fetch) {
++export async function lookupContainers(input, source) {
+   const bill = typeof input === 'string' ? input.trim().toUpperCase() : '';
+-  if (!/^[A-Z0-9][A-Z0-9./-]{3,63}$/.test(bill)) {
++  if (!billPattern.test(bill)) {
+     throw Error('请输入完整提单号（4 至 64 位字母、数字或 . / -）。');
+   }
+-  const url = new URL(endpoint);
+-  url.search = new URLSearchParams({tdh: bill, wybh: '', Page: '1'});
+-  let response;
++  let result;
+   try {
+-    response = await fetcher(url, {redirect: 'error', signal: AbortSignal.timeout(20000)});
+-    if (!response.ok) throw Error();
+-  } catch {
+-    throw new TrackingSourceError('泛洋查询暂时不可用，请稍后重试或打开站方查询页。');
++    result = await source.searchByBill(bill, {signal: AbortSignal.timeout(20000)});
++  } catch (error) {
++    if (error instanceof TrackingSourceError) throw error;
++    throw new TrackingSourceError();
+   }
+-  const data = await response.json().catch(() => null);
+-  if (data?.ErrMsg) throw new TrackingSourceError('泛洋查询暂时不可用，请稍后重试或打开站方查询页。');
+-  if (!Array.isArray(data?.Data) || data.Data.some(row => !cell(row?.tdh))) {
+-    throw new TrackingSourceError('来源响应异常，无法核对提单号，请稍后重试或打开站方查询页。');
++  if (!Array.isArray(result?.orders) || ![false, true, null].includes(result.morePages) ||
++      result.orders.some(order => !billPattern.test(cell(order?.bill).toUpperCase()))) {
++    throw new TrackingSourceError('invalid-response');
+   }
+-  const total = cell(data.Total);
+-  const morePages = /^\d+$/.test(total) ? Number(total) > 1 : null;
+-  // The public site returns additional parties and contact details. The workbench
+-  // receives only displayed tracking fields for exact matches on this page.
+-  const matches = data.Data.filter(row => cell(row?.tdh).toUpperCase() === bill);
++  const matches = result.orders.filter(order => cell(order.bill).toUpperCase() === bill);
+   return {
+-    bill, checkedAt: new Date().toISOString(), morePages,
+-    orders: matches.map(row => ({
+-      bill, vessel: cell(row.cm), voyage: cell(row.hc), equipment: cell(row.xxxcs),
+-      loadingPort: cell(row.zhg), dischargePort: cell(row.xhg), destination: cell(row.jhdd),
+-      milestones: stages.map(([key, label]) => ({label, marked: String(row[key]) === '1'})),
+-      containers: (Array.isArray(row.XZXX) ? row.XZXX : []).filter(Boolean).map(box => ({
+-        number: cell(box.Xh), type: cell(box.Xxxc), gateIn: cell(box.zxjgsj), departure: cell(box.sjkhsj),
++    bill, checkedAt: new Date().toISOString(), morePages: result.morePages,
++    orders: matches.map(order => ({
++      bill, vessel: cell(order.vessel), voyage: cell(order.voyage), equipment: cell(order.equipment),
++      loadingPort: cell(order.loadingPort), dischargePort: cell(order.dischargePort), destination: cell(order.destination),
++      milestones: (Array.isArray(order.milestones) ? order.milestones : [])
++        .filter(stage => cell(stage?.label)).map(stage => ({label: cell(stage.label), marked: stage.marked === true})),
++      containers: (Array.isArray(order.containers) ? order.containers : []).filter(Boolean).map(box => ({
++        number: cell(box.number), type: cell(box.type), gateIn: cell(box.gateIn), departure: cell(box.departure),
+       })),
+     })),
+   };
+diff --git a/prototype/agent/workbench-tracking.test.mjs b/prototype/agent/workbench-tracking.test.mjs
+new file mode 100644
+index 0000000..d6e0f0b
+--- /dev/null
++++ b/prototype/agent/workbench-tracking.test.mjs
+@@ -0,0 +1,95 @@
++import assert from 'node:assert/strict';
++import {once} from 'node:events';
++import test from 'node:test';
++import {nbtosTestSource} from '../../frontend/workbench/tests/fixtures/nbtos-tracking-source.mjs';
++import {startWorkbench} from './workbench.mjs';
++
++const request = globalThis.fetch;
++const bill = 'DEMO-TEST-001';
++
++async function start(t, trackingSource) {
++  const server = startWorkbench({trackingSource, port: 0});
++  t.after(() => new Promise(resolve => server.close(resolve)));
++  await once(server, 'listening');
++  const origin = 'http://127.0.0.1:' + server.address().port;
++  return {
++    page: async () => (await request(origin + '/tracking.html')).text(),
++    query: input => request(origin + '/container-tracking', {
++      method: 'POST', headers: {origin, 'content-type': 'application/json'},
++      body: JSON.stringify(input),
++    }),
++  };
++}
++
++test('default workbench startup leaves tracking unavailable with no outgoing call', async t => {
++  const outgoing = t.mock.method(globalThis, 'fetch', () => assert.fail('测试禁止候选直接请求外网'));
++  const workbench = await start(t);
++  const html = await workbench.page();
++  assert.match(html, /尚未接入数据来源/);
++  assert.match(html, /id="tracking-form" hidden/);
++  assert.doesNotMatch(html, /name="container-tracking"|泛洋|nbtos/i);
++  const response = await workbench.query({bill, url: 'https://source.invalid'});
++  assert.equal(response.status, 503);
++  assert.match((await response.json()).error, /尚未接入数据来源/);
++  assert.equal(outgoing.mock.callCount(), 0);
++});
++
++test('website and API fixtures share the normal route and display model', async t => {
++  const outgoing = t.mock.method(globalThis, 'fetch', () => assert.fail('测试禁止候选直接请求外网'));
++  const calls = [];
++  const website = nbtosTestSource(async (url, {signal}) => {
++    calls.push('website');
++    assert.ok(signal instanceof AbortSignal);
++    assert.equal(url.searchParams.get('tdh'), bill);
++    return Response.json({Total:1, Data:[{tdh:bill, hc:'F01', czrydh:'PRIVATE',
++      XZXX:[{Xh:'DEMO-BOX', Fh:'PRIVATE'}]}, {tdh:'DEMO-OTHER'}]});
++  });
++  const api = {
++    async searchByBill(number, {signal}) {
++      calls.push('api');
++      assert.ok(signal instanceof AbortSignal);
++      assert.equal(number, bill);
++      const response = {hasNext: false, items: [{reference: bill, trip: 'F01',
++        packages: [{id:'DEMO-BOX', internal:'PRIVATE'}]}, {reference:'DEMO-OTHER'}]};
++      return {morePages:response.hasNext, orders:response.items.map(item => ({
++        bill:item.reference, voyage:item.trip, internal:'PRIVATE',
++        containers:item.packages?.map(box => ({number:box.id, internal:box.internal})),
++      }))};
++    },
++  };
++  const receipts = [];
++  for (const source of [website, api]) {
++    const workbench = await start(t, source);
++    assert.match(await workbench.page(), /name="container-tracking" content="enabled"/);
++    const response = await workbench.query({bill:bill.toLowerCase(), url:'https://source.invalid'});
++    assert.equal(response.status, 200);
++    const receipt = await response.json();
++    assert.equal(receipt.bill, bill);
++    assert.equal(receipt.morePages, false);
++    assert.deepEqual(receipt.orders.map(order => order.bill), [bill]);
++    assert.doesNotMatch(JSON.stringify(receipt), /PRIVATE|DEMO-OTHER/);
++    const [{milestones, ...order}] = receipt.orders;
++    receipts.push(order);
++  }
++  assert.deepEqual(receipts[0], receipts[1]);
++  assert.equal(receipts[0].containers[0].number, 'DEMO-BOX');
++  assert.deepEqual(calls, ['website', 'api']);
++  assert.equal(outgoing.mock.callCount(), 0);
++});
++
++test('the same HTTP route distinguishes missing identity and source failure', async t => {
++  const outgoing = t.mock.method(globalThis, 'fetch', () => assert.fail('测试禁止候选直接请求外网'));
++  const workbench = await start(t, {async searchByBill(number) {
++    if (number === 'DEMO-ERROR') throw Error('测试专用内部信息');
++    return {orders:[{}], morePages:false};
++  }});
++  const malformed = await workbench.query({bill});
++  assert.equal(malformed.status, 502);
++  assert.match((await malformed.json()).error, /来源响应异常/);
++  const unavailable = await workbench.query({bill:'DEMO-ERROR'});
++  assert.equal(unavailable.status, 502);
++  const {error} = await unavailable.json();
++  assert.match(error, /暂时不可用/);
++  assert.doesNotMatch(error, /测试专用内部信息/);
++  assert.equal(outgoing.mock.callCount(), 0);
++});
+diff --git a/prototype/agent/workbench.mjs b/prototype/agent/workbench.mjs
+index 03f7ddd..0ec48f4 100644
+--- a/prototype/agent/workbench.mjs
++++ b/prototype/agent/workbench.mjs
+@@ -4,7 +4,7 @@ import {settings,publicSettings,formSettings,saveSettings,probe} from './model-s
+ import {execFile} from 'node:child_process';
+ import {existsSync} from 'node:fs';
+ import {projectPython} from '../harness/freight-plugin.mjs';
+-import {fileURLToPath} from 'node:url';
++import {fileURLToPath,pathToFileURL} from 'node:url';
+ import {createServer} from 'node:http';
+ import {createHash,randomUUID} from 'node:crypto';
+ import {readFile} from 'node:fs/promises';
+@@ -14,9 +14,6 @@ import {runAgent,toolRegistry} from './run.mjs';
+ 
+ const systemPython=process.platform==='win32'?'python':'python3';
+ const draftPython=process.env.FREIGHT_PYTHON || (existsSync(projectPython)?projectPython:systemPython);
+-const port=Number(process.env.FREIGHT_PORT || 4178);
+-const origin='http://127.0.0.1:'+port;
+-const jobs=new Map();
+ const inquiryRetryMessage='本次未试算。请检查模型连接和工具调用后重试。';
+ const files=new Map(Object.entries({'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','core.js':'text/javascript','inquiry-panel.js':'text/javascript','demo-rates.json':'application/json'}));
+ files.set('tracking.html', 'text/html');
+@@ -27,7 +24,7 @@ function snapshot(job) {
+   const {id,status,detail}=job;
+   return {id,status,detail};
+ }
+-async function processInquiry(job,prompt) {
++async function processInquiry(job,prompt,jobs) {
+   const registry=toolRegistry({request:({reason,signal})=>new Promise(resolve=>{
+     job.status='review';
+     job.detail=reason;
+@@ -64,25 +61,26 @@ async function processInquiry(job,prompt) {
+   }
+   finally {setTimeout(()=>jobs.delete(job.id),30*60*1000).unref();}
+ }
+-async function payload(req) {
++async function payload(req,origin) {
+   if(req.headers.origin!==origin || req.headers['content-type']!=='application/json') throw Error('请求来源无效');
+   let size=0;const chunks=[];
+   for await (const chunk of req) {size+=chunk.length;if(size>40000)throw Error('询价过长');chunks.push(chunk);}
+   return JSON.parse(Buffer.concat(chunks).toString());
+ }
+-createServer(async(req,res)=>{
++async function handleRequest(req,res,{origin,trackingSource,jobs}) {
+   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
+   try {
+-    if(req.headers.host!=='127.0.0.1:'+port)return json(403,{error:'仅本机使用'});
++    if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
+     const url=new URL(req.url,origin);
+     const path=url.pathname;
+     if(path==='/container-tracking' && req.method==='POST'){
+-      const {bill}=await payload(req);
+-      return json(200,await lookupContainers(bill));
++      const {bill}=await payload(req,origin);
++      if(!trackingSource)return json(503,{error:'箱货跟踪尚未接入数据来源。'});
++      return json(200,await lookupContainers(bill,trackingSource));
+     }
+     if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));
+-    if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req)));
+-    if(path==='/model-probe' && req.method==='POST')return json(200,await probe(formSettings(await payload(req))));
++    if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req,origin)));
++    if(path==='/model-probe' && req.method==='POST')return json(200,await probe(formSettings(await payload(req,origin))));
+     const workbook=req.method==='GET' && /^\/sample-rates\/([a-f0-9]{64})\/(rate-[AB]-v1\.xlsx)$/.exec(path);
+     if(workbook){
+       const [,digest,name]=workbook;
+@@ -100,15 +98,15 @@ createServer(async(req,res)=>{
+       return res.end();
+     }
+     if(req.method==='POST' && path==='/sop-lookup'){
+-      const {question}=await payload(req);
++      const {question}=await payload(req,origin);
+       return json(200,await lookupSop(question));
+     }
+     if(req.method==='POST' && path==='/case-intake'){
+-      const {prompt}=await payload(req);
++      const {prompt}=await payload(req,origin);
+       return json(200,await caseIntake(prompt));
+     }
+     if(req.method==='POST' && path==='/drafts'){
+-      const input=await payload(req);
++      const input=await payload(req,origin);
+       const result=await new Promise((resolve,reject)=>{
+         const child=execFile(draftPython,
+           [fileURLToPath(new URL('../workbench_draft.py',import.meta.url)),'--browser-form'],{timeout:15000},
+@@ -120,17 +118,17 @@ createServer(async(req,res)=>{
+       return json(data.status || 200,data);
+     }
+     if(req.method==='POST' && path==='/inquiries'){
+-      const {prompt}=await payload(req);
++      const {prompt}=await payload(req,origin);
+       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
+       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
+       const job={id:randomUUID(),prompt,status:'running',detail:'本地模型正在读取客户询价'};
+-      jobs.set(job.id,job);void processInquiry(job,prompt);return json(202,snapshot(job));
++      jobs.set(job.id,job);void processInquiry(job,prompt,jobs);return json(202,snapshot(job));
+     }
+     if(path.startsWith('/inquiries/')){
+       const job=jobs.get(path.slice('/inquiries/'.length));
+       if(!job)return json(404,{error:'询价不存在或已过期'});
+       if(req.method==='POST'){
+-        const {decision}=await payload(req);
++        const {decision}=await payload(req,origin);
+         if(!job.decide||!['approve','reject'].includes(decision))return json(409,{error:'当前无法确认'});
+         job.decide(decision==='approve'?'allowed-once':'denied');
+       }else if(req.method!=='GET')return json(405,{error:'请求无效'});
+@@ -141,8 +139,23 @@ createServer(async(req,res)=>{
+     const file=path==='/'?'index.html':path.slice(1);
+     if(req.method!=='GET'||!files.has(file))return json(404,{error:'不存在'});
+     let body=await readFile(new URL('../../frontend/workbench/dist/'+file,import.meta.url),'utf8');
+-    if(file==='tracking.html')body=body.replace('</head>','<meta name="container-tracking" content="enabled"></head>');
++    if(file==='tracking.html' && trackingSource)body=body.replace('</head>','<meta name="container-tracking" content="enabled"></head>');
+     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
+     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
+   }catch(error){json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}
+-}).listen(port,'127.0.0.1',()=>console.log('工作台 '+origin));
++}
++
++export function startWorkbench({trackingSource, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
++  if (trackingSource != null && typeof trackingSource.searchByBill !== 'function') {
++    throw TypeError('箱货跟踪来源配置无效。');
++  }
++  const jobs=new Map();
++  let origin;
++  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,jobs}));
++  return server.listen(port,'127.0.0.1',()=>{
++    origin='http://127.0.0.1:'+server.address().port;
++    console.log('工作台 '+origin);
++  });
++}
++
++if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)startWorkbench();
+-- 
+2.56.0.windows.4
+
