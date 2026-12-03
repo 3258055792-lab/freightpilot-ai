@@ -13,6 +13,26 @@ from workbench_draft import dispatch
 
 
 class SampleQuoteReviewTest(unittest.TestCase):
+    def test_saved_route_to_china_cannot_request_a_brazil_trial_until_corrected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ApprovalStore(Path(tmp) / "cases.db")
+            store.seed_demo()
+            for original in ["从巴西桑托斯海运到中国宁波", "起运国：巴西；目的国：中国", "路线：巴西（桑托斯）→中国（宁波）"]:
+                with self.subTest(original=original):
+                    case = str(uuid.uuid4())
+                    values = {"product_name": "塑料收纳盒", "weight_kg": "400", "volume_cbm": "3",
+                              "destination_country": "巴西", "transport_mode": "海运", "inquiry_text": original}
+                    saved = dispatch(store, "save", case, {"expected_version": 1, "rate_source": "A", "input": values})
+                    self.assertIn("目的地为中国", saved["review_issue"])
+                    with self.assertRaisesRegex(ServiceError, "目的地为中国"):
+                        dispatch(store, "request", case, {"version": saved["version"], "input": values})
+                    self.assertIsNone(dispatch(store, "read", case, {})["approval"])
+                    values["inquiry_text"] += "，最终确认从中国海运到巴西"
+                    updated = dispatch(store, "save", case, {"expected_version": saved["version"], "rate_source": "A", "input": values})
+                    self.assertIsNone(updated["review_issue"])
+                    pending = dispatch(store, "request", case, {"version": updated["version"], "input": values})
+                    self.assertEqual(pending["approval"]["state"], "PENDING")
+
     def test_a_mixed_original_can_be_saved_but_its_total_cannot_authorize_one_product(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = ApprovalStore(Path(tmp) / "cases.db")

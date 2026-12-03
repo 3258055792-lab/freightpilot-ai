@@ -7,22 +7,31 @@ export function mixedCargoFollowup(text){
   if(mixedCargoPatterns.some(pattern=>pattern.test(text)))return scope.followup;
 }
 
+const destinationRule=scope.destinationChina;
+const routeSeparator=new RegExp(destinationRule.split);
+const historicalRoute=new RegExp(destinationRule.historical);
+const negatedRoute=new RegExp(destinationRule.negated);
+const chinaDestination=new RegExp(destinationRule.stated);
+const confirmedBrazil=new RegExp(destinationRule.confirmedBrazil);
+
 // A local model can extract the word 巴西 from the origin or infer a mode that
 // the operator explicitly left open. Keep these stated route conflicts out of review.
 export function shipmentRouteFollowup(text) {
-  const clauses = text.split(/[，,。；;！？!?\n]/).map(clause => clause.trim())
-    .filter(clause => !/^(?:之前|此前|上次|先前|原拟|原计划|原定)/.test(clause));
+  const clauses = text.split(routeSeparator).map(clause => clause.trim())
+    .filter(clause => !historicalRoute.test(clause));
   const unresolved = /尚?未(?:定|决定|确[认定]|选择)|还?没(?:定|确定|决定|选)|待(?:定|确认|补充)|未提供/;
   let destinationIssue, modeIssue, statedDestination='';
   for (const clause of clauses) {
-    if (/(?:从|自)?巴西\s*(?:海运|空运)?\s*(?:到|至|发往|运往|→)\s*中国/.test(clause)) {
+    if (!negatedRoute.test(clause) && chinaDestination.test(clause)) {
       statedDestination = '中国';
-      destinationIssue = '原文是从巴西运往中国，当前样例只覆盖中国发往巴西的海运。';
+      destinationIssue = /(?:从|自)\s*巴西|^(?:(?:运输)?路线\s*[:：]\s*)巴西|^巴西\s*(?:海运|空运|→|->|到|至|发往|运往)/.test(clause)
+        ? destinationRule.reverseMessage : destinationRule.message;
     } else if (unresolved.test(clause) && /目的[国地]|巴西\s*[和或]|[和或]\s*巴西/.test(clause)) {
       statedDestination = '';
       destinationIssue = '请确认本票的目的国。';
-    } else if (/(?:现已?确认|本票确认|最终确认).*(?:到|往|至|目的国[为是：:]?)巴西/.test(clause)) {
+    } else if (confirmedBrazil.test(clause)) {
       destinationIssue = undefined;
+      statedDestination = '';
     }
     if (unresolved.test(clause) && /运输方式|运输模式|海运还是空运|空运还是海运/.test(clause)) {
       modeIssue = '请确认本票是否走海运。';

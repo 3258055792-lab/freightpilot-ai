@@ -370,6 +370,9 @@ test('explicit reverse routes and unresolved destinations or modes prompt clarif
  const tail='，塑料收纳盒，总体积3CBM，总毛重400kg，请试算基础运费。';
  for(const [route,expected] of [
   ['从巴西海运到中国',/从巴西运往中国/],
+  ['从巴西桑托斯海运到中国宁波',/从巴西运往中国/],
+  ['起运国：巴西；目的国：中国；运输方式：海运',/目的地为中国/],
+  ['运输路线：巴西（桑托斯）→中国（宁波）',/从巴西运往中国/],
   ['从中国海运，巴西和秘鲁还未决定',/确认本票的目的国/],
   ['中国发货到巴西，运输方式尚未确认',/是否走海运/],
   ['中国发海运，目的国待补充',/确认本票的目的国/],
@@ -381,4 +384,6 @@ test('explicit reverse routes and unresolved destinations or modes prompt clarif
  }
  assert.equal(shipmentRouteFollowup('之前从巴西海运到中国，本票确认从中国海运到巴西'+tail),undefined);
  assert.equal(shipmentRouteFollowup('运输方式尚未确认，最终确认走海运'+tail),undefined);
+ assert.equal(shipmentRouteFollowup('不是从巴西海运到中国，而是从中国海运到巴西'+tail),undefined);
+ assert.equal(shipmentRouteFollowup('目的国：中国，现确认从中国海运到巴西'+tail),undefined);
 });

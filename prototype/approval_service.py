@@ -72,8 +72,13 @@ def require_string(value: Any, name: str, minimum: int = 1, maximum: int = 128) 
 
 
 @lru_cache(maxsize=1)
+def brazil_sea_scope():
+    return json.loads(Path(__file__).with_name("brazil-sea-scope.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
 def mixed_cargo_rule():
-    rules = json.loads((Path(__file__).with_name("brazil-sea-scope.json")).read_text(encoding="utf-8"))
+    rules = brazil_sea_scope()
     return tuple(re.compile(pattern) for pattern in rules["patterns"]), rules["followup"]
 
 
@@ -86,10 +91,27 @@ def mixed_cargo_issue(source_ref, values):
     return None
 
 
+def original_destination_issue(source_ref, values):
+    text = values.get("inquiry_text")
+    if source_ref not in ("A", "B") or not text:
+        return None
+    rule = brazil_sea_scope()["destinationChina"]
+    issue = None
+    for part in re.split(rule["split"], text):
+        clause = part.strip()
+        if re.search(rule["historical"], clause) or re.search(rule["negated"], clause):
+            continue
+        if re.search(rule["stated"], clause):
+            issue = rule["message"]
+        elif re.search(rule["confirmedBrazil"], clause):
+            issue = None
+    return issue
+
+
 def draft_review_issue(source_ref: str, values: dict[str, Any]) -> Optional[str]:
-    mixed = mixed_cargo_issue(source_ref, values)
-    if mixed:
-        return mixed
+    original_issue = mixed_cargo_issue(source_ref, values) or original_destination_issue(source_ref, values)
+    if original_issue:
+        return original_issue
     if "inquiry_text" in values:
         required = (("product_name", "具体品名"), ("volume_cbm", "总体积"), ("weight_kg", "总毛重"))
         missing = [label for key, label in required if not values.get(key)]
@@ -685,6 +707,9 @@ class ApprovalStore:
                     mixed = mixed_cargo_issue(approval["source_ref"], values)
                     if mixed:
                         raise ServiceError(409, "MIXED_CARGO", mixed)
+                    route_issue = original_destination_issue(approval["source_ref"], values)
+                    if route_issue:
+                        raise ServiceError(409, "ROUTE_OUT_OF_SCOPE", route_issue)
                     sample = calculate_sample(approval["source_ref"], raw, values)
                     issue = sample.get("trial_issue")
                     if issue:
