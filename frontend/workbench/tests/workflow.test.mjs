@@ -128,3 +128,23 @@ test('English estimate labels and bounds keep the confirmed dimension and prefer
   for(const key of ['volume','weight'])if(!result.fields[key])assert.ok(result.provisionalFields.includes(key),text);
  }
 });
+
+test('approximate signs and comparative bounds leave just the affected shipment total open', () => {
+  for (const weight of ['总毛重≈400公斤', '总毛重不足400公斤', 'Gross weight: less than 400 kg',
+    'Gross weight: over 400 kg', 'Gross weight: no more than 400 kg']) {
+    const result = extract(weight + '，总体积3方');
+    assert.equal(result.fields.weight, '', weight);
+    assert.equal(result.fields.volume, '3', weight);
+    assert.deepEqual(result.provisionalFields, ['weight'], weight);
+  }
+  for (const volume of ['总体积约等于3方', '总体积超过3方', 'Volume: roughly 3 CBM',
+    'Volume: 3 CBM or less', 'Volume: ~3 CBM']) {
+    const result = extract('总毛重400公斤，' + volume);
+    assert.equal(result.fields.weight, '400', volume);
+    assert.equal(result.fields.volume, '', volume);
+    assert.deepEqual(result.provisionalFields, ['volume'], volume);
+  }
+  const final = extract('总毛重不足400公斤，最终实测总毛重398公斤，总体积3方，运输时效不超过30天');
+  assert.equal(final.fields.weight, '398');
+  assert.equal(final.fields.volume, '3');
+});
