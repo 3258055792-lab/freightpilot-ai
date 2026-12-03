@@ -8,14 +8,16 @@ export class TrackingSourceError extends Error {
   }
 }
 
-export async function lookupContainers(input, source) {
+export async function lookupContainers(input, source, requestSignal) {
   const bill = typeof input === 'string' ? input.trim().toUpperCase() : '';
   if (!billPattern.test(bill)) {
     throw Error('请输入完整提单号（4 至 64 位字母、数字或 . / -）。');
   }
   let result;
   try {
-    result = await source.searchByBill(bill, {signal: AbortSignal.timeout(20000)});
+    const timeout = AbortSignal.timeout(20000);
+    const signal = requestSignal ? AbortSignal.any([requestSignal, timeout]) : timeout;
+    result = await source.searchByBill(bill, {signal});
   } catch (error) {
     if (error instanceof TrackingSourceError) throw error;
     throw new TrackingSourceError();

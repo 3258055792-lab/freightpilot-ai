@@ -14,7 +14,8 @@ async function start(t, trackingSource) {
   const origin = 'http://127.0.0.1:' + server.address().port;
   return {
     page: async () => (await request(origin + '/tracking.html')).text(),
-    query: input => request(origin + '/container-tracking', {
+    query: (input, signal) => request(origin + '/container-tracking', {
+      signal,
       method: 'POST', headers: {origin, 'content-type': 'application/json'},
       body: JSON.stringify(input),
     }),
@@ -92,4 +93,34 @@ test('the same HTTP route distinguishes missing identity and source failure', as
   assert.match(error, /暂时不可用/);
   assert.doesNotMatch(error, /测试专用内部信息/);
   assert.equal(outgoing.mock.callCount(), 0);
+});
+
+test('switching bills cancels the old source lookup while the new lookup succeeds', async t => {
+  let began, observedAbort, release;
+  const waiting = new Promise(resolve => { began = resolve; });
+  const aborted = new Promise(resolve => { observedAbort = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const workbench = await start(t, {async searchByBill(number, {signal}) {
+    if (number === 'DEMO-OLD') {
+      signal.addEventListener('abort', () => { observedAbort(); release(); }, {once: true});
+      began();
+      await held;
+    }
+    return {orders: [{bill: number}], morePages: false};
+  }});
+  const controller = new AbortController();
+  const first = workbench.query({bill: 'DEMO-OLD'}, controller.signal);
+  try {
+    await waiting;
+    controller.abort();
+    await assert.rejects(first, {name: 'AbortError'});
+    const response = await workbench.query({bill: 'DEMO-NEW'});
+    assert.equal((await response.json()).orders[0].bill, 'DEMO-NEW');
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('source still waiting for the old bill')), 2000);
+      aborted.then(() => { clearTimeout(timer); resolve(); });
+    });
+  } finally {
+    release();
+  }
 });

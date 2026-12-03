@@ -76,7 +76,17 @@ async function handleRequest(req,res,{origin,trackingSource,jobs}) {
     if(path==='/container-tracking' && req.method==='POST'){
       const {bill}=await payload(req,origin);
       if(!trackingSource)return json(503,{error:'箱货跟踪尚未接入数据来源。'});
-      return json(200,await lookupContainers(bill,trackingSource));
+      if(res.destroyed)return;
+      const client=new AbortController();
+      const cancelLookup=()=>client.abort();
+      res.once('close',cancelLookup);
+      try {
+        const result=await lookupContainers(bill,trackingSource,client.signal);
+        if(!res.destroyed)json(200,result);
+      } finally {
+        res.off('close',cancelLookup);
+      }
+      return;
     }
     if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));
     if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req,origin)));
@@ -142,7 +152,7 @@ async function handleRequest(req,res,{origin,trackingSource,jobs}) {
     if(file==='tracking.html' && trackingSource)body=body.replace('</head>','<meta name="container-tracking" content="enabled"></head>');
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
-  }catch(error){json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}
+  }catch(error){if(!res.destroyed)json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}
 }
 
 export function startWorkbench({trackingSource, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {

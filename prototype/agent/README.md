@@ -15,7 +15,7 @@ node --test prototype/agent/run.test.mjs
 
 部署方通过 `startWorkbench({trackingSource})` 在服务端接入网站或 API 适配器。默认 `npm run workbench` 和静态工作台显示尚未接入。本机 `POST /container-tracking` 接收 `{bill}`，未接入时返回 503。
 
-适配器实现 `searchByBill(bill, {signal})`，遵守超时信号，返回 `{orders, morePages}`。`morePages` 为 `true`、`false` 或 `null`，分别表示有后续页、已知没有后续页和信息未知。每条记录必须提供提单号 `bill`。可选字段包括 `vessel`、`voyage`、`equipment`、`loadingPort`、`dischargePort`、`destination`、`milestones`（`{label, marked}` 数组）和 `containers`（`{number, type, gateIn, departure}` 数组）。适配器负责查询和转换来源格式，工作台核验提单号并只返回同号记录的展示字段。
+适配器实现 `searchByBill(bill, {signal})`，在查询超时或客户端取消时响应中止信号，返回 `{orders, morePages}`。`morePages` 为 `true`、`false` 或 `null`，分别表示有后续页、已知没有后续页和信息未知。每条记录必须提供提单号 `bill`。可选字段包括 `vessel`、`voyage`、`equipment`、`loadingPort`、`dischargePort`、`destination`、`milestones`（`{label, marked}` 数组）和 `containers`（`{number, type, gateIn, departure}` 数组）。适配器负责查询和转换来源格式，工作台核验提单号并只返回同号记录的展示字段。
 
 合成回环测试通过 `node --test prototype/agent/workbench-tracking.test.mjs` 运行。网站测试适配器显式接收合成传输函数。
 
