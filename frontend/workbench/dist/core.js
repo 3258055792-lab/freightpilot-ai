@@ -16,12 +16,12 @@ const totalLabel={
 const packageUnit=/(?:个)?(?:纸箱|木箱|包装箱|托盘|托|箱|件)/;
 const englishPackage=/(?:ctns?|cartons?|boxes|box|pallets?|pieces?|pcs?)/i;
 const perPackage=new RegExp('(?:每(?:\\s*(?:\\d+|[一二两三四五六七八九十百]+)\\s*)?|单)'+packageUnit.source);
-const portuguesePackage=/\bpor\s+(?:caixa|palete|unidade)\b/i;
+const portuguesePackage=/\bpor\s+(?:cada\s+)?(?:\d+\s+)?(?:caixas?|paletes?|unidades?)\b/i;
 const unitLabel=new RegExp(perPackage.source+'|[/／]\\s*'+packageUnit.source+'|(?:[/／]\\s*|\\bper\\s+)'+englishPackage.source+'\\b|'+portuguesePackage.source,'i');
 const immediatelyPerPackage=new RegExp('^\\s*[（(]?\\s*(?:'+unitLabel.source+')','i');
 const packageOwnTotal=new RegExp('(?:'+perPackage.source+')(?:的)?\\s*$');
 const clauseBoundary=/[，,、；;。！？!?\n]|(?:但是|但|且|而|另外)(?=整票|总重|总毛重|总体积|合计|共计)/;
-const otherWeight=/\bpeso l[íi]quido\b|净重(?:量)?|体积重(?:量)?|计费重(?:量)?|材积重|抛重|皮重|密度|(?:不含|未含)外?包装|\bN\.?\s*W\.?|\bnet\s+(?:weight|wt\.?)/i;
+const otherWeight=/\bpeso\s+(?:total\s+)?l[íi]quido\b(?:\s*(?:\(\s*total\s*\)|total\b))?|净重(?:量)?|体积重(?:量)?|计费重(?:量)?|材积重|抛重|皮重|密度|(?:不含|未含)外?包装|\bN\.?\s*W\.?|\bnet\s+(?:weight|wt\.?)/i;
 const otherWeightBefore=new RegExp('(?:'+otherWeight.source+')\\s*(?:(?:合计|共计|总计|约为|约|为|是|[:：])\\s*)*$','i');
 const otherWeightAfter=new RegExp('^\\s*[（(]?\\s*(?:为|是|系)?(?:'+otherWeight.source+')(?=\\s*(?:[）)]|$))','i');
 // A quoted estimate or bound is useful evidence, but is not a confirmed total.

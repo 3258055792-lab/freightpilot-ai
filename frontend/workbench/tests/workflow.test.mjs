@@ -152,6 +152,10 @@ test('approximate signs and comparative bounds leave just the affected shipment 
 test('Brazil packing-list rows separate net, unit and estimated figures from stated shipment totals', () => {
   const rows = [
     ['Peso líquido: 400 kg，Volume total: 3 CBM', '', '3'],
+    ['Peso líquido total: 400 kg，Volume total: 3 CBM', '', '3'],
+    ['Peso líquido (total): 400 kg，Volume total: 3 CBM', '', '3'],
+    ['Peso bruto: 400 kg por 2 caixas，Volume total: 3 CBM', '', '3'],
+    ['Peso bruto total: 400 kg，Volume por cada 2 paletes: 3 CBM', '400', ''],
     ['Peso liquido: 350 kg，Peso bruto total: 400 kg，Volume total: 3 CBM', '400', '3'],
     ['Peso bruto: até 400 kg，Volume total: 3 CBM', '', '3'],
     ['Peso bruto total: 400 kg，Volume: no máximo 3 CBM', '400', ''],
