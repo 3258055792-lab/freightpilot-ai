@@ -4,6 +4,7 @@ import {settings,publicSettings,formSettings,saveSettings,probe} from './model-s
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {projectPython} from '../harness/freight-plugin.mjs';
+import {demoTrackingSource} from './tracking-demo-source.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {createHash,randomUUID} from 'node:crypto';
@@ -149,7 +150,10 @@ async function handleRequest(req,res,{origin,trackingSource,jobs}) {
     const file=path==='/'?'index.html':path.slice(1);
     if(req.method!=='GET'||!files.has(file))return json(404,{error:'不存在'});
     let body=await readFile(new URL('../../frontend/workbench/dist/'+file,import.meta.url),'utf8');
-    if(file==='tracking.html' && trackingSource)body=body.replace('</head>','<meta name="container-tracking" content="enabled"></head>');
+    if(file==='tracking.html' && trackingSource) {
+      const example=trackingSource===demoTrackingSource ? ' data-demo-bill="'+demoTrackingSource.exampleBill+'"' : '';
+      body=body.replace('</head>','<meta name="container-tracking" content="enabled"'+example+'></head>');
+    }
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
   }catch(error){if(!res.destroyed)json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}
@@ -168,6 +172,7 @@ export function startWorkbench({trackingSource, port=Number(process.env.FREIGHT_
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  const server=startWorkbench();
+  const trackingSource=process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
+  const server=startWorkbench({trackingSource});
   server.once('listening',()=>console.log('工作台 http://127.0.0.1:'+server.address().port));
 }

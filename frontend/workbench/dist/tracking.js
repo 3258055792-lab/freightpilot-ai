@@ -56,9 +56,17 @@ function reset() {
 }
 input.addEventListener('input', reset);
 window.addEventListener('pagehide', reset);
-if (document.querySelector('meta[name="container-tracking"]')) {
+const sourceMeta = document.querySelector('meta[name="container-tracking"]');
+if (sourceMeta) {
   form.hidden = false;
-  document.querySelector('#static-mode').hidden = true;
+  const notice = document.querySelector('#static-mode');
+  const example = sourceMeta.dataset.demoBill;
+  if (example) {
+    notice.textContent = '本页使用本地合成数据。示例提单号为 ' + example + '。';
+    input.value = example;
+  } else {
+    notice.hidden = true;
+  }
 }
 form.addEventListener('submit', async event => {
   event.preventDefault();

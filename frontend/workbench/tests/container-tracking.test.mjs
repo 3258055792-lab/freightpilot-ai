@@ -56,8 +56,9 @@ test('invalid input, upstream error, and no exact match are distinct', async () 
   assert.deepEqual(none.orders, []);
 });
 
-function createUi() {
+function createUi(exampleBill) {
   class Node {
+    dataset = {};
     handlers = {};
     children = [];
     addEventListener(event, handler) { this.handlers[event] = handler; }
@@ -71,17 +72,30 @@ function createUi() {
   const results = new Node();
   const nodes = {'#tracking-form': form, '#tracking-status': status, '#tracking-results': results,
     'meta[name="container-tracking"]': new Node(), '#static-mode': new Node()};
+  const modeNotice = nodes['#static-mode'];
+  const sourceMeta = nodes['meta[name="container-tracking"]'];
+  if (exampleBill) sourceMeta.dataset.demoBill = exampleBill;
   const pending = [];
   const environment = {window: new Node(), AbortController, document: {
     querySelector: selector => nodes[selector], createElement: () => new Node(),
   }, fetch: () => new Promise(resolve => pending.push(resolve))};
   vm.runInNewContext(readFileSync(new URL('../dist/tracking.js', import.meta.url), 'utf8'), environment);
-  return {input, form, status, results, pending, submit(number) {
+  return {input, form, status, results, pending, modeNotice, submit(number) {
     input.value = number;
     input.handlers.input();
     return form.handlers.submit({preventDefault() {}});
   }};
 }
+test('the demo opens with its example bill and a visible synthetic-data notice', () => {
+  const demo = createUi('DEMO-SAMPLE');
+  assert.equal(demo.input.value, 'DEMO-SAMPLE');
+  assert.notEqual(demo.modeNotice.hidden, true);
+  assert.match(demo.modeNotice.textContent, /本地合成数据.*DEMO-SAMPLE/);
+  const configured = createUi();
+  assert.equal(configured.modeNotice.hidden, true);
+  assert.equal(configured.input.value, undefined);
+});
+
 test('changing bills removes old results and ignores delayed replies, including late errors', async () => {
   const ui = createUi();
   const makeMatch = number => json({bill:number, checkedAt:new Date().toISOString(),

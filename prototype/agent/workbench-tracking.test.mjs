@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import test from 'node:test';
 import {nbtosTestSource} from '../../frontend/workbench/tests/fixtures/nbtos-tracking-source.mjs';
+import {demoTrackingSource} from './tracking-demo-source.mjs';
 import {startWorkbench} from './workbench.mjs';
 
 const request = globalThis.fetch;
@@ -35,6 +36,23 @@ test('default workbench startup leaves tracking unavailable with no outgoing cal
   const response = await workbench.query({bill, url: 'https://source.invalid'});
   assert.equal(response.status, 503);
   assert.match((await response.json()).error, /尚未接入数据来源/);
+  assert.equal(outgoing.mock.callCount(), 0);
+});
+
+test('opt-in demo advertises one synthetic bill and serves its fixed milestones offline', async t => {
+  const outgoing = t.mock.method(globalThis, 'fetch', () => assert.fail('demo attempted an external call'));
+  const workbench = await start(t, demoTrackingSource);
+  const html = await workbench.page();
+  assert.ok(html.includes('data-demo-bill="' + demoTrackingSource.exampleBill + '"'));
+  const match = await workbench.query({bill: demoTrackingSource.exampleBill});
+  assert.equal(match.status, 200);
+  const data = await match.json();
+  assert.equal(data.orders.length, 1);
+  assert.deepEqual(data.orders[0].milestones.slice(-2), [
+    {label: '码头放行', marked: true}, {label: '装船', marked: false},
+  ]);
+  const miss = await workbench.query({bill: 'DEMO-NOT-FOUND'});
+  assert.deepEqual((await miss.json()).orders, []);
   assert.equal(outgoing.mock.callCount(), 0);
 });
 
