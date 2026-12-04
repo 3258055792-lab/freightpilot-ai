@@ -12,4 +12,9 @@ subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'prototype/t
 node = shutil.which('node')
 if not node:
     raise SystemExit('Install Node.js 22+ to run Harness tests.')
-subprocess.run([node, '--test', 'prototype/harness/freight-plugin.test.mjs', 'prototype/agent/run.test.mjs'], cwd=root, env=env, check=True)
+node_tests = [
+    'prototype/harness/freight-plugin.test.mjs',
+    'prototype/agent/run.test.mjs',
+    'prototype/agent/workbench-tracking.test.mjs',
+]
+subprocess.run([node, '--test', *node_tests], cwd=root, env=env, check=True)

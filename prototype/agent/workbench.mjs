@@ -1,21 +1,31 @@
+import {lookupContainers,TrackingSourceError} from './container-tracking.mjs';
+import {estimateReceipt} from './estimate-receipt.mjs';
+import {settings,publicSettings,formSettings,saveSettings,probe} from './model-settings.mjs';
 import {execFile} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {existsSync} from 'node:fs';
+import {projectPython} from '../harness/freight-plugin.mjs';
+import {demoTrackingSource} from './tracking-demo-source.mjs';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {lookupSop} from './sop.mjs';
 import {caseIntake} from './case-intake.mjs';
 import {runAgent,toolRegistry} from './run.mjs';
 
-const port=Number(process.env.FREIGHT_PORT || 4178);
-const origin='http://127.0.0.1:'+port;
-const jobs=new Map();
+const systemPython=process.platform==='win32'?'python':'python3';
+const draftPython=process.env.FREIGHT_PYTHON || (existsSync(projectPython)?projectPython:systemPython);
+const inquiryRetryMessage='本次未试算。请检查模型连接和工具调用后重试。';
 const files=new Map(Object.entries({'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','core.js':'text/javascript','inquiry-panel.js':'text/javascript','demo-rates.json':'application/json'}));
+files.set('tracking.html', 'text/html');
+files.set('tracking.js', 'text/javascript');
+files.set('fx.html', 'text/html');
+files.set('fx.js', 'text/javascript');
 function snapshot(job) {
   const {id,status,detail}=job;
   return {id,status,detail};
 }
-async function processInquiry(job,prompt) {
+async function processInquiry(job,prompt,jobs) {
   const registry=toolRegistry({request:({reason,signal})=>new Promise(resolve=>{
     job.status='review';
     job.detail=reason;
@@ -33,36 +43,84 @@ async function processInquiry(job,prompt) {
   })});
   try {
     const r=await runAgent({prompt,customerInquiry:true,registry});
-    const q=r.estimate;
-    job.status='done';
-    job.detail=q ? ['基础运费：'+q.calculation,'来源：'+q.source.file+' / '+q.source.sheet+' / '+q.source.price_cell,...q.selected_fees.map(f=>f.code+' '+f.amount+' '+f.currency),'最终应付：待核定',...q.unresolved].join('\n') : (r.reason || r.text || r.status);
-  } catch(error) {job.status='error';job.detail=error.message;}
+    const receipt=estimateReceipt(r.estimate);
+    if(receipt) {
+      job.detail=receipt;
+      job.status='done';
+    } else if(r.status==='not_calculated') {
+      job.status='not_calculated';
+      job.detail=r.reason;
+    } else {
+      job.status=r.status==='error'?'error':'not_calculated';
+      job.detail=r.status==='blocked' && r.reason
+        ? '本次未试算。'+r.reason
+        : inquiryRetryMessage;
+    }
+  } catch {
+    job.status='error';
+    job.detail=inquiryRetryMessage;
+  }
   finally {setTimeout(()=>jobs.delete(job.id),30*60*1000).unref();}
 }
-async function payload(req) {
+async function payload(req,origin) {
   if(req.headers.origin!==origin || req.headers['content-type']!=='application/json') throw Error('请求来源无效');
   let size=0;const chunks=[];
   for await (const chunk of req) {size+=chunk.length;if(size>40000)throw Error('询价过长');chunks.push(chunk);}
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-createServer(async(req,res)=>{
+async function handleRequest(req,res,{origin,trackingSource,jobs}) {
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
-    if(req.headers.host!=='127.0.0.1:'+port)return json(403,{error:'仅本机使用'});
-    const path=new URL(req.url,origin).pathname;
+    if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
+    const url=new URL(req.url,origin);
+    const path=url.pathname;
+    if(path==='/container-tracking' && req.method==='POST'){
+      const {bill}=await payload(req,origin);
+      if(!trackingSource)return json(503,{error:'箱货跟踪尚未接入数据来源。'});
+      if(res.destroyed)return;
+      const client=new AbortController();
+      const cancelLookup=()=>client.abort();
+      res.once('close',cancelLookup);
+      try {
+        const result=await lookupContainers(bill,trackingSource,client.signal);
+        if(!res.destroyed)json(200,result);
+      } finally {
+        res.off('close',cancelLookup);
+      }
+      return;
+    }
+    if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));
+    if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req,origin)));
+    if(path==='/model-probe' && req.method==='POST')return json(200,await probe(formSettings(await payload(req,origin))));
+    const workbook=req.method==='GET' && /^\/sample-rates\/([a-f0-9]{64})\/(rate-[AB]-v1\.xlsx)$/.exec(path);
+    if(workbook){
+      const [,digest,name]=workbook;
+      const samples=new URL('../../data/sample/fp01/',import.meta.url);
+      const manifest=await readFile(new URL('SHA256SUMS',samples),'utf8');
+      if(!manifest.split(/\r?\n/).includes(digest+'  '+name))return json(404,{error:'此处没有与该引用匹配的合成运价原表。'});
+      const bytes=await readFile(new URL(name,samples));
+      if(createHash('sha256').update(bytes).digest('hex')!==digest)return json(409,{error:'运价原表与报价记录的摘要不符。'});
+      res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition':'attachment; filename="'+name+'"','Cache-Control':'no-store'});
+      return res.end(bytes);
+    }
+    if(req.method==='GET' && (path==='/training' || path==='/training/')){
+      res.writeHead(302,{Location:'/'});
+      return res.end();
+    }
     if(req.method==='POST' && path==='/sop-lookup'){
-      const {question}=await payload(req);
+      const {question}=await payload(req,origin);
       return json(200,await lookupSop(question));
     }
     if(req.method==='POST' && path==='/case-intake'){
-      const {prompt}=await payload(req);
+      const {prompt}=await payload(req,origin);
       return json(200,await caseIntake(prompt));
     }
     if(req.method==='POST' && path==='/drafts'){
-      const input=await payload(req);
+      const input=await payload(req,origin);
       const result=await new Promise((resolve,reject)=>{
-        const child=execFile(process.env.FREIGHT_PYTHON || (process.platform==='win32'?'python':'python3'),
-          [fileURLToPath(new URL('../workbench_draft.py',import.meta.url))],{timeout:15000},
+        const child=execFile(draftPython,
+          [fileURLToPath(new URL('../workbench_draft.py',import.meta.url)),'--browser-form'],{timeout:15000},
           (err,out)=>err?reject(Error('审批服务暂不可用')):resolve(out));
         child.stdin.on('error',()=>{});
         child.stdin.end(JSON.stringify(input));
@@ -71,26 +129,50 @@ createServer(async(req,res)=>{
       return json(data.status || 200,data);
     }
     if(req.method==='POST' && path==='/inquiries'){
-      const {prompt}=await payload(req);
+      const {prompt}=await payload(req,origin);
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
-      const job={id:randomUUID(),status:'running',detail:'本机千问正在读取客户询价'};
-      jobs.set(job.id,job);void processInquiry(job,prompt);return json(202,snapshot(job));
+      const job={id:randomUUID(),prompt,status:'running',detail:'本地模型正在读取客户询价'};
+      jobs.set(job.id,job);void processInquiry(job,prompt,jobs);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
       const job=jobs.get(path.slice('/inquiries/'.length));
       if(!job)return json(404,{error:'询价不存在或已过期'});
       if(req.method==='POST'){
-        const {decision}=await payload(req);
+        const {decision}=await payload(req,origin);
         if(!job.decide||!['approve','reject'].includes(decision))return json(409,{error:'当前无法确认'});
         job.decide(decision==='approve'?'allowed-once':'denied');
       }else if(req.method!=='GET')return json(405,{error:'请求无效'});
-      return json(200,snapshot(job));
+      const result=snapshot(job);
+      if(req.method==='GET' && url.searchParams.get('include')==='prompt')result.prompt=job.prompt;
+      return json(200,result);
     }
     const file=path==='/'?'index.html':path.slice(1);
     if(req.method!=='GET'||!files.has(file))return json(404,{error:'不存在'});
     let body=await readFile(new URL('../../frontend/workbench/dist/'+file,import.meta.url),'utf8');
+    if(file==='tracking.html' && trackingSource) {
+      const example=trackingSource===demoTrackingSource ? ' data-demo-bill="'+demoTrackingSource.exampleBill+'"' : '';
+      body=body.replace('</head>','<meta name="container-tracking" content="enabled"'+example+'></head>');
+    }
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
-  }catch(error){json(400,{error:error.message});}
-}).listen(port,'127.0.0.1',()=>console.log('工作台 '+origin));
+  }catch(error){if(!res.destroyed)json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}
+}
+
+export function startWorkbench({trackingSource, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
+  if (trackingSource != null && typeof trackingSource.searchByBill !== 'function') {
+    throw TypeError('箱货跟踪来源配置无效。');
+  }
+  const jobs=new Map();
+  let origin;
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,jobs}));
+  return server.listen(port,'127.0.0.1',()=>{
+    origin='http://127.0.0.1:'+server.address().port;
+  });
+}
+
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
+  const trackingSource=process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
+  const server=startWorkbench({trackingSource});
+  server.once('listening',()=>console.log('工作台 http://127.0.0.1:'+server.address().port));
+}

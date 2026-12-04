@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test prototype/harness/freight-plugin.test.mjs prototype/agent/run.test.mjs",
+    "test": "node --test prototype/harness/freight-plugin.test.mjs prototype/agent/run.test.mjs prototype/agent/workbench-tracking.test.mjs",
     "agent": "node prototype/agent/run.mjs",
     "inquiry": "node prototype/agent/inquiry.mjs",
-    "workbench": "node prototype/agent/workbench.mjs"
+    "workbench": "node prototype/agent/workbench.mjs",
+    "workbench:tracking-demo": "node prototype/agent/workbench.mjs --tracking-demo"
   },
   "engines": {
     "node": ">=22"

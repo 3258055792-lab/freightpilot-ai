@@ -15,6 +15,7 @@ import sys
 import unicodedata
 import uuid
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -68,6 +69,111 @@ def require_string(value: Any, name: str, minimum: int = 1, maximum: int = 128) 
     if not minimum <= len(value) <= maximum or any(ord(char) < 32 or ord(char) == 127 for char in value):
         raise ServiceError(400, "INVALID_REQUEST", f"{name} has an invalid length or control character")
     return value
+
+
+@lru_cache(maxsize=1)
+def brazil_sea_scope():
+    return json.loads(Path(__file__).with_name("brazil-sea-scope.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def mixed_cargo_rule():
+    rules = brazil_sea_scope()
+    return tuple(re.compile(pattern) for pattern in rules["patterns"]), rules["followup"]
+
+
+def mixed_cargo_issue(source_ref, values):
+    text = values.get("inquiry_text")
+    if source_ref in ("A", "B") and text:
+        patterns, message = mixed_cargo_rule()
+        if any(pattern.search(text) for pattern in patterns):
+            return message
+    return None
+
+
+def normalized_document_field(value):
+    return " ".join(unicodedata.normalize("NFC", value).lower().split())
+
+
+def document_route_values(text):
+    config = brazil_sea_scope()["documentRoute"]
+    values = {}
+    has_foreign_label = False
+    for line in re.split(config["split"], text):
+        match = re.fullmatch(r"([^:：=]+)[:：=](.*)", line.lstrip()) or re.fullmatch(r"([^\t]+)\t+(.*)", line.lstrip())
+        if not match:
+            continue
+        label = normalized_document_field(match[1])
+        for name, field in config["fields"].items():
+            foreign = label in field["labels"]
+            if not foreign and label not in field["chineseLabels"]:
+                continue
+            has_foreign_label |= foreign
+            literal = normalized_document_field(match[2]).removesuffix(".")
+            value = field["values"].get(literal, "")
+            values[name] = value if name not in values or values[name] == value else ""
+    return values if has_foreign_label else {}
+
+
+def original_route_issue(source_ref, values):
+    text = values.get("inquiry_text")
+    if source_ref not in ("A", "B") or not text:
+        return None
+    rule = brazil_sea_scope()["shipmentRoute"]
+    destination = mode = None
+    for part in re.split(rule["split"], text):
+        clause = part.strip()
+        if re.search(rule["historical"], clause) or re.search(rule["negated"], clause):
+            continue
+        if re.search(rule["destinationPending"], clause):
+            destination = rule["pendingDestinationMessage"]
+        elif re.search(rule["china"], clause):
+            destination = rule["chinaMessage"]
+        elif re.search(rule["confirmedBrazil"], clause):
+            destination = None
+        if re.search(rule["modePending"], clause):
+            mode = rule["pendingModeMessage"]
+        elif re.search(rule["air"], clause):
+            mode = rule["airMessage"]
+        elif re.search(rule["confirmedSea"], clause):
+            mode = None
+    document = document_route_values(text)
+    if "country" in document and document["country"] != "巴西":
+        destination = rule["chinaMessage"] if document["country"] == "中国" else rule["pendingDestinationMessage"]
+    if "mode" in document and document["mode"] != "海运":
+        mode = rule["airMessage"] if document["mode"] == "空运" else rule["pendingModeMessage"]
+    return " ".join(filter(None, (destination, mode))) or None
+
+
+def draft_review_issue(source_ref: str, values: dict[str, Any]) -> Optional[str]:
+    original_issue = mixed_cargo_issue(source_ref, values) or original_route_issue(source_ref, values)
+    if original_issue:
+        return original_issue
+    if "inquiry_text" in values:
+        required = (("product_name", "具体品名"), ("volume_cbm", "总体积"), ("weight_kg", "总毛重"))
+        missing = [label for key, label in required if not values.get(key)]
+        if missing:
+            return "本版草稿待补充：" + "、".join(missing)
+    if source_ref not in ("A", "B"):
+        return None
+    country = values.get("destination_country")
+    if "inquiry_text" in values or "transport_mode" in values:
+        if country != "巴西" or values.get("transport_mode") != "海运":
+            return "本版仅保存为待核对草稿。请核对当前原文的目的国和运输方式，巴西海运确认后可申请试算。"
+    elif country not in (None, "巴西"):
+        return "本版目的国不适用巴西海运样例。"
+    return None
+
+
+def retain_inquiry_line_endings(values, previous):
+    """Textarea values use LF. Keep the actual source text and hash of an existing revision."""
+    original = previous.get("inquiry_text")
+    incoming = values.get("inquiry_text")
+    if isinstance(original, str) and isinstance(incoming, str):
+        def textarea_value(text):
+            return text.replace("\r\n", "\n").replace("\r", "\n")
+        if textarea_value(original) == textarea_value(incoming):
+            values["inquiry_text"] = original
 
 
 def require_positive_int(value: Any, name: str) -> int:
@@ -156,6 +262,10 @@ class ApprovalStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     UNIQUE (tenant_id, requester_principal, idempotency_key)
+                );
+                CREATE TABLE IF NOT EXISTS trial_blocks (
+                    approval_id TEXT PRIMARY KEY REFERENCES approvals(approval_id),
+                    issue_json TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS decisions (
                     decision_id TEXT PRIMARY KEY,
@@ -249,23 +359,39 @@ class ApprovalStore:
     @staticmethod
     def _draft_input(payload, *, require_dimensions=False):
         fields = {"weight_kg", "volume_cbm"}
-        values = _check_keys(payload, {"product_name"}, fields | {"destination_country"})
-        result = {"product_name": unicodedata.normalize("NFC", require_string(values["product_name"], "product_name", 2, 80))}
+        values = _check_keys(payload, {"product_name"}, fields | {"destination_country", "transport_mode", "inquiry_text"})
+        # A revised inquiry may still need clarification. Keep its missing fields empty
+        # so a new version can retire the previous quote without reusing old quantities.
+        has_text = "inquiry_text" in values
+        product = values["product_name"]
+        if not (has_text and product == ""):
+            product = require_string(product, "product_name", 2, 80)
+        result = {"product_name": unicodedata.normalize("NFC", product)}
         if "destination_country" in values:
             result["destination_country"] = require_string(values["destination_country"], "destination_country", 1, 80)
+        if "inquiry_text" in values:
+            text = values["inquiry_text"]
+            if not isinstance(text, str) or len(text) > 8000:
+                raise ServiceError(400, "INVALID_REQUEST", "询价原文最多 8000 字")
+            result["inquiry_text"] = text
+        if "transport_mode" in values:
+            result["transport_mode"] = require_string(values["transport_mode"], "transport_mode", 0, 80)
         if require_dimensions or fields.intersection(values):
             for field in sorted(fields):
                 value = values.get(field)
+                if has_text and value == "":
+                    result[field] = ""
+                    continue
                 if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}(?:[.][0-9]{1,6})?", value) or not value.strip("0."):
                     raise ServiceError(400, "INVALID_REQUEST", f"{field} must be a positive decimal string")
                 result[field] = value
         return result
 
-    def revise_case(self, principal, case_id, payload):
+    def revise_case(self, principal, case_id, payload, *, legacy_browser_save=False):
         self._require_role(principal, {"human"})
         body = _check_keys(payload, {"expected_version", "input"}, {"rate_source"})
         expected = require_positive_int(body["expected_version"], "expected_version")
-        draft = canonical_json(self._draft_input(body["input"], require_dimensions=True))
+        values = self._draft_input(body["input"], require_dimensions=True)
         key = (principal.tenant_id, case_id)
         connection = _connect(self.database)
         try:
@@ -284,10 +410,22 @@ class ApprovalStore:
                 source_version = hashlib.sha256(raw).hexdigest()
                 connection.execute("INSERT OR IGNORE INTO source_versions VALUES(?,?,?,?,?,?)",
                                    (principal.tenant_id, ref, source_version, raw, source_version, now_utc()))
-            if ref in ("A", "B") and body["input"].get("destination_country") not in (None, "巴西"):
-                raise ServiceError(400, "INVALID_DESTINATION", "巴西海运样例不适用于所填目的国")
             current = connection.execute("SELECT input_json FROM case_drafts WHERE tenant_id=? AND case_id=? AND version=?", (*key, version)).fetchone()
+            if current:
+                previous = json.loads(current[0])
+                if "inquiry_text" in previous and "inquiry_text" not in values:
+                    raise ServiceError(409, "INQUIRY_CONTEXT_REQUIRED", "请刷新工作台，读取并保存本版询价原文和运输方式")
+                retain_inquiry_line_endings(values, previous)
+            draft = canonical_json(values)
             if (ref, source_version) == (case["source_ref"], case["source_version"]) and current and current[0] == draft and expected in (version, version - 1):
+                # An old tab submits the same fields for a text-only edit and for a
+                # no-op. Only the ambiguous browser replay with live review evidence needs a reload.
+                if legacy_browser_save and ref in ("A", "B") and "inquiry_text" not in values:
+                    review = connection.execute(
+                        "SELECT 1 FROM approvals WHERE tenant_id=? AND case_id=? AND case_version=? "
+                        "AND state IN ('PENDING','APPROVED','CONSUMED') LIMIT 1", (*key, version)).fetchone()
+                    if review:
+                        raise ServiceError(409, "INQUIRY_CONTEXT_REQUIRED", "旧页面没有提交询价原文。请刷新工作台，核对后重新保存。")
                 connection.commit()
                 return {"version": version, "changed": False}
             if version != expected:
@@ -341,10 +479,14 @@ class ApprovalStore:
             "source_version": request["source_version"],
             "input": request["input"],
         }
-        digest = sha256_text(canonical_json(digest_body))
         connection = _connect(self.database)
         try:
             connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute("SELECT input_json FROM case_drafts WHERE tenant_id=? AND case_id=? AND version=?",
+                                         (principal.tenant_id, request["case"]["id"], request["case"]["version"])).fetchone()
+            if current:
+                retain_inquiry_line_endings(request["input"], json.loads(current[0]))
+            digest = sha256_text(canonical_json(digest_body))
             existing = connection.execute(
                 "SELECT * FROM approvals WHERE tenant_id=? AND requester_principal=? AND idempotency_key=?",
                 (principal.tenant_id, principal.subject, request["idempotency_key"]),
@@ -363,14 +505,15 @@ class ApprovalStore:
                 raise ServiceError(404, "CASE_NOT_FOUND", "case was not found in this tenant")
             if case["version"] != request["case"]["version"]:
                 raise ServiceError(409, "CASE_VERSION_STALE", "case version is no longer current")
-            current = connection.execute("SELECT input_json FROM case_drafts WHERE tenant_id=? AND case_id=? AND version=?",
-                                         (principal.tenant_id, case["case_id"], case["version"])).fetchone()
             if current and current[0] != canonical_json(request["input"]):
                 raise ServiceError(409, "DRAFT_INPUT_MISMATCH", "approval inputs differ from the saved draft")
             if not current and "weight_kg" in request["input"]:
                 raise ServiceError(409, "DRAFT_REQUIRED", "save the case draft before requesting approval")
             if (case["source_ref"], case["source_version"]) != (request["source_ref"], request["source_version"]):
                 raise ServiceError(409, "SOURCE_NOT_SELECTED", "source does not match the case's current pinned source")
+            issue = draft_review_issue(case["source_ref"], request["input"])
+            if issue:
+                raise ServiceError(409, "DRAFT_REVIEW_REQUIRED", issue)
             if case["source_ref"] in ("A", "B"):
                 existing_scope = connection.execute(
                     "SELECT 1 FROM approvals WHERE tenant_id=? AND case_id=? AND case_version=? AND scope=?",
@@ -475,6 +618,12 @@ class ApprovalStore:
             if approval["revision"] != expected_revision or approval["snapshot_hash"] != snapshot_hash:
                 raise ServiceError(409, "REVISION_OR_SNAPSHOT_MISMATCH", "approval revision or snapshot changed")
 
+            if decision == "APPROVE":
+                values = json.loads(approval["snapshot_json"])["input"]
+                issue = draft_review_issue(approval["source_ref"], values)
+                if issue:
+                    raise ServiceError(409, "DRAFT_REVIEW_REQUIRED", issue)
+
             decision_id = "decision-" + uuid.uuid4().hex
             timestamp = now_utc()
             new_state = "APPROVED" if decision == "APPROVE" else "REJECTED"
@@ -566,10 +715,6 @@ class ApprovalStore:
                 "status": "SUCCEEDED",
                 "action": action,
             }
-            connection.execute(
-                "INSERT INTO operations(operation_id,tenant_id,request_digest,approval_id,status,created_at) VALUES(?,?,?,?,?,?)",
-                (operation_id, principal.tenant_id, digest, approval_id, "SUCCEEDED", timestamp),
-            )
             effect = {
                 "effect_id": effect_id,
                 "operation_id": operation_id,
@@ -591,12 +736,39 @@ class ApprovalStore:
             }
             if approval["source_ref"] in ("A", "B"):
                 from sample_quote import calculate_sample
-                raw = connection.execute("SELECT raw_bytes FROM source_versions WHERE tenant_id=? AND source_ref=? AND source_version=?",
-                                         (principal.tenant_id, approval["source_ref"], approval["source_version"])).fetchone()[0]
-                if hashlib.sha256(raw).hexdigest() != approval["source_bytes_sha256"]:
-                    raise ServiceError(409, "SOURCE_CHANGED", "运价原件与审批快照不一致")
-                result["quote"] = calculate_sample(approval["source_ref"], raw, json.loads(approval["snapshot_json"])["input"])
+                previous_block = connection.execute(
+                    "SELECT issue_json FROM trial_blocks WHERE approval_id=?", (approval_id,)
+                ).fetchone()
+                if previous_block:
+                    issue = json.loads(previous_block["issue_json"])
+                else:
+                    raw = connection.execute("SELECT raw_bytes FROM source_versions WHERE tenant_id=? AND source_ref=? AND source_version=?",
+                                             (principal.tenant_id, approval["source_ref"], approval["source_version"])).fetchone()[0]
+                    if hashlib.sha256(raw).hexdigest() != approval["source_bytes_sha256"]:
+                        raise ServiceError(409, "SOURCE_CHANGED", "运价原件与审批快照不一致")
+                    values = json.loads(approval["snapshot_json"])["input"]
+                    mixed = mixed_cargo_issue(approval["source_ref"], values)
+                    if mixed:
+                        raise ServiceError(409, "MIXED_CARGO", mixed)
+                    route_issue = original_route_issue(approval["source_ref"], values)
+                    if route_issue:
+                        raise ServiceError(409, "ROUTE_OUT_OF_SCOPE", route_issue)
+                    sample = calculate_sample(approval["source_ref"], raw, values)
+                    issue = sample.get("trial_issue")
+                    if issue:
+                        connection.execute("INSERT INTO trial_blocks(approval_id,issue_json) VALUES(?,?)",
+                                           (approval_id, canonical_json(issue)))
+                        connection.commit()
+                if issue:
+                    source = issue["source"]
+                    message = f'{source["file"]} / {source["sheet"]}!{source["cell"]}：{issue["reason"]} {issue["next_step"]}'
+                    raise ServiceError(422, "TRIAL_BLOCKED", message)
+                result["quote"] = sample
                 result["message"] = "已生成合成内部报价草稿，等待另行审核。"
+            connection.execute(
+                "INSERT INTO operations(operation_id,tenant_id,request_digest,approval_id,status,created_at) VALUES(?,?,?,?,?,?)",
+                (operation_id, principal.tenant_id, digest, approval_id, "SUCCEEDED", timestamp),
+            )
             result_json = canonical_json(result)
             result_hash = sha256_text(result_json)
             connection.execute(

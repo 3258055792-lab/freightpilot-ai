@@ -35,6 +35,48 @@ class FreightToolTests(unittest.TestCase):
   for c in ['十一类','十二类']:
    r=self.service.calculate(c,'1','100')
    self.assertEqual(r['status'],'blocked');self.assertIsNone(r['base_freight_usd'])
+ def test_changed_rate_cells_block_without_exposing_a_partial_amount(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   db=Path(tmp)/'source.db'
+   for coordinate,kind,value,formula,options in [
+       ('F5','n',None,None,{'volume_cbm':'6'}),
+       ('E5','n','820','700+60',{}),
+       ('E5','b','1',None,{}),
+       ('E4','inlineStr','1-5CBM USD/CBM/天',None,{}),
+       ('B23','inlineStr','合成测试服务费：1800CNY/票；1100CNY/件；160CNY/件',None,{'fumigation':True}),
+       ('B23','inlineStr','合成测试服务费：800CNY/票；60CNY/件；100CNY/件',None,{'hinge_count':1}),
+       ('B23','str','熏蒸商检：800CNY/票','other!A1',{'fumigation':True}),
+   ]:
+    with self.subTest(coordinate=coordinate,value=value):
+     db.write_bytes(DATABASE.read_bytes())
+     with closing(sqlite3.connect(db)) as conn, conn:
+      conn.execute('UPDATE workbook_cells SET cell_type=?,value_text=?,formula=? WHERE coordinate=? '
+                   'AND sheet_id=(SELECT id FROM workbook_sheets WHERE name=?)',
+                   (kind,value,formula,coordinate,'巴西海运双清包税'))
+     args={'category':'普货一类','volume_cbm':'3','weight_kg':'400',**options}
+     result=dispatch('freight_calculate',args,db)
+     self.assertEqual(result['status'],'blocked')
+     self.assertIn('!'+coordinate,result['reason'])
+     self.assertIsNone(result['base_freight_usd'])
+     self.assertIsNone(result['total_payable'])
+     self.assertEqual(result['selected_fees'],[])
+     if coordinate=='B23':
+      base=dispatch('freight_calculate',{'category':'普货一类','volume_cbm':'3','weight_kg':'400'},db)
+      self.assertEqual(base['base_freight_usd'],'2460.00')
+ def test_service_fees_match_the_request_and_source_line(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   db=Path(tmp)/'source.db'
+   db.write_bytes(DATABASE.read_bytes())
+   with closing(sqlite3.connect(db)) as conn, conn:
+    conn.execute("UPDATE workbook_cells SET value_text='卡脚：60CNY/件；熏蒸商检：1800CNY/票；合页：100CNY/件' "
+                 "WHERE coordinate='B23' AND sheet_id=(SELECT id FROM workbook_sheets WHERE name='巴西海运双清包税')")
+   args={'category':'普货一类','volume_cbm':'3','weight_kg':'400','hinge_count':2,'pallet_foot_count':3}
+   result=dispatch('freight_calculate',args,db)
+   self.assertEqual(result['known_subtotals'],{'USD':'2460.00','CNY':'380.00'})
+   blocked=dispatch('freight_calculate',{**args,'fumigation':True},db)
+   self.assertEqual(blocked['status'],'blocked')
+   self.assertIsNone(blocked['base_freight_usd'])
+   self.assertEqual(blocked['selected_fees'],[])
  def test_lookup_across_workbook_and_provenance(self):
   self.assertEqual(len(self.service.lookup()['sheets']),17)
   r=self.service.lookup(sheet='巴西海运双清包税',cell='B21')

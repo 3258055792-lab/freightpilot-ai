@@ -4,13 +4,14 @@ import { resolve, dirname } from 'node:path';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+export const projectPython = resolve(root, '..', '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 export const name = 'freight-database-tools';
 export const inject = ['tools'];
 // This subprocess entry is private: calculations may run only after a trusted
 // Harness approval, never because a model supplied a confirmation boolean.
 function runPython(tool, args, signal) {
   return new Promise((resolveResult, reject) => {
-    const child = execFile(process.env.FREIGHT_PYTHON || resolve(root, '..', '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'), [resolve(root, 'freight_tools.py'), tool],
+    const child = execFile(process.env.FREIGHT_PYTHON || projectPython, [resolve(root, 'freight_tools.py'), tool],
       {cwd: root, env: {...process.env, PYTHONUTF8: '1'}, timeout: 15000, maxBuffer: 1024 * 1024, ...(signal ? {signal} : {})}, (error, stdout, stderr) => {
         try {
           const result = JSON.parse(stdout);
@@ -119,7 +120,10 @@ export function apply(ctx) {
           ].join('\n'),
         });
       } catch {
-        return blocked('人工确认通道不可用，停止试算。');
+        if (!exec.signal.aborted) return blocked('人工确认通道不可用，停止试算。');
+      }
+      if (exec.signal.aborted && exec.signal.reason?.name === 'TimeoutError') {
+        return blocked('等待操作员确认已超时，本次未执行试算。请核对原文后重新发起询价。');
       }
       if (outcome !== 'allowed-once' || exec.signal.aborted) {
         return blocked('本次商品分类未获得人工确认，停止试算。');

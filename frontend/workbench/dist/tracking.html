@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>箱货跟踪 · FreightPilot</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar"><b>FreightPilot</b><a href="index.html">返回工作台首页</a></header>
+  <main class="content">
+    <h1>箱货跟踪</h1>
+    <section class="card card-body spaced">
+      <h2>按提单号查询</h2>
+      <form id="tracking-form" hidden>
+        <label>完整提单号<input name="bill" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+        <button type="submit" class="primary spaced">查询箱货</button>
+      </form>
+      <p id="static-mode">箱货跟踪尚未接入数据来源。</p>
+    </section>
+    <p id="tracking-status" role="status" aria-live="polite"></p>
+    <div id="tracking-results"></div>
+  </main>
+  <script type="module" src="tracking.js"></script>
+</body>
+</html>

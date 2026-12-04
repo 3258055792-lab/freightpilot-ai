@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {estimateReceipt} from '../agent/estimate-receipt.mjs';
 import {apply, definitions, runFreight} from './freight-plugin.mjs';
 
 const sourceSha = createHash('sha256').update(await readFile(new URL('../source/synthetic-demo.xlsx', import.meta.url))).digest('hex');
@@ -214,6 +215,18 @@ test('approval binds a snapshot despite argument mutation while waiting', async 
   assert.equal(result.classification_review.input.volume_cbm,'5');
 });
 
+test('an expired human review explains the timeout and produces no estimate',async()=>{
+ const controller=new AbortController();
+ const tools=registered({request:async()=>{
+  controller.abort(new DOMException('review elapsed','TimeoutError'));
+  return 'denied';
+ }});
+ const result=JSON.parse(await tools.get('freight_calculate').execute(calculation(),execution(controller.signal)));
+ assert.equal(result.status,'blocked');
+ assert.match(result.reason,/确认已超时/);
+ assertNoAmounts(result);
+});
+
 test('cancellation after approval prevents calculation', async () => {
   const controller=new AbortController();
   const tools=registered({request:async () => {controller.abort();return 'allowed-once';}});
@@ -245,4 +258,36 @@ test('approval summary shows selected extra services without technical payload',
   assert.doesNotMatch(reason, /[{}]|sha256|hinge_count|pallet_foot_count|[a-f0-9]{64}/i);
   assert.deepEqual(result.known_subtotals,{USD:'5500.00',CNY:'1180.00'});
   assert.equal(result.classification_review.input.source_sha256,sourceSha);
+});
+
+
+test('operator receipts identify selected charges and their worksheet cells, and keep a denied inquiry unpriced', async () => {
+  const tools = registered({request: async () => 'allowed-once'});
+  const args = {product_name:'塑料收纳盒', category:'普货一类', volume_cbm:'3', weight_kg:'400'};
+  const reference = 'synthetic-demo.xlsx / 巴西海运双清包税!';
+  const receipt = async args => estimateReceipt(await call(tools, 'freight_calculate', args));
+
+  const none = await receipt(args);
+  assert.ok(none.includes('2460.00 USD'));
+  assert.ok(none.includes(reference + 'E5'));
+  assert.match(none, /本次未选择附加服务/);
+  assert.doesNotMatch(none, /0\.00 CNY|B23/);
+
+  const one = await receipt({...args, hinge_count:2});
+  assert.ok(one.includes('合页：2 件 × 100.00 CNY/件 = 200.00 CNY（' + reference + 'B23）'));
+  assert.doesNotMatch(one, /熏蒸商检：|卡脚：/);
+
+  const many = await receipt({...args, volume_cbm:'6', fumigation:true, hinge_count:2, pallet_foot_count:3});
+  assert.ok(many.includes(reference + 'F5'));
+  assert.ok(many.includes('熏蒸商检：1 票 × 800.00 CNY/票 = 800.00 CNY'));
+  assert.ok(many.includes('卡脚：3 件 × 60.00 CNY/件 = 180.00 CNY'));
+  assert.equal(many.split(reference + 'B23').length - 1, 3);
+  assert.match(many, /4800\.00 USD，1180\.00 CNY/);
+  assert.match(many, /最终应付：待核定/);
+  assert.match(many, /保险.*待核定/);
+
+  const denied = registered({request: async () => 'denied'});
+  const rejected = await call(denied, 'freight_calculate', {...args, hinge_count:2});
+  assert.equal(rejected.status, 'blocked');
+  assert.equal(estimateReceipt(rejected), null);
 });

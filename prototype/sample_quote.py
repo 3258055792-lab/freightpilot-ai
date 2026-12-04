@@ -1,6 +1,7 @@
 """Calculate an internal draft from one pinned competition workbook."""
 import hashlib
 import json
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -13,13 +14,31 @@ SAMPLES = Path(__file__).resolve().parents[1] / "data/sample/fp01"
 FILES = {key: f"rate-{key}-v1.xlsx" for key in ("A", "B")}
 
 
+def verified_sample(filename):
+    raw = (SAMPLES / filename).read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    manifest = (SAMPLES / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    if f"{digest}  {filename}" not in manifest:
+        raise ValueError(f"合成来源文件校验失败：{filename}")
+    return raw, digest
+
+
 def sample_bytes(key):
-    filename = FILES[key]
-    data = (SAMPLES / filename).read_bytes()
-    manifest = dict(line.split()[::-1] for line in (SAMPLES / "SHA256SUMS").read_text().splitlines())
-    if hashlib.sha256(data).hexdigest() != manifest[filename]:
-        raise ValueError("运价文件校验失败")
-    return data
+    raw, _ = verified_sample(FILES[key])
+    return raw
+
+
+def intake_reference():
+    filename = "SOP-01-v1.md"
+    try:
+        raw, digest = verified_sample(filename)
+        text = raw.decode("utf-8").replace("\r\n", "\n")
+    except (OSError, ValueError):
+        return None
+    section = re.search(r"^## (§1 [^\n]+)\n([\s\S]*?)(?=^## |\Z)", text, re.MULTILINE)
+    if not section or not section[2].strip():
+        return None
+    return {"file": filename, "sha256": digest, "section": section[1], "text": section[2].strip()}
 
 
 def calculate_sample(key, data, values):
@@ -39,6 +58,8 @@ def calculate_sample(key, data, values):
             raise ValueError("该商品没有唯一的合成运价分类")
         result = dispatch("freight_calculate", {"category": candidates[0]["category"], "source_sha256": sha,
                           "weight_kg": values["weight_kg"], "volume_cbm": values["volume_cbm"]}, db)
-        if result["base_freight_usd"] is None:
+        if result["base_freight_usd"] is None and not result.get("trial_issue"):
             raise ValueError(result.get("reason", "无法试算"))
+        if result["base_freight_usd"] is not None:
+            result["intake_reference"] = intake_reference()
         return result
