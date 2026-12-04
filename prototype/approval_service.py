@@ -91,6 +91,26 @@ def mixed_cargo_issue(source_ref, values):
     return None
 
 
+def document_route_values(text):
+    config = brazil_sea_scope()["documentRoute"]
+    values = {}
+    has_foreign_label = False
+    for line in re.split(config["split"], text):
+        match = re.fullmatch(r"([^:：=]{1,48})[:：=](.*)", line.strip())
+        if not match:
+            continue
+        label = match[1].strip().lower()
+        for name, field in config["fields"].items():
+            foreign = label in field["labels"]
+            if not foreign and label not in field["chineseLabels"]:
+                continue
+            has_foreign_label |= foreign
+            literal = match[2].strip().removesuffix(".").lower()
+            value = field["values"].get(literal, "")
+            values[name] = value if name not in values or values[name] == value else ""
+    return values if has_foreign_label else {}
+
+
 def original_route_issue(source_ref, values):
     text = values.get("inquiry_text")
     if source_ref not in ("A", "B") or not text:
@@ -113,6 +133,11 @@ def original_route_issue(source_ref, values):
             mode = rule["airMessage"]
         elif re.search(rule["confirmedSea"], clause):
             mode = None
+    document = document_route_values(text)
+    if "country" in document and document["country"] != "巴西":
+        destination = rule["chinaMessage"] if document["country"] == "中国" else rule["pendingDestinationMessage"]
+    if "mode" in document and document["mode"] != "海运":
+        mode = rule["airMessage"] if document["mode"] == "空运" else rule["pendingModeMessage"]
     return " ".join(filter(None, (destination, mode))) or None
 
 

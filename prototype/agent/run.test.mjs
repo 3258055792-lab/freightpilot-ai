@@ -400,3 +400,25 @@ test('explicit reverse routes and unresolved destinations or modes prompt clarif
  assert.equal(shipmentRouteFollowup('不是从巴西海运到中国，而是从中国海运到巴西'+tail),undefined);
  assert.equal(shipmentRouteFollowup('目的国：中国，现确认从中国海运到巴西'+tail),undefined);
 });
+
+test('packing-list route fields retain source evidence and require consistent explicit values', async()=>{
+ const {readDocumentRoute}=await import('./document-route.mjs');
+ const {shipmentRouteFollowup,shipmentQuantityFollowup}=await import('./base-freight-inquiry.mjs');
+ const {extract}=await import('../../frontend/workbench/dist/core.js');
+ const text='País de destino: Brasil; Destination country: BR; Modal: marítimo';
+ const doc=readDocumentRoute(text);
+ assert.equal(doc.country.value,'巴西');assert.equal(doc.mode.value,'海运');
+ assert.deepEqual(doc.country.lines,['País de destino: Brasil','Destination country: BR']);
+ assert.equal(shipmentRouteFollowup(text),undefined);
+ const incomplete=text+'；货名：塑料收纳盒；Volume total: 3 CBM；Peso líquido: 400 kg';
+ assert.match(shipmentQuantityFollowup(incomplete,extract(incomplete),doc).reason,/总毛重/);
+ for(const bad of ['Destination country: China','目的国：中国','Country of destination: a confirmar']){
+  const conflict=readDocumentRoute(text+'; '+bad);
+  assert.equal(conflict.country.value,'');assert.equal(conflict.mode.value,'海运');
+  assert.match(shipmentRouteFollowup(text+'; '+bad).message,/确认本票的目的国/);
+ }
+ assert.match(shipmentRouteFollowup('País de destino: China; Modal: marítimo').message,/目的地为中国/);
+ assert.equal(shipmentRouteFollowup('Country of destination: Brazil; Mode of transport: air freight').statedMode,'空运');
+ assert.deepEqual(readDocumentRoute('巴西公司发货；品牌：Ocean；运输方式：海运'),{});
+ assert.equal(readDocumentRoute('País de origem: Brasil; Modal: marítimo').country,undefined);
+});

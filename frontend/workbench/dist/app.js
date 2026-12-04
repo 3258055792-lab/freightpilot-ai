@@ -342,7 +342,9 @@ function draftCard(c){
  const intake=sameInquiry(c.intake?.inquiry_text,c.text)?c.intake:null;
  const mode=savedTransport(c,c.text);
  const modes=[...new Set([...CHANNELS,'其他',...(mode?[mode]:[])])];
- const routePicker='<label>按当前原文核对运输方式（目的国：'+esc(c.fields.country||'待补充')+'）<select id="draft-mode">'+selectOptions(modes,mode,'待核对')+'</select></label>';
+ const modeEvidence=intake?.evidence?.mode;
+ const routePicker='<label>按当前原文核对运输方式（目的国：'+esc(c.fields.country||'待补充')+'）<select id="draft-mode">'+selectOptions(modes,mode,'待核对')+'</select>'+
+  (modeEvidence?'<small>运输方式原文字段：'+esc(modeEvidence)+'</small>':'')+'</label>';
  const history=quoteHistoryLines(d||{});
  const issue=d?.trial_issue;
  const issueCard=issue?'<div class="notice"><strong>本版试算受阻</strong><p>'+esc(trialIssueText(issue))+'</p>'+workbookButton(issue.source)+'</div>':'';

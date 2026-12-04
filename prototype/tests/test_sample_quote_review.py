@@ -80,6 +80,24 @@ class SampleQuoteReviewTest(unittest.TestCase):
                 self.assertIsNone(declined["quote"])
                 self.assertEqual(declined["approval"]["decision_record"]["reason"], "该表已不适用")
 
+    def test_document_route_fields_must_agree_before_sample_trial(self):
+        from approval_service import draft_review_issue
+        for text, message in (
+            ("País de destino: Brasil; Modal: marítimo", None),
+            ("Country of destination: Brazil; Mode of transport: ocean freight", None),
+            ("País de destino: Brasil; 目的国：中国; Modal: marítimo", "确认本票的目的国"),
+            ("País de destino: China; Modal: marítimo", "目的地为中国"),
+            ("Destination country: BR; Transport mode: air freight", "已指定空运"),
+            ("Destination country: Brazil; Transport mode: TBD", "是否走海运"),
+        ):
+            with self.subTest(text=text):
+                issue = draft_review_issue("B", {"product_name": "塑料收纳盒", "volume_cbm": "3", "weight_kg": "400",
+                                                  "destination_country": "巴西", "transport_mode": "海运", "inquiry_text": text})
+                if message:
+                    self.assertIn(message, issue)
+                else:
+                    self.assertIsNone(issue)
+
     def test_a_mixed_original_can_be_saved_but_its_total_cannot_authorize_one_product(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = ApprovalStore(Path(tmp) / "cases.db")

@@ -2,6 +2,7 @@ import {settings,requestModel} from './model-settings.mjs';
 import {apply,runFreight} from '../harness/freight-plugin.mjs';
 import {mixedCargoFollowup,matchesBaseFreightProduct,parseBaseFreightInquiry,shipmentRouteFollowup,shipmentQuantityFollowup} from './base-freight-inquiry.mjs';
 import {extract} from '../../frontend/workbench/dist/core.js';
+import {readDocumentRoute} from './document-route.mjs';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 
@@ -21,7 +22,8 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
  if(customerInquiry) messages[0].content+=' 当前为客户询价。仅支持巴西海运。需要明确目的国、运输方式、具体商品、总体积CBM及总重量kg；缺项、歧义、混装或其他路线请追问或转人工，禁止猜测。对本基础运费试算无需提供港口或城市。资料齐全且唯一候选时，下一步必须调用 freight_calculate；即使分类工具返回 pending_review，也应发起该工具请求，因为该工具内部会暂停并向本机操作员询问分类确认。不要在回复文字中要求客户代替操作员确认。仅使用客户明确选择的附加服务。';
  const seen=new Set();const events=[];const started=Date.now();
  let sourceSha;
- const routeIssue=customerInquiry ? shipmentRouteFollowup(prompt) : '';
+ const document=customerInquiry ? readDocumentRoute(prompt) : {};
+ const routeIssue=customerInquiry ? shipmentRouteFollowup(prompt,document) : '';
  if(customerInquiry) {
   if(routeIssue && (routeIssue.statedDestination || routeIssue.statedMode || /试算|估算|计算|请报价/.test(prompt))) {
    return {status:'not_calculated',reason:'本次未试算。'+routeIssue.message,events};
@@ -41,7 +43,7 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
   }
  }
  const quantities=customerInquiry ? extract(prompt) : undefined;
- const quantityQuestion=customerInquiry ? shipmentQuantityFollowup(prompt,quantities) : undefined;
+ const quantityQuestion=customerInquiry ? shipmentQuantityFollowup(prompt,quantities,document) : undefined;
  if(quantityQuestion?.needsCustomer) {
   return {status:'not_calculated',reason:quantityQuestion.reason,events,elapsed_ms:Date.now()-started};
  }

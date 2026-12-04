@@ -88,6 +88,8 @@ printf '%s' '{"product_name":"塑料收纳盒"}' | .venv/bin/python prototype/fr
 
 运行 `npm run workbench` 后从概览选「新建询价」。填写商品名、总体积和总重，在「后端分类试算审批（合成）」中选择「保存为后端草稿」→「申请本版审批」→ 核对后决定。保存时，服务端为该案例分配独立的版本记录。在同一案例把重量从 400 改为 800 kg，点击已有按钮「保存人工修改」，页面会显示旧授权失效。重新申请后由操作员重新决定。「读取服务端状态」可查询 SQLite 中最近一次审批。其他页面或标签页修改后请重新读取、核对字段再保存。
 
+装箱单可以逐行或用分号列出目的国、运输方式。例如 `País de destino: Brasil; Modal de transporte: marítimo` 和 `Destination country: BR; Transport mode: sea freight` 都会录入为巴西海运。工作台保留原文字段。两处填写的目的国不一致、运输方式待定或明确为空运时，先核对原文再使用海运样例。
+
 本轮接入范围是案例详情的商品、体积、重量及合成分类审批。使用独立的本机测试角色；模型询价弹窗、浏览器演示订单与此审批流程仍各自独立。SQLite 默认保存在忽略目录 prototype/output/workbench-approvals.db，可用 FP_WORKBENCH_DB 指定隔离测试文件。前述巴西海运合成 Excel 和审批后端种子来源仍是两份数据。
 
 ### 同票 A/B 运价与内部草稿审核

@@ -21,5 +21,57 @@
     "pendingDestinationMessage": "请确认本票的目的国。",
     "pendingModeMessage": "请确认本票是否走海运。",
     "airMessage": "原文已指定空运，当前样例只覆盖中国发往巴西的海运。"
+  },
+  "documentRoute": {
+    "split": "[\\r\\n；;。]+",
+    "fields": {
+      "country": {
+        "labels": [
+          "país de destino",
+          "pais de destino",
+          "country of destination",
+          "destination country"
+        ],
+        "chineseLabels": [
+          "目的国"
+        ],
+        "values": {
+          "brasil": "巴西",
+          "brazil": "巴西",
+          "br": "巴西",
+          "巴西": "巴西",
+          "china": "中国",
+          "cn": "中国",
+          "中国": "中国"
+        }
+      },
+      "mode": {
+        "labels": [
+          "modal",
+          "modal de transporte",
+          "modo de transporte",
+          "transport mode",
+          "mode of transport"
+        ],
+        "chineseLabels": [
+          "运输方式",
+          "运输模式"
+        ],
+        "values": {
+          "marítimo": "海运",
+          "maritimo": "海运",
+          "sea": "海运",
+          "sea freight": "海运",
+          "ocean": "海运",
+          "ocean freight": "海运",
+          "海运": "海运",
+          "aéreo": "空运",
+          "aereo": "空运",
+          "air": "空运",
+          "air freight": "空运",
+          "空运": "空运"
+        }
+      }
+    }
   }
 }
