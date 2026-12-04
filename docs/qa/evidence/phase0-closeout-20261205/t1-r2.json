@@ -1,0 +1,67 @@
+{
+ "T1": {
+  "default": {
+   "status": 503,
+   "error": "箱货跟踪尚未接入数据来源。"
+  },
+  "demo": {
+   "status": 200,
+   "body": {
+    "bill": "DEMO-FP03-001",
+    "checkedAt": "2026-12-04T17:52:40.019Z",
+    "morePages": false,
+    "orders": [
+     {
+      "bill": "DEMO-FP03-001",
+      "vessel": "合成演示船",
+      "voyage": "DEMO-01",
+      "equipment": "1 × 40HQ",
+      "loadingPort": "宁波（演示）",
+      "dischargePort": "桑托斯（演示）",
+      "destination": "",
+      "milestones": [
+       {
+        "label": "订舱",
+        "marked": true
+       },
+       {
+        "label": "码头放行",
+        "marked": true
+       },
+       {
+        "label": "装船",
+        "marked": false
+       }
+      ],
+      "containers": [
+       {
+        "number": "DEMO-BOX-001",
+        "type": "40HQ",
+        "gateIn": "演示第 1 天",
+        "departure": ""
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "other_bill": {
+   "status": 200,
+   "body": {
+    "bill": "DEMO-FP03-999",
+    "checkedAt": "2026-12-04T17:52:40.023Z",
+    "morePages": false,
+    "orders": []
+   }
+  },
+  "demo_page_prefill": true
+ },
+ "R2": {
+  "approval_state_after_restart": "APPROVED",
+  "calc_status": 200,
+  "calc": "3 CBM × 820 USD/CBM = 2460.00 USD",
+  "replay_status": 200,
+  "replay_error": null,
+  "calculations": 1
+ }
+}
