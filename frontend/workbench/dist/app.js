@@ -61,7 +61,7 @@ function currentDraft(c){
 }
 function brazilEstimate(c){
  const d=currentDraft(c);
- if(!d?.quote || !['A','B'].includes(d.rate_source))return null;
+ if(!d?.quote || d.review_issue || !['A','B'].includes(d.rate_source))return null;
  return d;
 }
 const baseChannel='巴西海运（基础运费）';
@@ -96,7 +96,7 @@ function draftSummary(c){
  const a=d.approval;
  const currentApproval=a?.case?.id===c.id && a.case.version===d.version;
  const trialStates={PENDING:'试算许可待审批',APPROVED:'试算许可已批准',REJECTED:'试算许可已拒绝'};
- const trial=d.quote?'基础运费已生成 · '+d.quote.calculation:(currentApproval && trialStates[a.state])||'本版尚未生成基础运费';
+ const trial=d.review_issue && d.quote?'旧版试算仅供历史核对':d.quote?'基础运费已生成 · '+d.quote.calculation:(currentApproval && trialStates[a.state])||'本版尚未生成基础运费';
  return {version:d.version,review:internalReview(c),trial:d.trial_issue?.reason||trial,
   country:d.input?.destination_country||'目的地待人工确认',pending:currentApproval && a.state==='PENDING'};
 }
@@ -332,11 +332,12 @@ function draftCard(c){
  controls.push(btn('用本地模型识别客户原文','case-intake'));
  if(!d?.input)controls.push(btn('保存为后端草稿','draft-save'));
  else if(!d.review_issue && (!a || a.case.version!==d.version))controls.push(btn('申请本版审批','draft-request'));
- else if(selected && !d.trial_issue && activeApproval?.state==='APPROVED' && activeApproval.scope==='classification_trial')controls.push(btn('生成内部报价草稿','draft-calculate'));
- else if(selected && a?.state==='CONSUMED' && d.quote)controls.push(btn('申请内部草稿审核','draft-review'));
+ else if(!d.review_issue && selected && !d.trial_issue && activeApproval?.state==='APPROVED' && activeApproval.scope==='classification_trial')controls.push(btn('生成内部报价草稿','draft-calculate'));
+ else if(!d.review_issue && selected && activeApproval?.state==='CONSUMED' && d.quote)controls.push(btn('申请内部草稿审核','draft-review'));
  else if(activeApproval?.state==='PENDING'){
   if(activeApproval.scope==='internal_quote_review')controls.push('<label>审核意见（选填）<textarea id="draft-review-note" maxlength="500" rows="2">'+esc(readReviewNote(activeApproval.approval_id))+'</textarea></label>');
-  controls.push(btn('批准本版','draft-approve'),btn('拒绝本版','draft-reject'));
+  if(!d.review_issue)controls.push(btn('批准本版','draft-approve'));
+  controls.push(btn('拒绝本版','draft-reject'));
  }
  const intake=sameInquiry(c.intake?.inquiry_text,c.text)?c.intake:null;
  const mode=savedTransport(c,c.text);
@@ -349,7 +350,7 @@ function draftCard(c){
  const rejectedCard=rejections.length?'<details><summary>历史拒绝的试算许可（'+rejections.length+'）</summary>'+rejections.map(line=>'<pre>'+esc(line)+'</pre>').join('')+'</details>':'';
  const pastIssues=pastTrialIssues(d||{});
  const pastCard=pastIssues.length?'<details><summary>历史受阻版本（'+pastIssues.length+'）</summary>'+pastIssues.map(line=>'<p>'+esc(line)+'</p>').join('')+'</details>':'';
- return archive+card('后端分类试算审批（合成）',(intake?'<p>'+esc(intake.status)+'</p><details><summary>依据：SOP-01 §1</summary>'+esc(intake.sop)+'<p>'+esc(intake.file)+' · '+esc(intake.sha)+'</p></details>':'')+picker+routePicker+'<p>'+info+'</p>'+(d?.review_issue?'<p>'+esc(d.review_issue)+'</p>':'')+issueCard+(d?.quote?'<p>基础运费 '+esc(d.quote.calculation)+' · '+esc(d.quote.source.file)+' / '+esc(d.quote.source.price_cell)+'</p><p>来源 SHA-256：'+esc(d.quote.source.sha256)+'</p>'+workbookButton(d.quote.source)+'<p>'+d.quote.unresolved.map(esc).join(' ')+'</p>':'')+'<p>'+ (a && a.case.version===d?.version?(a.scope==='internal_quote_review'?'内部草稿审核 · ':'试算许可 · '):'')+esc(statuses[activeApproval?.state] || '本版尚未申请')+'</p><div class="actions">'+controls.join('')+'</div>'+(history.length?'<details><summary>历版试算与审核（'+history.length+'）</summary>'+history.map((line,index)=>'<pre>'+esc(line)+'</pre>'+workbookButton(d.quote_history[index].source)).join('')+'</details>':'')+pastCard+rejectedCard+'<small>修改客户原文或试算资料后，请保存人工修改。请按当前原文核对目的国和运输方式。</small>');
+ return archive+card('后端分类试算审批（合成）',(intake?'<p>'+esc(intake.status)+'</p><details><summary>依据：SOP-01 §1</summary>'+esc(intake.sop)+'<p>'+esc(intake.file)+' · '+esc(intake.sha)+'</p></details>':'')+picker+routePicker+'<p>'+info+'</p>'+(d?.review_issue?'<p>'+esc(d.review_issue)+'</p>':'')+issueCard+(d?.quote && !d.review_issue?'<p>基础运费 '+esc(d.quote.calculation)+' · '+esc(d.quote.source.file)+' / '+esc(d.quote.source.price_cell)+'</p><p>来源 SHA-256：'+esc(d.quote.source.sha256)+'</p>'+workbookButton(d.quote.source)+'<p>'+d.quote.unresolved.map(esc).join(' ')+'</p>':'')+'<p>'+ (a && a.case.version===d?.version?(a.scope==='internal_quote_review'?'内部草稿审核 · ':'试算许可 · '):'')+esc(statuses[activeApproval?.state] || '本版尚未申请')+'</p><div class="actions">'+controls.join('')+'</div>'+(history.length?'<details><summary>历版试算与审核（'+history.length+'）</summary>'+history.map((line,index)=>'<pre>'+esc(line)+'</pre>'+workbookButton(d.quote_history[index].source)).join('')+'</details>':'')+pastCard+rejectedCard+'<small>修改客户原文或试算资料后，请保存人工修改。请按当前原文核对目的国和运输方式。</small>');
 }
 async function saveBackend(c,fields,text,mode=selectedTransport(c,text)){
  const rate=$('#draft-source')?.value;
@@ -410,7 +411,9 @@ function backendReport(c,d=currentDraft(c)){
   lines.push('运输方式：'+(d.input.transport_mode||'待核对'),'客户原文：'+(d.input.inquiry_text||'未填写'));
  }
  if(d.review_issue)lines.push(d.review_issue);
- if(q){
+ if(d.review_issue && q){
+  lines.push('旧版试算仅供历史核对。');
+ }else if(q){
   lines.push('基础运费：'+q.base_freight_usd+' USD',q.calculation,'最终应付：待核定',
    '运价来源：'+q.source.file+' / '+q.source.sheet+'!'+q.source.price_cell,
    'SHA-256：'+q.source.sha256,...q.unresolved);
@@ -605,8 +608,13 @@ async function action(a){
  case 'draft-calculate':case 'draft-review':case 'draft-request':case 'draft-approve':case 'draft-reject':{
   assertSavedInputs(c);const d=c.serverDraft;
   if(!d?.input)throw Error('请先读取当前后端草稿，归档审批仅供查阅');
-  const issue=currentDraft(c).review_issue;
-  if(issue)throw Error(issue);
+  const current=currentDraft(c);
+  if(current.review_issue){
+   const pending=current.approval;
+   const canReject=a==='draft-reject' && pending?.state==='PENDING' &&
+    pending.case?.id===c.id && pending.case.version===current.version;
+   if(!canReject)throw Error(current.review_issue);
+  }
   const text=sameInquiry(c.text,d.input.inquiry_text)?d.input.inquiry_text:c.text;
   const values=draftValues(c.fields,d.input.inquiry_text===undefined?undefined:text,savedTransport(c,c.text));
   if(Object.keys({...values,...d.input}).some(k=>values[k]!==d.input[k]))throw Error('页面和后台草稿不同，请先核对并保存字段');

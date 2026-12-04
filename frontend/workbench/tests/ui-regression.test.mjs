@@ -476,3 +476,31 @@ test('the customer-facing question asks for pending transport or destination bef
  c.text='中国空运到德国。';c.intake={inquiry_text:c.text,mode:'空运'};c.fields.country='德国';
  assert.match(context.followupPanel(c),/清关/);assert.doesNotMatch(context.followupPanel(c),/哪种运输方式|基础运费试算补问/);
 });
+
+test('a historical quote with an outstanding route issue stays in history and can be declined',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ nodes['meta[name=local-inquiries]']={};
+ const input=context.draftValues(c.fields,c.text,'海运');
+ const approval={approval_id:'old-review',case:{id:c.id,version:2},scope:'internal_quote_review',state:'PENDING',revision:1,snapshot_hash:'a'.repeat(64)};
+ const source={file:'rate-A-v1.xlsx',sheet:'合成',price_cell:'E5',sha256:'b'.repeat(64)};
+ c.serverDraft={input,approval,version:2,rate_source:'A',review_issue:'原文已指定空运',
+  quote:{base_freight_usd:'2460.00',calculation:'2460.00 USD',source,unresolved:[]},
+  quote_history:[{case_version:2,calculation:'2460.00 USD',source,trial_state:'CONSUMED',review_state:'PENDING'}]};
+ nodes['#draft-source']={value:'A'};nodes['#draft-review-note']={value:'客户已确认空运'};
+ const card=context.draftCard(c);
+ assert.match(card,/data-action="draft-reject"/);assert.doesNotMatch(card,/data-action="draft-approve"/);
+ assert.equal(context.brazilEstimate(c),null);
+ const [current,history]=context.backendReport(c).split('历版试算与审核');
+ assert.doesNotMatch(current,/2460/);assert.match(history,/2460.00 USD/);
+ c.serverDraft.approval={...approval,state:'APPROVED',scope:'classification_trial'};
+ assert.doesNotMatch(context.draftCard(c),/data-action="draft-calculate"/);
+ c.serverDraft.approval=approval;
+ await assert.rejects(context.run('draft-approve'),/原文已指定空运/);
+ context.fetch=async(url,opts)=>{
+  const {action,body}=JSON.parse(opts.body);
+  assert.equal(action,'reject');assert.equal(body.reason,'客户已确认空运');
+  return {ok:true,json:async()=>({...c.serverDraft,approval:{...approval,state:'REJECTED'}})};
+ };
+ await context.run('draft-reject');
+ assert.equal(c.serverDraft.approval.state,'REJECTED');
+});

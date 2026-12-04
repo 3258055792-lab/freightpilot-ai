@@ -60,6 +60,26 @@ class SampleQuoteReviewTest(unittest.TestCase):
                         self.assertIsNone(saved["review_issue"])
                         self.assertEqual(dispatch(store, "request", case, args)["approval"]["state"], "PENDING")
 
+    def test_pending_review_can_be_declined_if_the_rate_scope_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ApprovalStore(Path(tmp) / "cases.db")
+            store.seed_demo()
+            case = str(uuid.uuid4())
+            values = {"product_name": "塑料收纳盒", "volume_cbm": "3", "weight_kg": "400"}
+            draft = dispatch(store, "save", case, {"expected_version": 1, "rate_source": "A", "input": values})
+            pending = dispatch(store, "request", case, {"version": draft["version"], "input": values})
+            approval = pending["approval"]
+            key = {"id": approval["approval_id"], "hash": approval["snapshot_hash"],
+                   "revision": approval["revision"], "version": pending["version"]}
+            with patch("approval_service.draft_review_issue", return_value="请重新核对样例路线"):
+                with self.assertRaisesRegex(ServiceError, "请重新核对样例路线"):
+                    dispatch(store, "approve", case, key)
+                self.assertEqual(dispatch(store, "read", case, {})["approval"]["state"], "PENDING")
+                declined = dispatch(store, "reject", case, dict(key, reason="该表已不适用"))
+                self.assertEqual(declined["approval"]["state"], "REJECTED")
+                self.assertIsNone(declined["quote"])
+                self.assertEqual(declined["approval"]["decision_record"]["reason"], "该表已不适用")
+
     def test_a_mixed_original_can_be_saved_but_its_total_cannot_authorize_one_product(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = ApprovalStore(Path(tmp) / "cases.db")

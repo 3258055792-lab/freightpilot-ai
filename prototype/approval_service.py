@@ -589,6 +589,12 @@ class ApprovalStore:
             if approval["revision"] != expected_revision or approval["snapshot_hash"] != snapshot_hash:
                 raise ServiceError(409, "REVISION_OR_SNAPSHOT_MISMATCH", "approval revision or snapshot changed")
 
+            if decision == "APPROVE":
+                values = json.loads(approval["snapshot_json"])["input"]
+                issue = draft_review_issue(approval["source_ref"], values)
+                if issue:
+                    raise ServiceError(409, "DRAFT_REVIEW_REQUIRED", issue)
+
             decision_id = "decision-" + uuid.uuid4().hex
             timestamp = now_utc()
             new_state = "APPROVED" if decision == "APPROVE" else "REJECTED"
