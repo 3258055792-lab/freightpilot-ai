@@ -87,6 +87,7 @@ class SampleQuoteReviewTest(unittest.TestCase):
             ("Country of destination: Brazil; Mode of transport: ocean freight", None),
             ("País de destino: Brasil; 目的国：中国; Modal: marítimo", "确认本票的目的国"),
             ("País de destino: China; Modal: marítimo", "目的地为中国"),
+            ("Pai\u0301s\u00a0de\u00a0destino\tChina\r\nModal  de  transporte: mari\u0301timo", "目的地为中国"),
             ("Destination country: BR; Transport mode: air freight", "已指定空运"),
             ("Destination country: Brazil; Transport mode: TBD", "是否走海运"),
         ):

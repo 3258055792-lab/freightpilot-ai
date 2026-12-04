@@ -422,3 +422,14 @@ test('packing-list route fields retain source evidence and require consistent ex
  assert.deepEqual(readDocumentRoute('巴西公司发货；品牌：Ocean；运输方式：海运'),{});
  assert.equal(readDocumentRoute('País de origem: Brasil; Modal: marítimo').country,undefined);
 });
+
+test('preserve copied source text when recognizing decomposed accents and worksheet whitespace',async()=>{
+ const {readDocumentRoute}=await import('./document-route.mjs');
+ const printed='País\u00a0de\u00a0destino：Brasil'.normalize('NFD');
+ const mode='Modal  de  transporte\tmarítimo'.normalize('NFD');
+ const doc=readDocumentRoute(printed+'\r\n'+mode);
+ assert.equal(doc.country.value,'巴西');assert.deepEqual(doc.country.lines,[printed]);
+ assert.equal(doc.mode.value,'海运');assert.deepEqual(doc.mode.lines,[mode]);
+ assert.equal(readDocumentRoute('Transport mode: Ocean\u202fFreight.').mode.value,'海运');
+ assert.equal(readDocumentRoute('País de destino: Brasil ou China').country.value,'');
+});

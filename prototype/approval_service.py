@@ -91,21 +91,25 @@ def mixed_cargo_issue(source_ref, values):
     return None
 
 
+def normalized_document_field(value):
+    return " ".join(unicodedata.normalize("NFC", value).lower().split())
+
+
 def document_route_values(text):
     config = brazil_sea_scope()["documentRoute"]
     values = {}
     has_foreign_label = False
     for line in re.split(config["split"], text):
-        match = re.fullmatch(r"([^:：=]{1,48})[:：=](.*)", line.strip())
+        match = re.fullmatch(r"([^:：=]+)[:：=](.*)", line.lstrip()) or re.fullmatch(r"([^\t]+)\t+(.*)", line.lstrip())
         if not match:
             continue
-        label = match[1].strip().lower()
+        label = normalized_document_field(match[1])
         for name, field in config["fields"].items():
             foreign = label in field["labels"]
             if not foreign and label not in field["chineseLabels"]:
                 continue
             has_foreign_label |= foreign
-            literal = match[2].strip().removesuffix(".").lower()
+            literal = normalized_document_field(match[2]).removesuffix(".")
             value = field["values"].get(literal, "")
             values[name] = value if name not in values or values[name] == value else ""
     return values if has_foreign_label else {}
