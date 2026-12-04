@@ -365,6 +365,19 @@ test('an explicitly mixed shipment keeps its totals out of a single-product esti
  }
 });
 
+test('current transport evidence separates confirmed air from an undecided route', async () => {
+ const {shipmentRouteFollowup}=await import('./base-freight-inquiry.mjs');
+ const air=shipmentRouteFollowup('从中国发货到巴西，本票运输方式改为空运');
+ assert.equal(air.statedMode,'空运');
+ assert.match(air.message,/已指定空运/);
+ const pending=shipmentRouteFollowup('目的国和运输方式待确认');
+ assert.match(pending.destinationIssue,/目的国/);
+ assert.match(pending.modeIssue,/是否走海运/);
+ assert.equal(shipmentRouteFollowup('运输方式：空运或海运').statedMode,'');
+ assert.equal(shipmentRouteFollowup('目的国为巴西但税费待确认，运输方式已确认为海运'),undefined);
+ assert.equal(shipmentRouteFollowup('上一票运输方式为空运，本票确认从中国海运到巴西'),undefined);
+});
+
 test('explicit reverse routes and unresolved destinations or modes prompt clarification',async()=>{
  const {shipmentRouteFollowup}=await import('./base-freight-inquiry.mjs');
  const tail='，塑料收纳盒，总体积3CBM，总毛重400kg，请试算基础运费。';

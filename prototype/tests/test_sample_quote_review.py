@@ -33,6 +33,33 @@ class SampleQuoteReviewTest(unittest.TestCase):
                     pending = dispatch(store, "request", case, {"version": updated["version"], "input": values})
                     self.assertEqual(pending["approval"]["state"], "PENDING")
 
+    def test_saved_route_matches_current_customer_confirmation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ApprovalStore(Path(tmp) / "cases.db")
+            store.seed_demo()
+            for route, expected in (
+                ("从中国发货，目的国和运输方式待确认", "目的国"),
+                ("从中国发货到巴西，运输方式：空运或海运", "是否走海运"),
+                ("从中国发货到巴西，本票运输方式改为空运", "已指定空运"),
+                ("上一票运输方式为空运，本票确认从中国海运到巴西", None),
+                ("目的国为巴西但税费待确认，运输方式已确认为海运", None),
+                ("中国发货到巴西，运输方式待定，最终确认走海运", None),
+            ):
+                with self.subTest(route=route):
+                    case = str(uuid.uuid4())
+                    values = {"product_name": "塑料收纳盒", "weight_kg": "400", "volume_cbm": "3",
+                              "destination_country": "巴西", "transport_mode": "海运", "inquiry_text": route}
+                    saved = dispatch(store, "save", case, {"expected_version": 1, "rate_source": "B", "input": values})
+                    args = {"version": saved["version"], "input": values}
+                    if expected:
+                        self.assertIn(expected, saved["review_issue"])
+                        with self.assertRaisesRegex(ServiceError, expected):
+                            dispatch(store, "request", case, args)
+                        self.assertIsNone(dispatch(store, "read", case, {})["approval"])
+                    else:
+                        self.assertIsNone(saved["review_issue"])
+                        self.assertEqual(dispatch(store, "request", case, args)["approval"]["state"], "PENDING")
+
     def test_a_mixed_original_can_be_saved_but_its_total_cannot_authorize_one_product(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = ApprovalStore(Path(tmp) / "cases.db")

@@ -30,7 +30,7 @@ export async function caseIntake(text) {
     fields.country=route.statedDestination;
     evidence.country=route.destinationIssue;
   }
-  const mode=route?.modeIssue?'':quoted('mode');
+  const mode=route?.modeIssue?route.statedMode:quoted('mode');
   const required={goods:'具体品名',country:'目的国',mode:'运输方式',volume:'整票总体积',weight:'整票总毛重'};
   const gaps=Object.entries(required).filter(([k])=>k==='mode'?!mode:!fields[k]||(['weight','volume'].includes(k)&&Number(fields[k])<=0)).map(([,v])=>v);
   const status=mixed || route?.message || (gaps.length?'请补充或核对：'+gaps.join('、'):fields.country==='巴西'&&mode==='海运'?'资料已齐，请核对后选择合成运价表。':'当前样例仅覆盖巴西海运，请人工核对路线。');

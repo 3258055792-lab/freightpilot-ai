@@ -7,40 +7,48 @@ export function mixedCargoFollowup(text){
   if(mixedCargoPatterns.some(pattern=>pattern.test(text)))return scope.followup;
 }
 
-const destinationRule=scope.destinationChina;
-const routeSeparator=new RegExp(destinationRule.split);
-const historicalRoute=new RegExp(destinationRule.historical);
-const negatedRoute=new RegExp(destinationRule.negated);
-const chinaDestination=new RegExp(destinationRule.stated);
-const confirmedBrazil=new RegExp(destinationRule.confirmedBrazil);
+const routeRules = scope.shipmentRoute;
+const rule = name => new RegExp(routeRules[name]);
+const routeSeparator = rule('split');
+const historicalRoute = rule('historical');
+const negatedRoute = rule('negated');
+const chinaDestination = rule('china');
+const confirmedBrazil = rule('confirmedBrazil');
+const destinationPending = rule('destinationPending');
+const modePending = rule('modePending');
+const airMode = rule('air');
+const confirmedSea = rule('confirmedSea');
 
-// A local model can extract the word 巴西 from the origin or infer a mode that
-// the operator explicitly left open. Keep these stated route conflicts out of review.
 export function shipmentRouteFollowup(text) {
-  const clauses = text.split(routeSeparator).map(clause => clause.trim())
-    .filter(clause => !historicalRoute.test(clause));
-  const unresolved = /尚?未(?:定|决定|确[认定]|选择)|还?没(?:定|确定|决定|选)|待(?:定|确认|补充)|未提供/;
-  let destinationIssue, modeIssue, statedDestination='';
-  for (const clause of clauses) {
-    if (!negatedRoute.test(clause) && chinaDestination.test(clause)) {
-      statedDestination = '中国';
-      destinationIssue = /(?:从|自)\s*巴西|^(?:(?:运输)?路线\s*[:：]\s*)巴西|^巴西\s*(?:海运|空运|→|->|到|至|发往|运往)/.test(clause)
-        ? destinationRule.reverseMessage : destinationRule.message;
-    } else if (unresolved.test(clause) && /目的[国地]|巴西\s*[和或]|[和或]\s*巴西/.test(clause)) {
+  let destinationIssue, modeIssue, statedDestination = '', statedMode = '';
+  for (const part of text.split(routeSeparator)) {
+    const clause = part.trim();
+    if (historicalRoute.test(clause) || negatedRoute.test(clause)) continue;
+    if (destinationPending.test(clause)) {
       statedDestination = '';
-      destinationIssue = '请确认本票的目的国。';
+      destinationIssue = routeRules.pendingDestinationMessage;
+    } else if (chinaDestination.test(clause)) {
+      statedDestination = '中国';
+      const fromBrazil = /(?:从|自)\s*巴西|^(?:(?:运输)?路线\s*[:：]\s*)巴西|^巴西\s*(?:海运|空运|→|->|到|至|发往|运往)/.test(clause);
+      destinationIssue = fromBrazil ? routeRules.reverseMessage : routeRules.chinaMessage;
     } else if (confirmedBrazil.test(clause)) {
       destinationIssue = undefined;
       statedDestination = '';
     }
-    if (unresolved.test(clause) && /运输方式|运输模式|海运还是空运|空运还是海运/.test(clause)) {
-      modeIssue = '请确认本票是否走海运。';
-    } else if (/(?:现已?确认|本票确认|最终确认).*海运/.test(clause)) {
+    if (modePending.test(clause)) {
+      modeIssue = routeRules.pendingModeMessage;
+      statedMode = '';
+    } else if (airMode.test(clause)) {
+      modeIssue = routeRules.airMessage;
+      statedMode = '空运';
+    } else if (confirmedSea.test(clause)) {
       modeIssue = undefined;
+      statedMode = '';
     }
   }
   if (destinationIssue || modeIssue) {
-    return {destinationIssue, modeIssue, statedDestination, message:[destinationIssue,modeIssue].filter(Boolean).join(' ')};
+    return {destinationIssue, modeIssue, statedDestination, statedMode,
+      message: [destinationIssue, modeIssue].filter(Boolean).join(' ')};
   }
 }
 

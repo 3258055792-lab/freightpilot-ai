@@ -23,7 +23,7 @@ export async function runAgent({prompt,model,baseUrl,fetchImpl=fetch,registry=to
  let sourceSha;
  const routeIssue=customerInquiry ? shipmentRouteFollowup(prompt) : '';
  if(customerInquiry) {
-  if(routeIssue && (routeIssue.statedDestination==='中国' || /试算|估算|计算|请报价/.test(prompt))) {
+  if(routeIssue && (routeIssue.statedDestination || routeIssue.statedMode || /试算|估算|计算|请报价/.test(prompt))) {
    return {status:'not_calculated',reason:'本次未试算。'+routeIssue.message,events};
   }
   const mixed=mixedCargoFollowup(prompt);
