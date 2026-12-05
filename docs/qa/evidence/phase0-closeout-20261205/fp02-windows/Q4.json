@@ -1,0 +1,21 @@
+{
+  "results": [
+    {
+      "id": "Q4",
+      "title": "并行改重后旧窗口批准被拒，新版需新许可",
+      "result": "通过",
+      "detail": {
+        "stale_approve_status": 409,
+        "stale_error": "审批已变化，请重新读取",
+        "quote_after_edit": null,
+        "old_review_state": "INVALIDATED",
+        "new_review": "REJECTED",
+        "reason": "Q4 拒绝草稿：请复核 550 kg",
+        "new_calc": "3 CBM × 760 USD/CBM = 2280.00 USD",
+        "new_source": "rate-B-v1.xlsx",
+        "review_reject_status": 200,
+        "calculations_for_new_version": 1
+      }
+    }
+  ]
+}

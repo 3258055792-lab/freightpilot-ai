@@ -1,0 +1,39 @@
+{
+  "legacy": "0992cd66b25202cf0a1dd703bb188c63bcba176a",
+  "candidate": "59c0e1c",
+  "reverse_409": "原文目的地为中国，当前样例只覆盖中国发往巴西的海运。",
+  "corrected": "PENDING",
+  "old_replay_409": "草稿已更新",
+  "positive": {
+    "base_freight_usd": "2460.00",
+    "calculation": "3 CBM × 820 USD/CBM = 2460.00 USD",
+    "source": {
+      "band_cell": "E4",
+      "category_cell": "A5",
+      "confirmed_rules": {
+        "cbm_boundary_assignment": {
+          "5": "1-5CBM",
+          "10": "5-10CBM"
+        },
+        "minimum_billable_cbm": 1,
+        "pricing_method": "whole_shipment"
+      },
+      "effective_cell": "A3",
+      "effective_raw": "仅供比赛测试，无商业有效期",
+      "file": "rate-A-v1.xlsx",
+      "minimum_charge_cell": "B19",
+      "price_cell": "E5",
+      "sha256": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc",
+      "sheet": "巴西海运双清包税",
+      "weight_rule_cell": "H5"
+    }
+  },
+  "history": {
+    "amount": "3 CBM × 820 USD/CBM = 2460.00 USD",
+    "reason": "合成测试：路线需复核",
+    "state": "REJECTED",
+    "count": 1,
+    "source_unchanged": true
+  },
+  "result": "通过"
+}
