@@ -201,6 +201,29 @@ test('home, library, detail and export agree on the server revision and unresolv
  }
 });
 
+test('home and library show the current backend route, pricing category and workbook fingerprint',()=>{
+ const {context}=harness(),c=context.getCase();
+ const view=expression=>vm.runInContext(expression,context);
+ const sha='d5'.repeat(32);
+ c.selected='空运';
+ c.serverDraft={version:7,rate_source:'B',input:{destination_country:'巴西',transport_mode:'海运',inquiry_text:c.text},
+  quote:{category:'普货一类',source:{sha256:sha},calculation:'3 × 820 = 2460 USD'}};
+ for(const page of ['overview()','caseList()']){
+  const row=view(page).split('<tbody>')[1].split('</tbody>')[0];
+  for(const value of ['巴西','海运 · 运价表 B','计价分类 · 普货一类',sha,'2460 USD','v7'])assert.ok(row.includes(value),value);
+  assert.doesNotMatch(row,/空运|候选分类/);
+ }
+ assert.match(view("filter={country:'巴西',channel:'海运'};caseList()"),/显示 1 \/ 1/);
+ assert.match(view("filter={channel:'空运'};caseList()"),/显示 0 \/ 1/);
+ c.serverDraft.review_issue='需重新核对';
+ assert.doesNotMatch(view('overview()'),new RegExp(sha+'|普货一类'));
+ c.serverDraft={version:8,rate_source:'A',input:{transport_mode:'海运',inquiry_text:c.text}};
+ assert.doesNotMatch(view('overview()'),new RegExp(sha+'|普货一类|2460 USD'));
+ delete c.serverDraft;
+ assert.match(view('caseList()'),/显示 1 \/ 1/);
+ assert.match(view('overview()'),/空运/);
+});
+
 test('saving a changed inquiry retires its route and keeps the prior amount in history only',async()=>{
  const {context,nodes}=harness(),c=context.getCase();
  const sea='中国海运到巴西，塑料收纳盒30箱，总体积3CBM，总毛重400kg。';
