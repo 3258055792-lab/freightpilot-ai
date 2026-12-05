@@ -204,3 +204,8 @@ body>.content{max-width:960px;padding-top:56px}
 .heading .actions>a{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:9px 15px;font-size:13px;font-weight:500;text-decoration:none}
 .heading .actions>a:hover{background:var(--panel)}
 td .link-button,td button{white-space:nowrap}
+details.sha{margin-top:4px;font-size:12px;color:var(--faint)}
+details.sha summary{color:var(--faint);list-style:none}
+details.sha summary::-webkit-details-marker{display:none}
+details.sha summary:hover{color:var(--clay-deep)}
+details.sha code{display:block;margin-top:4px;font-size:11px;overflow-wrap:anywhere;user-select:all;color:var(--text)}

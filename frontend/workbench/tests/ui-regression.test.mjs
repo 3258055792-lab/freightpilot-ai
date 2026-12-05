@@ -543,3 +543,31 @@ test('a historical quote with an outstanding route issue stays in history and ca
  await context.run('draft-reject');
  assert.equal(c.serverDraft.approval.state,'REJECTED');
 });
+
+test('P2-1 saving without changes keeps the version and logs nothing',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ const version=c.version,logs=c.logs.length,classification=c.classification;
+ await context.run('save-fields');
+ assert.equal(c.version,version);assert.equal(c.logs.length,logs);assert.equal(c.classification,classification);
+ nodes['#fields-form'].values={...c.fields,weight:String(Number(c.fields.weight)+1)};
+ await context.run('save-fields');
+ assert.equal(c.version,version+1);assert.equal(c.logs.at(-1).action,'人工修改');
+});
+
+test('P2-1 approved states read as OK, the list shows a short workbook hash, detail shows the confirmed or rejected category',()=>{
+ const {context}=harness(),c=context.getCase();
+ const view=expression=>vm.runInContext(expression,context);
+ assert.match(view("badge('内部草稿已批准')"),/badge ok/);
+ assert.match(view("badge('基础运费已生成 · 3 × 820 = 2460 USD')"),/badge ok/);
+ assert.match(view("badge('内部草稿已拒绝')"),/badge bad/);
+ assert.match(view("badge('内部草稿待审核')"),/badge warn/);
+ const sha='ab'.repeat(32);
+ c.serverDraft={version:2,rate_source:'A',input:{destination_country:'巴西',transport_mode:'海运',inquiry_text:c.text},
+  quote:{category:'普货一类',source:{sha256:sha},calculation:'3 × 820 = 2460 USD'},
+  approval:{case:{id:c.id,version:2},scope:'classification_trial',state:'APPROVED'}};
+ const row=view('overview()').split('<tbody>')[1].split('</tbody>')[0];
+ assert.ok(row.includes(sha.slice(0,12)+'…'));assert.ok(row.includes('<code>'+sha+'</code>'));
+ assert.match(view('caseDetail()'),/已确认 · 普货一类/);
+ c.serverDraft.approval.state='REJECTED';
+ assert.match(view('caseDetail()'),/分类状态<\/div><span class="badge bad">已拒绝/);
+});
