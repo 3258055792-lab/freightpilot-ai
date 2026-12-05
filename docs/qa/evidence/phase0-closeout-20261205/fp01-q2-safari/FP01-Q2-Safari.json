@@ -1,0 +1,21 @@
+{
+  "case": "Q2",
+  "commit": "f77eeaee80d6362378c9e434f03d1bc0c948df26",
+  "browser": "Safari 27.2 (22625.2.8.11.9)",
+  "mode": "无痕窗口、独立的合成测试工作台",
+  "source": "País de destino\tBrasil\nModal de transporte\tmarítimo\n货名：塑料收纳盒\nVolume total: 3 CBM\nPeso bruto total: 400 kg",
+  "exactBefore": true,
+  "exactAfter": true,
+  "fields": [
+    "33 文本 按当前原文核对运输方式（目的国：巴西）",
+    "34 弹出式按钮 (collapsed) 按当前原文核对运输方式（目的国：巴西） 运输方式原文字段：Modal de transporte marítimo, Value: 海运, Secondary Actions: Expand",
+    "35 text 运输方式原文字段：Modal de transporte marítimo 请先填写货物名称、体积和重量，保存为后端草稿。 本版尚未申请",
+    "61 文本栏 (settable) 目的国 原文：País de destino Brasil, Value: 巴西, Placeholder: 待补充",
+    "65 文本栏 (settable) 货物名称 原文：塑料收纳盒, Value: 塑料收纳盒, Placeholder: 待补充",
+    "73 数字栏 (settable) 体积（m³） 原文：3 CBM, Value: 3, Placeholder: 待补充",
+    "80 数字栏 (settable) 重量（kg） 原文：400 kg, Value: 400, Placeholder: 待补充",
+    "170 text 模型识别询价 本地模型 · v2 · 2026/12/5 15:00:21"
+  ],
+  "expected": "巴西、海运、3 m³、400 kg，保留带重音原文和列间制表符",
+  "checkedAt": "2026-12-05T07:01:18.689Z"
+}
