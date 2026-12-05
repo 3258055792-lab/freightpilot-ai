@@ -1,0 +1,151 @@
+{
+  "origin": "http://127.0.0.1:4421",
+  "results": [
+    {
+      "id": "Q3",
+      "title": "换表 A→B→A 各版独立许可与审核",
+      "result": "通过",
+      "detail": {
+        "amounts": [
+          "3 CBM × 820 USD/CBM = 2460.00 USD",
+          "3 CBM × 760 USD/CBM = 2280.00 USD",
+          "3 CBM × 820 USD/CBM = 2460.00 USD"
+        ],
+        "history": [
+          {
+            "v": 2,
+            "file": "rate-A-v1.xlsx",
+            "calc": "3 CBM × 820 USD/CBM = 2460.00 USD",
+            "review": "INVALIDATED",
+            "sha": "72b99ebc0b9b"
+          },
+          {
+            "v": 3,
+            "file": "rate-B-v1.xlsx",
+            "calc": "3 CBM × 760 USD/CBM = 2280.00 USD",
+            "review": "INVALIDATED",
+            "sha": "b17fb83927e4"
+          },
+          {
+            "v": 4,
+            "file": "rate-A-v1.xlsx",
+            "calc": "3 CBM × 820 USD/CBM = 2460.00 USD",
+            "review": "APPROVED",
+            "sha": "72b99ebc0b9b"
+          }
+        ],
+        "distinct_trial_approvals": 3
+      }
+    },
+    {
+      "id": "Q4",
+      "title": "并行改重后旧窗口批准被拒，新版需新许可",
+      "result": "通过",
+      "detail": {
+        "stale_approve_status": 409,
+        "stale_error": "审批已变化，请重新读取",
+        "quote_after_edit": null,
+        "old_review_state": "INVALIDATED",
+        "new_calc": "3 CBM × 760 USD/CBM = 2280.00 USD",
+        "new_source": "rate-B-v1.xlsx",
+        "review_reject_status": 200,
+        "calculations_for_new_version": 1
+      }
+    },
+    {
+      "id": "Q5",
+      "title": "拒绝试算后无金额，重复及迟到决定被拒",
+      "result": "通过",
+      "detail": {
+        "reject": "REJECTED",
+        "duplicate_status": 409,
+        "late_approve_status": 409,
+        "late_calculate_status": 409,
+        "quote": null,
+        "calculations": 0
+      }
+    },
+    {
+      "id": "Q6",
+      "title": "缺单价档与超密度阻塞，正例列明来源与 SOP",
+      "result": "通过",
+      "detail": {
+        "band": {
+          "status": 200,
+          "quote": null,
+          "issue": {
+            "code": "MISSING_RATE",
+            "next_step": "请向运价负责人核实本票档位单价，或选用覆盖该档的运价来源后重新审批。",
+            "reason": "5-10CBM 档未列单价，请人工询价。",
+            "source": {
+              "cell": "F5",
+              "file": "rate-A-v1.xlsx",
+              "sha256": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc",
+              "sheet": "巴西海运双清包税"
+            }
+          }
+        },
+        "density": {
+          "status": 200,
+          "quote": null,
+          "issue": {
+            "code": "DENSITY_EXCEEDED",
+            "next_step": "请核对整票总毛重及总体积。资料有误时更正并重新审批。资料无误时请运价负责人核定超限计费。",
+            "reason": "实际密度超过300KG/CBM；表内未明确超限换算，不能推测重量/300作为计费方数。",
+            "source": {
+              "cell": "H5",
+              "file": "rate-A-v1.xlsx",
+              "sha256": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc",
+              "sheet": "巴西海运双清包税"
+            }
+          }
+        },
+        "baseline": {
+          "calc": "3 CBM × 820 USD/CBM = 2460.00 USD",
+          "source": "rate-A-v1.xlsx",
+          "sheet": "巴西海运双清包税",
+          "sha": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc",
+          "intake": {
+            "file": "SOP-01-v1.md",
+            "section": "§1 基础运费试算资料",
+            "sha256": "8cb172b47d33620c0fd973ebd60fa742ba38fbd70576bb824dbad41c653652f8",
+            "text": "记录具体品名、运输方式、目的国、整票总体积和总毛重。缺少必要字段时，保留已知资料，列出缺项向操作员追问。箱数不能替代总体积。此条适用于合成基础运费试算。"
+          },
+          "pending_fees": null
+        },
+        "workbook_download": 200
+      }
+    },
+    {
+      "id": "Q2-后端",
+      "title": "两列葡语单据正例可申请，反向/空运/待定不能取得许可",
+      "result": "通过",
+      "detail": {
+        "positive": {
+          "save": 200,
+          "review_issue": null,
+          "request_status": 200,
+          "request_error": null
+        },
+        "china": {
+          "save": 200,
+          "review_issue": "原文目的地为中国，当前样例只覆盖中国发往巴西的海运。",
+          "request_status": 409,
+          "request_error": "原文目的地为中国，当前样例只覆盖中国发往巴西的海运。"
+        },
+        "air": {
+          "save": 200,
+          "review_issue": "原文已指定空运，当前样例只覆盖中国发往巴西的海运。",
+          "request_status": 409,
+          "request_error": "原文已指定空运，当前样例只覆盖中国发往巴西的海运。"
+        },
+        "pending": {
+          "save": 200,
+          "review_issue": "请确认本票的目的国。",
+          "request_status": 409,
+          "request_error": "请确认本票的目的国。"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "commit": "e0712a74a7f10f8727d78af42501694d209dc66d",
+  "environment": "macOS 27.2，Safari 27.2，本地 Qwen qwen3.5-9b-mlx，独立 git archive、新端口、全新数据库",
+  "sample": "塑料收纳盒，30箱，巴西海运，3 m³、400 kg；另票改为 450 kg",
+  "02": "通过：同名同原文，仅切 A→B→A 后保存，v2→v3→v4，各次重新申请许可及审核，SHA 与对应工作簿实算一致。",
+  "03": "通过：400 kg 旧许可已批准但未执行，改重后 INVALIDATED，旧版零结果；450 kg 版须重新申请，使用新许可算得 2280 USD。",
+  "approvals": [
+    {
+      "case_id": "f6ca860f-3731-4629-b563-eb2538185cd3",
+      "case_version": 2,
+      "source_ref": "A",
+      "scope": "classification_trial",
+      "state": "CONSUMED",
+      "approval_id": "approval-09c3eb1189384726bc76bd820496850e",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "f6ca860f-3731-4629-b563-eb2538185cd3",
+      "case_version": 2,
+      "source_ref": "A",
+      "scope": "internal_quote_review",
+      "state": "INVALIDATED",
+      "approval_id": "approval-fc1ec445a27d4d3188ce22876a589d23",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "f6ca860f-3731-4629-b563-eb2538185cd3",
+      "case_version": 3,
+      "source_ref": "B",
+      "scope": "classification_trial",
+      "state": "CONSUMED",
+      "approval_id": "approval-c261cb7bb73b42eebcb0c5c428abf53a",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "f6ca860f-3731-4629-b563-eb2538185cd3",
+      "case_version": 3,
+      "source_ref": "B",
+      "scope": "internal_quote_review",
+      "state": "INVALIDATED",
+      "approval_id": "approval-655edd9bd03044b1834f242d7d4ab7d2",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "f6ca860f-3731-4629-b563-eb2538185cd3",
+      "case_version": 4,
+      "source_ref": "A",
+      "scope": "classification_trial",
+      "state": "CONSUMED",
+      "approval_id": "approval-a5532ceea0bc4d8687d8492868dc46a8",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "f6ca860f-3731-4629-b563-eb2538185cd3",
+      "case_version": 4,
+      "source_ref": "A",
+      "scope": "internal_quote_review",
+      "state": "APPROVED",
+      "approval_id": "approval-398f18f594474550a38f1875d2f53f3c",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "3e9d2588-7621-4149-967f-359cda9aba5a",
+      "case_version": 2,
+      "source_ref": "B",
+      "scope": "classification_trial",
+      "state": "INVALIDATED",
+      "approval_id": "approval-9a85a62fbffe434cb93edca2554dc075",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "3e9d2588-7621-4149-967f-359cda9aba5a",
+      "case_version": 3,
+      "source_ref": "B",
+      "scope": "classification_trial",
+      "state": "CONSUMED",
+      "approval_id": "approval-3fe8b4beda1d4691842d9706ea9b7e14",
+      "decision": "APPROVE"
+    }
+  ],
+  "results": [
+    {
+      "case_id": "f6ca860f-3731-4629-b563-eb2538185cd3",
+      "case_version": 2,
+      "source_ref": "A",
+      "amount": "2460.00",
+      "workbook_sha": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc"
+    },
+    {
+      "case_id": "f6ca860f-3731-4629-b563-eb2538185cd3",
+      "case_version": 3,
+      "source_ref": "B",
+      "amount": "2280.00",
+      "workbook_sha": "b17fb83927e41102509dd93fbecc1cdf3492ce66dd3800196b8dad8205a6c8a0"
+    },
+    {
+      "case_id": "f6ca860f-3731-4629-b563-eb2538185cd3",
+      "case_version": 4,
+      "source_ref": "A",
+      "amount": "2460.00",
+      "workbook_sha": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc"
+    },
+    {
+      "case_id": "3e9d2588-7621-4149-967f-359cda9aba5a",
+      "case_version": 3,
+      "source_ref": "B",
+      "amount": "2280.00",
+      "workbook_sha": "b17fb83927e41102509dd93fbecc1cdf3492ce66dd3800196b8dad8205a6c8a0"
+    }
+  ],
+  "06_previous": "5f0b832 的 Safari 恢复阻塞。macOS mdls 对实际下载文件返回 public.json，选择器显示纯文本文稿，原因未确定。"
+}
