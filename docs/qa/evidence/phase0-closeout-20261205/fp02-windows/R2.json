@@ -1,0 +1,10 @@
+{
+ "R2": {
+  "approval_state_after_restart": "APPROVED",
+  "calc_status": 200,
+  "calc": "3 CBM × 820 USD/CBM = 2460.00 USD",
+  "replay_status": 200,
+  "replay_error": null,
+  "calculations": 1
+ }
+}

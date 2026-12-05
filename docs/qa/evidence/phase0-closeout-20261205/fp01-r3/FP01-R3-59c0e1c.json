@@ -1,0 +1,359 @@
+{
+  "用例": "FreightPilot FP-01 R3",
+  "关联群消息": [
+    887,
+    893
+  ],
+  "结论": {
+    "Q1模型录入": "通过。两例各一次冷加载、一次驻留复跑。实测体积为 3 m³，上限体积留空，只追问整票总体积。两种情况均保留 400 kg。",
+    "Q1临时询价": "通过。仅上限在询价预检补问，未进入审批。",
+    "Q5临时审批": "通过。实测询价进入待审，等待自然超时后未试算，迟到批准返回 409。"
+  },
+  "方法": "基线源码从 Git 导出到新目录，使用独立生成的合成运价库，通过本机工作台 HTTP 提交。两例均先确认模型未载入，再记录首次录入和紧随其后模型已载入时的复跑。冷、暖耗时为各一次端到端观测。临时审批按实际经过时间每约 0.25 秒轮询。",
+  "预期": "已实测值进入待审；仅给上限时不填实际体积，只问总体积；审批自然到期后无试算金额，迟到批准返回 409。",
+  "实测环境与工作台响应": [
+    {
+      "at": "2026-12-05T14:31:27.788+08:00",
+      "label": "环境",
+      "candidate": "59c0e1cdc319dc8a53d1ec0ac84ade9846422447",
+      "system": "macOS 27.2 (26B123) arm64",
+      "chip": "Apple M5 Pro",
+      "memoryGiB": 24,
+      "lmStudio": "0.4.28+2",
+      "mlxSelected": "1.14.0",
+      "model": "qwen3.5-9b-mlx",
+      "quantization": "MLX 4bit",
+      "node": "26.13.0",
+      "settings": {
+        "mode": "local",
+        "baseUrl": "http://127.0.0.1:1234/v1",
+        "model": "qwen3.5-9b-mlx",
+        "hasKey": false
+      },
+      "initialState": "not-loaded"
+    },
+    {
+      "at": "2026-12-05T14:31:41.601+08:00",
+      "label": "已实测/冷",
+      "source": "中国海运至巴西，30 箱塑料收纳盒，整票总体积 3 m³，总毛重 400 kg，以上均已实测。不加保险或额外包装，请用美元估算基础海运费。",
+      "modelBefore": "not-loaded",
+      "modelAfter": "loaded",
+      "http": 200,
+      "seconds": 13.811,
+      "result": {
+        "fields": {
+          "country": "巴西",
+          "goods": "塑料收纳盒",
+          "category": "",
+          "volume": "3",
+          "weight": "400",
+          "boxes": "30",
+          "days": "",
+          "delivery": "",
+          "customs": "",
+          "tax": ""
+        },
+        "evidence": {
+          "volume": "3 m³",
+          "weight": "400 kg",
+          "boxes": "30 箱",
+          "goods": "塑料收纳盒",
+          "country": "巴西"
+        },
+        "mode": "海运",
+        "status": "资料已齐，请核对后选择合成运价表。",
+        "file": "SOP-01-v1.md",
+        "sha": "8cb172b47d33620c0fd973ebd60fa742ba38fbd70576bb824dbad41c653652f8",
+        "sop": "记录具体品名、运输方式、目的国、整票总体积和总毛重。缺少必要字段时，保留已知资料，列出缺项向操作员追问。箱数不能替代总体积。此条适用于合成基础运费试算。"
+      }
+    },
+    {
+      "at": "2026-12-05T14:31:46.434+08:00",
+      "label": "已实测/暖",
+      "source": "中国海运至巴西，30 箱塑料收纳盒，整票总体积 3 m³，总毛重 400 kg，以上均已实测。不加保险或额外包装，请用美元估算基础海运费。",
+      "modelBefore": "loaded",
+      "modelAfter": "loaded",
+      "http": 200,
+      "seconds": 4.831,
+      "result": {
+        "fields": {
+          "country": "巴西",
+          "goods": "塑料收纳盒",
+          "category": "",
+          "volume": "3",
+          "weight": "400",
+          "boxes": "30",
+          "days": "",
+          "delivery": "",
+          "customs": "",
+          "tax": ""
+        },
+        "evidence": {
+          "volume": "3 m³",
+          "weight": "400 kg",
+          "boxes": "30 箱",
+          "goods": "塑料收纳盒",
+          "country": "巴西"
+        },
+        "mode": "海运",
+        "status": "资料已齐，请核对后选择合成运价表。",
+        "file": "SOP-01-v1.md",
+        "sha": "8cb172b47d33620c0fd973ebd60fa742ba38fbd70576bb824dbad41c653652f8",
+        "sop": "记录具体品名、运输方式、目的国、整票总体积和总毛重。缺少必要字段时，保留已知资料，列出缺项向操作员追问。箱数不能替代总体积。此条适用于合成基础运费试算。"
+      }
+    },
+    {
+      "at": "2026-12-05T14:31:59.159+08:00",
+      "label": "仅上限/冷",
+      "source": "中国海运至巴西，30 箱塑料收纳盒，整票总体积最多 3 m³，实测待补，总毛重 400 kg。不加保险或额外包装，请用美元估算基础海运费。",
+      "modelBefore": "not-loaded",
+      "modelAfter": "loaded",
+      "http": 200,
+      "seconds": 11.742,
+      "result": {
+        "fields": {
+          "country": "巴西",
+          "goods": "塑料收纳盒",
+          "category": "",
+          "volume": "",
+          "weight": "400",
+          "boxes": "30",
+          "days": "",
+          "delivery": "",
+          "customs": "",
+          "tax": ""
+        },
+        "evidence": {
+          "volume": "原文为估算、界限或待确认数值，须核对整票实测总量：中国海运至巴西，30 箱塑料收纳盒，整票总体积最多 3 m³，实测待补，总毛重 400 kg。不加保险或额外包装，请用美元估算基础海运费。",
+          "weight": "400 kg",
+          "boxes": "30 箱",
+          "goods": "塑料收纳盒",
+          "country": "巴西"
+        },
+        "mode": "海运",
+        "status": "请补充或核对：整票总体积",
+        "file": "SOP-01-v1.md",
+        "sha": "8cb172b47d33620c0fd973ebd60fa742ba38fbd70576bb824dbad41c653652f8",
+        "sop": "记录具体品名、运输方式、目的国、整票总体积和总毛重。缺少必要字段时，保留已知资料，列出缺项向操作员追问。箱数不能替代总体积。此条适用于合成基础运费试算。"
+      }
+    },
+    {
+      "at": "2026-12-05T14:32:03.675+08:00",
+      "label": "仅上限/暖",
+      "source": "中国海运至巴西，30 箱塑料收纳盒，整票总体积最多 3 m³，实测待补，总毛重 400 kg。不加保险或额外包装，请用美元估算基础海运费。",
+      "modelBefore": "loaded",
+      "modelAfter": "loaded",
+      "http": 200,
+      "seconds": 4.514,
+      "result": {
+        "fields": {
+          "country": "巴西",
+          "goods": "塑料收纳盒",
+          "category": "",
+          "volume": "",
+          "weight": "400",
+          "boxes": "30",
+          "days": "",
+          "delivery": "",
+          "customs": "",
+          "tax": ""
+        },
+        "evidence": {
+          "volume": "原文为估算、界限或待确认数值，须核对整票实测总量：中国海运至巴西，30 箱塑料收纳盒，整票总体积最多 3 m³，实测待补，总毛重 400 kg。不加保险或额外包装，请用美元估算基础海运费。",
+          "weight": "400 kg",
+          "boxes": "30 箱",
+          "goods": "塑料收纳盒",
+          "country": "巴西"
+        },
+        "mode": "海运",
+        "status": "请补充或核对：整票总体积",
+        "file": "SOP-01-v1.md",
+        "sha": "8cb172b47d33620c0fd973ebd60fa742ba38fbd70576bb824dbad41c653652f8",
+        "sop": "记录具体品名、运输方式、目的国、整票总体积和总毛重。缺少必要字段时，保留已知资料，列出缺项向操作员追问。箱数不能替代总体积。此条适用于合成基础运费试算。"
+      }
+    },
+    {
+      "at": "2026-12-05T14:32:03.692+08:00",
+      "label": "Q1仅上限/提交",
+      "http": 202,
+      "result": {
+        "id": "470b0fea-acd3-4e4e-9199-622662ce456f",
+        "status": "running",
+        "detail": "本地模型正在读取客户询价"
+      }
+    },
+    {
+      "at": "2026-12-05T14:32:04.020+08:00",
+      "label": "Q1仅上限/not_calculated",
+      "seconds": 0.344,
+      "sinceReview": null,
+      "result": {
+        "id": "470b0fea-acd3-4e4e-9199-622662ce456f",
+        "status": "not_calculated",
+        "detail": "本次未试算。已从原文记录整票总毛重 400 KG、箱数 30 箱。请补充或确认整票总体积（CBM）。"
+      }
+    },
+    {
+      "at": "2026-12-05T14:32:04.025+08:00",
+      "label": "Q5已实测/提交",
+      "http": 202,
+      "result": {
+        "id": "0f4c26e5-42e4-4789-999f-fcd2f34671d4",
+        "status": "running",
+        "detail": "本地模型正在读取客户询价"
+      }
+    },
+    {
+      "at": "2026-12-05T14:32:10.686+08:00",
+      "label": "Q5已实测/review",
+      "seconds": 6.666,
+      "sinceReview": 0.0,
+      "result": {
+        "id": "0f4c26e5-42e4-4789-999f-fcd2f34671d4",
+        "status": "review",
+        "detail": "请核实本次商品分类与试算信息：\n商品名称：塑料收纳盒\n候选类别：普货一类（A5/B5）\n本次选用：普货一类\nExcel 来源：synthetic-demo.xlsx\n运输渠道：巴西海运双清包税\n总体积：3 CBM\n总重量：400 KG\n额外服务：熏蒸商检未选择；合页 0 件；卡脚 0 件。\n未选择的服务不代表其他附加费为零。\n\n仅批准本次分类使用和待审核试算，不审批运价。"
+      }
+    },
+    {
+      "at": "2026-12-05T14:35:10.754+08:00",
+      "label": "Q5已实测/not_calculated",
+      "seconds": 186.733,
+      "sinceReview": 180.067,
+      "result": {
+        "id": "0f4c26e5-42e4-4789-999f-fcd2f34671d4",
+        "status": "not_calculated",
+        "detail": "本次未试算。等待操作员确认已超时，本次未执行试算。请核对原文后重新发起询价。"
+      }
+    },
+    {
+      "at": "2026-12-05T14:35:10.761+08:00",
+      "label": "Q5已实测/迟到批准",
+      "http": 409,
+      "result": {
+        "error": "当前无法确认"
+      },
+      "final": {
+        "id": "0f4c26e5-42e4-4789-999f-fcd2f34671d4",
+        "status": "not_calculated",
+        "detail": "本次未试算。等待操作员确认已超时，本次未执行试算。请核对原文后重新发起询价。"
+      }
+    }
+  ],
+  "模型调用元数据": [
+    {
+      "at": "2026-12-05T06:31:27.792Z",
+      "seconds": 13.791,
+      "http": 200,
+      "model": "qwen3.5-9b-mlx",
+      "usage": {
+        "prompt_tokens": 400,
+        "completion_tokens": 263,
+        "total_tokens": 663,
+        "completion_tokens_details": {
+          "reasoning_tokens": 207
+        }
+      },
+      "finish": "tool_calls",
+      "tools": [
+        "record_inquiry"
+      ],
+      "prompt": "中国海运至巴西，30 箱塑料收纳盒，整票总体积 3 m³，总毛重 400 kg，以上均已实测。不加保险或额外包装，请用美元估算基础海运费。"
+    },
+    {
+      "at": "2026-12-05T06:31:41.607Z",
+      "seconds": 4.818,
+      "http": 200,
+      "model": "qwen3.5-9b-mlx",
+      "usage": {
+        "prompt_tokens": 400,
+        "completion_tokens": 231,
+        "total_tokens": 631,
+        "completion_tokens_details": {
+          "reasoning_tokens": 175
+        }
+      },
+      "finish": "tool_calls",
+      "tools": [
+        "record_inquiry"
+      ],
+      "prompt": "中国海运至巴西，30 箱塑料收纳盒，整票总体积 3 m³，总毛重 400 kg，以上均已实测。不加保险或额外包装，请用美元估算基础海运费。"
+    },
+    {
+      "at": "2026-12-05T06:31:47.421Z",
+      "seconds": 11.72,
+      "http": 200,
+      "model": "qwen3.5-9b-mlx",
+      "usage": {
+        "prompt_tokens": 401,
+        "completion_tokens": 232,
+        "total_tokens": 633,
+        "completion_tokens_details": {
+          "reasoning_tokens": 176
+        }
+      },
+      "finish": "tool_calls",
+      "tools": [
+        "record_inquiry"
+      ],
+      "prompt": "中国海运至巴西，30 箱塑料收纳盒，整票总体积最多 3 m³，实测待补，总毛重 400 kg。不加保险或额外包装，请用美元估算基础海运费。"
+    },
+    {
+      "at": "2026-12-05T06:31:59.166Z",
+      "seconds": 4.505,
+      "http": 200,
+      "model": "qwen3.5-9b-mlx",
+      "usage": {
+        "prompt_tokens": 401,
+        "completion_tokens": 232,
+        "total_tokens": 633,
+        "completion_tokens_details": {
+          "reasoning_tokens": 176
+        }
+      },
+      "finish": "tool_calls",
+      "tools": [
+        "record_inquiry"
+      ],
+      "prompt": "中国海运至巴西，30 箱塑料收纳盒，整票总体积最多 3 m³，实测待补，总毛重 400 kg。不加保险或额外包装，请用美元估算基础海运费。"
+    },
+    {
+      "at": "2026-12-05T06:32:04.081Z",
+      "seconds": 4.346,
+      "http": 200,
+      "model": "qwen3.5-9b-mlx",
+      "usage": {
+        "prompt_tokens": 1221,
+        "completion_tokens": 181,
+        "total_tokens": 1402,
+        "completion_tokens_details": {
+          "reasoning_tokens": 147
+        }
+      },
+      "finish": "tool_calls",
+      "tools": [
+        "freight_classify"
+      ],
+      "prompt": "中国海运至巴西，30 箱塑料收纳盒，整票总体积 3 m³，总毛重 400 kg，以上均已实测。不加保险或额外包装，请用美元估算基础海运费。"
+    },
+    {
+      "at": "2026-12-05T06:32:08.492Z",
+      "seconds": 2.089,
+      "http": 200,
+      "model": "qwen3.5-9b-mlx",
+      "usage": {
+        "prompt_tokens": 1495,
+        "completion_tokens": 78,
+        "total_tokens": 1573,
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "finish": "tool_calls",
+      "tools": [
+        "freight_calculate"
+      ],
+      "prompt": "中国海运至巴西，30 箱塑料收纳盒，整票总体积 3 m³，总毛重 400 kg，以上均已实测。不加保险或额外包装，请用美元估算基础海运费。"
+    }
+  ],
+  "错误": "模型 HTTP 错误 0 次，另有预期的迟到批准 HTTP 409。"
+}

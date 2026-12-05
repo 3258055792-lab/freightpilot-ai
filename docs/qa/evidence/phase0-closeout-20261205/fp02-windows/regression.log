@@ -1,0 +1,127 @@
+Workbench manifest: 21 files verified
+test_concurrent_same_create_key_yields_one_approval (tests.test_approval_service.ApprovalServiceTests.test_concurrent_same_create_key_yields_one_approval) ... ok
+test_concurrent_same_operation_has_one_effect (tests.test_approval_service.ApprovalServiceTests.test_concurrent_same_operation_has_one_effect) ... ok
+test_creation_is_idempotent_and_payload_conflict_is_rejected (tests.test_approval_service.ApprovalServiceTests.test_creation_is_idempotent_and_payload_conflict_is_rejected) ... ok
+test_decision_replay_is_idempotent_and_competing_humans_cannot_both_decide (tests.test_approval_service.ApprovalServiceTests.test_decision_replay_is_idempotent_and_competing_humans_cannot_both_decide) ... ok
+test_idempotent_create_retry_does_not_reread_changed_source (tests.test_approval_service.ApprovalServiceTests.test_idempotent_create_retry_does_not_reread_changed_source) ... ok
+test_loopback_http_routes_enforce_roles_and_return_authoritative_records (tests.test_approval_service.ApprovalServiceTests.test_loopback_http_routes_enforce_roles_and_return_authoritative_records) ... ok
+test_requester_cannot_self_approve_and_rejection_survives_restart (tests.test_approval_service.ApprovalServiceTests.test_requester_cannot_self_approve_and_rejection_survives_restart) ... ok
+test_roles_and_forged_identity_fields_fail_closed (tests.test_approval_service.ApprovalServiceTests.test_roles_and_forged_identity_fields_fail_closed) ... ok
+test_simulation_is_atomic_persistent_and_replay_does_not_duplicate_effect (tests.test_approval_service.ApprovalServiceTests.test_simulation_is_atomic_persistent_and_replay_does_not_duplicate_effect) ... ok
+test_source_change_invalidates_old_approval_without_an_effect (tests.test_approval_service.ApprovalServiceTests.test_source_change_invalidates_old_approval_without_an_effect) ... ok
+test_weight_edit_invalidates_old_approval_and_requires_new_review (tests.test_approval_service.ApprovalServiceTests.test_weight_edit_invalidates_old_approval_and_requires_new_review) ... ok
+test_broad_partial_synonym_and_mixed_inputs_need_clarification (tests.test_freight_classify.FreightClassifyTests.test_broad_partial_synonym_and_mixed_inputs_need_clarification) ... ok
+test_classification_does_not_depend_on_prices_or_fee_cells (tests.test_freight_classify.FreightClassifyTests.test_classification_does_not_depend_on_prices_or_fee_cells) ... ok
+test_dispatch_and_cli_return_same_classification (tests.test_freight_classify.FreightClassifyTests.test_dispatch_and_cli_return_same_classification) ... ok
+test_duplicate_sha_in_damaged_schema_is_rejected (tests.test_freight_classify.FreightClassifyTests.test_duplicate_sha_in_damaged_schema_is_rejected) ... ok
+test_exact_matches_cover_later_archive_rows_and_slash_lists (tests.test_freight_classify.FreightClassifyTests.test_exact_matches_cover_later_archive_rows_and_slash_lists) ... ok
+test_exact_product_has_original_cells_and_sha (tests.test_freight_classify.FreightClassifyTests.test_exact_product_has_original_cells_and_sha) ... ok
+test_excel_and_database_remain_byte_identical_and_connection_read_only (tests.test_freight_classify.FreightClassifyTests.test_excel_and_database_remain_byte_identical_and_connection_read_only) ... ok
+test_formulas_numeric_cells_and_money_in_product_column_fail_closed (tests.test_freight_classify.FreightClassifyTests.test_formulas_numeric_cells_and_money_in_product_column_fail_closed) ... ok
+test_invalid_product_and_sha_parameters (tests.test_freight_classify.FreightClassifyTests.test_invalid_product_and_sha_parameters) ... ok
+test_missing_archive_or_sheet_is_rejected (tests.test_freight_classify.FreightClassifyTests.test_missing_archive_or_sheet_is_rejected) ... ok
+test_missing_or_empty_category_and_product_cells_are_rejected (tests.test_freight_classify.FreightClassifyTests.test_missing_or_empty_category_and_product_cells_are_rejected) ... ok
+test_multiple_versions_require_explicit_unique_sha (tests.test_freight_classify.FreightClassifyTests.test_multiple_versions_require_explicit_unique_sha) ... ok
+test_parenthetical_qualifiers_are_not_dropped_or_split (tests.test_freight_classify.FreightClassifyTests.test_parenthetical_qualifiers_are_not_dropped_or_split) ... ok
+test_product_in_two_categories_stays_ambiguous (tests.test_freight_classify.FreightClassifyTests.test_product_in_two_categories_stays_ambiguous) ... ok
+test_repeated_product_in_same_cell_is_not_a_second_candidate (tests.test_freight_classify.FreightClassifyTests.test_repeated_product_in_same_cell_is_not_a_second_candidate) ... ok
+test_unknown_source_version_does_not_fall_back (tests.test_freight_classify.FreightClassifyTests.test_unknown_source_version_does_not_fall_back) ... ok
+test_bad_numbers (tests.test_freight_tools.FreightToolTests.test_bad_numbers) ... ok
+test_boundaries_and_whole_shipment (tests.test_freight_tools.FreightToolTests.test_boundaries_and_whole_shipment) ... ok
+test_cell_requires_sheet (tests.test_freight_tools.FreightToolTests.test_cell_requires_sheet) ... ok
+test_changed_rate_cells_block_without_exposing_a_partial_amount (tests.test_freight_tools.FreightToolTests.test_changed_rate_cells_block_without_exposing_a_partial_amount) ... ok
+test_fees_and_currency_separation (tests.test_freight_tools.FreightToolTests.test_fees_and_currency_separation) ... ok
+test_lookup_across_workbook_and_provenance (tests.test_freight_tools.FreightToolTests.test_lookup_across_workbook_and_provenance) ... ok
+test_multiple_versions_and_missing_confirmation_fail (tests.test_freight_tools.FreightToolTests.test_multiple_versions_and_missing_confirmation_fail) ... ok
+test_non_numeric_rates_are_not_zero (tests.test_freight_tools.FreightToolTests.test_non_numeric_rates_are_not_zero) ... ok
+test_original_database_unchanged (tests.test_freight_tools.FreightToolTests.test_original_database_unchanged) ... ok
+test_overweight_uses_actual_volume_even_below_minimum (tests.test_freight_tools.FreightToolTests.test_overweight_uses_actual_volume_even_below_minimum) ... ok
+test_service_fees_match_the_request_and_source_line (tests.test_freight_tools.FreightToolTests.test_service_fees_match_the_request_and_source_line) ... ok
+test_database_constraints_reject_approval_and_validity (tests.test_import_quotes.PendingImportTests.test_database_constraints_reject_approval_and_validity) ... ok
+test_invalid_prices_and_excel_mismatch_leave_database_unchanged (tests.test_import_quotes.PendingImportTests.test_invalid_prices_and_excel_mismatch_leave_database_unchanged) ... ok
+test_late_database_conflict_rolls_back_new_rows (tests.test_import_quotes.PendingImportTests.test_late_database_conflict_rolls_back_new_rows) ... ok
+test_missing_or_ambiguous_review_status_fails_before_database_creation (tests.test_import_quotes.PendingImportTests.test_missing_or_ambiguous_review_status_fails_before_database_creation) ... ok
+test_no_pending_records_creates_no_quote_rows (tests.test_import_quotes.PendingImportTests.test_no_pending_records_creates_no_quote_rows) ... ok
+test_only_explicit_pending_records_are_imported (tests.test_import_quotes.PendingImportTests.test_only_explicit_pending_records_are_imported) ... ok
+test_precise_provenance_is_preserved (tests.test_import_quotes.PendingImportTests.test_precise_provenance_is_preserved) ... ok
+test_repeat_and_reordered_input_do_not_duplicate (tests.test_import_quotes.PendingImportTests.test_repeat_and_reordered_input_do_not_duplicate) ... ok
+test_unrelated_database_is_not_modified (tests.test_import_quotes.PendingImportTests.test_unrelated_database_is_not_modified) ... ok
+test_a_mixed_original_can_be_saved_but_its_total_cannot_authorize_one_product (tests.test_sample_quote_review.SampleQuoteReviewTest.test_a_mixed_original_can_be_saved_but_its_total_cannot_authorize_one_product) ... ok
+test_an_unverified_sop_cannot_be_cited_as_a_quotation_reference (tests.test_sample_quote_review.SampleQuoteReviewTest.test_an_unverified_sop_cannot_be_cited_as_a_quotation_reference) ... ok
+test_denied_trial_survives_revision_and_restart_as_a_separate_no_calculation_record (tests.test_sample_quote_review.SampleQuoteReviewTest.test_denied_trial_survives_revision_and_restart_as_a_separate_no_calculation_record) ... ok
+test_destination_confirmation_revises_approved_snapshot (tests.test_sample_quote_review.SampleQuoteReviewTest.test_destination_confirmation_revises_approved_snapshot) ... ok
+test_document_route_fields_must_agree_before_sample_trial (tests.test_sample_quote_review.SampleQuoteReviewTest.test_document_route_fields_must_agree_before_sample_trial) ... ok
+test_inquiry_revision_retires_old_quote_and_requires_a_current_sea_route (tests.test_sample_quote_review.SampleQuoteReviewTest.test_inquiry_revision_retires_old_quote_and_requires_a_current_sea_route) ... ok
+test_line_endings_preserve_previous_inquiry_evidence_and_approval_hash (tests.test_sample_quote_review.SampleQuoteReviewTest.test_line_endings_preserve_previous_inquiry_evidence_and_approval_hash) ... ok
+test_pending_review_can_be_declined_if_the_rate_scope_changes (tests.test_sample_quote_review.SampleQuoteReviewTest.test_pending_review_can_be_declined_if_the_rate_scope_changes) ... ok
+test_rate_and_density_blocks_stay_with_their_versions_and_transient_errors_can_retry (tests.test_sample_quote_review.SampleQuoteReviewTest.test_rate_and_density_blocks_stay_with_their_versions_and_transient_errors_can_retry) ... ok
+test_saved_route_matches_current_customer_confirmation (tests.test_sample_quote_review.SampleQuoteReviewTest.test_saved_route_matches_current_customer_confirmation) ... ok
+test_saved_route_to_china_cannot_request_a_brazil_trial_until_corrected (tests.test_sample_quote_review.SampleQuoteReviewTest.test_saved_route_to_china_cannot_request_a_brazil_trial_until_corrected) ... ok
+test_switch_back_and_reject_retries (tests.test_sample_quote_review.SampleQuoteReviewTest.test_switch_back_and_reject_retries) ... ok
+test_unbound_browser_replay_only_needs_refresh_when_it_could_keep_a_live_approval (tests.test_sample_quote_review.SampleQuoteReviewTest.test_unbound_browser_replay_only_needs_refresh_when_it_could_keep_a_live_approval) ... ok
+
+----------------------------------------------------------------------
+Ran 60 tests in 3.960s
+
+OK
+✔ model calls real Python classification; exact evidence is returned into next model round (146.4902ms)
+✔ model supplied approval marker fails closed and does not get another round (1.3131ms)
+✔ calculation without a human approval channel blocks and stops the loop (114.2042ms)
+✔ unknown tools and malformed arguments never execute (2.0314ms)
+✔ bounded model loop and no-tool reply are not reported as tool execution (120.1005ms)
+✔ customer inquiry discards model-generated prices without a calculation, even after classification (339.8535ms)
+✔ external endpoint is refused before sending inquiry (0.9229ms)
+✔ local model redirect stops before a second request or tool execution (1.2367ms)
+✔ customer inquiry returns the authoritative calculation immediately after a simulated one-use review (379.2781ms)
+✔ customer inquiry pins both classification and calculation to the backend source (446.6401ms)
+✔ a complete base-freight inquiry enters review after one classification response (2110.3475ms)
+✔ a complete inquiry still requires a tool result before review (124.3918ms)
+✔ incomplete or ambiguous inquiries and requests with extra services do not advance automatically (3078.7041ms)
+✔ SOP lookup cites the synthetic intake section only for covered questions (6.6805ms)
+✔ external mode sends the configured model and credential only to the selected HTTPS endpoint (0.9834ms)
+✔ calculation arguments must match unambiguous shipment quantities in the inquiry (1107.4398ms)
+✔ explicit freight and service requests preserve quantities, currencies and their source after review (804.6335ms)
+✔ an incomplete, conflicting or open-ended service selection cannot use the explicit-list shortcut (0.9297ms)
+✔ a direct calculation must match the services in a fully recognized customer inquiry (341.0207ms)
+✔ incomplete Brazil sea inquiries ask for the unconfirmed shipment total and preserve known values (560.7201ms)
+✔ nonstandard units and ambiguous totals are routed to the operator using the original inquiry (556.1815ms)
+✔ a shipment without totals does not interrupt a catalog lookup unrelated to calculating an estimate (226.4187ms)
+✔ an alternate-unit original takes precedence over a truncated reply or unsupported calculation (222.2601ms)
+✔ an explicitly mixed shipment keeps its totals out of a single-product estimate (2.5232ms)
+✔ current transport evidence separates confirmed air from an undecided route (0.2865ms)
+✔ explicit reverse routes and unresolved destinations or modes prompt clarification (2.2912ms)
+✔ packing-list route fields retain source evidence and require consistent explicit values (0.9482ms)
+✔ preserve copied source text when recognizing decomposed accents and worksheet whitespace (0.4223ms)
+✔ default workbench startup leaves tracking unavailable with no outgoing call (56.9996ms)
+✔ opt-in demo advertises one synthetic bill and serves its fixed milestones offline (20.5222ms)
+✔ website and API fixtures share the normal route and display model (22.6457ms)
+✔ the same HTTP route distinguishes missing identity and source failure (9.6667ms)
+✔ switching bills cancels the old source lookup while the new lookup succeeds (14.354ms)
+✔ registers all three tools with required product and source schema (5.2111ms)
+✔ real plugin subprocess returns exact candidate and original source, without prices (140.2936ms)
+✔ broad names require clarification and duplicate source matches stay ambiguous (226.9605ms)
+✔ schema and Python validation reject invalid classification inputs (438.4227ms)
+✔ legacy lookup still retrieves original cells and lists all sheets (261.9713ms)
+✔ direct exported calculation helper never grants model supplied confirmation (0.3357ms)
+✔ missing approval channel or execution context fails closed (449.9228ms)
+✔ only allowed-once grants; rejected, unavailable, cancelled and malformed answers block (831.884ms)
+✔ a throwing approval channel fails closed (131.0272ms)
+✔ unknown confirmation or bypass parameters cannot reach the approval service (0.787ms)
+✔ missing product, broad product, mismatched category and invalid version cannot request approval (594.3715ms)
+✔ trusted single-call approval preserves legacy estimate, binds SHA and records reviewed inputs (227.8412ms)
+✔ approval always repeats per call; no cached model or session confirmation (345.7737ms)
+✔ ambiguous candidate review includes both original alternatives (124.6287ms)
+✔ approval binds a snapshot despite argument mutation while waiting (225.3366ms)
+✔ an expired human review explains the timeout and produces no estimate (115.6858ms)
+✔ cancellation after approval prevents calculation (120.3275ms)
+✔ plugin queries and approved estimate preserve original database and Excel bytes (485.9661ms)
+✔ approval summary shows selected extra services without technical payload (247.7091ms)
+✔ operator receipts identify selected charges and their worksheet cells, and keep a denied inquiry unpriced (833.617ms)
+ℹ tests 53
+ℹ suites 0
+ℹ pass 53
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10826.0484
