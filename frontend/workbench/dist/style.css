@@ -203,3 +203,4 @@ body>.content{max-width:960px;padding-top:56px}
 .card-body>label+button,.card-body>form>label+button,form>label+button{margin-top:12px}
 .heading .actions>a{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:9px 15px;font-size:13px;font-weight:500;text-decoration:none}
 .heading .actions>a:hover{background:var(--panel)}
+td .link-button,td button{white-space:nowrap}
