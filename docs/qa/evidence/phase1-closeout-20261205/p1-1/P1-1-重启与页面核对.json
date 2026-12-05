@@ -1,0 +1,57 @@
+{
+  "commit": "0d798cd988f6e7d096c882ba678070b28e3c88a4",
+  "case_id": "a65cc507-1240-465c-b993-d679fa03441d",
+  "backend_version": 2,
+  "base_freight_usd": "2460.00",
+  "export_sha256": "0f934574e1dc7177c9fa80a5e88c44ba662a0c90d4ea504e320baff3f28f0f84",
+  "workbook_sha256": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc",
+  "port": 60313,
+  "pid_before": 6974,
+  "pid_after": 9438,
+  "snapshots": {
+    "空库": {
+      "time": "2026-12-05T15:41:33.402007+08:00",
+      "counts": {
+        "cases": 0,
+        "case_drafts": 0,
+        "approvals": 0,
+        "decisions": 0,
+        "results": 0,
+        "audit_events": 0
+      }
+    },
+    "重启前": {
+      "time": "2026-12-05T15:55:19.246270+08:00",
+      "counts": {
+        "cases": 2,
+        "case_drafts": 1,
+        "approvals": 2,
+        "decisions": 2,
+        "results": 1,
+        "audit_events": 7
+      }
+    },
+    "重启后": {
+      "time": "2026-12-05T15:55:40.859265+08:00",
+      "counts": {
+        "cases": 2,
+        "case_drafts": 1,
+        "approvals": 2,
+        "decisions": 2,
+        "results": 1,
+        "audit_events": 7
+      }
+    }
+  },
+  "cases_in_db": [
+    "case-synthetic-001",
+    "a65cc507-1240-465c-b993-d679fa03441d"
+  ],
+  "approval_records_match_across_restart": true,
+  "ui_checks": {
+    "首页": "案例短号、v2、基础运费齐，缺运价表 SHA-256",
+    "案例库": "案例短号、v2、基础运费齐，缺运价表 SHA-256",
+    "详情": "案例短号、服务端 v2、基础运费、运价表 SHA-256 齐全",
+    "导出": "完整案例编号、后端 v2、基础运费、运价表 SHA-256 齐全"
+  }
+}

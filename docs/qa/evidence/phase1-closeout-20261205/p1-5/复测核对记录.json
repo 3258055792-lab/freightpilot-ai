@@ -1,0 +1,128 @@
+{
+  "commit": "bc9f0ec297433b8a127f888c7be19b1d9b1db0dd",
+  "case_id": "d7495e63-a56a-4381-9836-08c69aa1feab",
+  "backend_version": 2,
+  "rate_source": "A",
+  "category": "普货一类",
+  "base_freight_usd": "2460.00",
+  "workbook_sha256": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc",
+  "download": "freightpilot-d7495e63.md",
+  "download_sha256": "15b25f485084294309a05a0ca04d69f19f77ad5f9be694ccf855cd5c0f6a4230",
+  "pid_before": "13987",
+  "pid_after": "14543",
+  "snapshots": [
+    {
+      "timestamp": "2026-12-05T16:15:41.117737+08:00",
+      "tables": {
+        "cases": {
+          "count": 0,
+          "rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "case_drafts": {
+          "count": 0,
+          "rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "approvals": {
+          "count": 0,
+          "rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "decisions": {
+          "count": 0,
+          "rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "results": {
+          "count": 0,
+          "rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "audit_events": {
+          "count": 0,
+          "rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      },
+      "cases": []
+    },
+    {
+      "timestamp": "2026-12-05T16:17:34.531264+08:00",
+      "tables": {
+        "cases": {
+          "count": 2,
+          "rows_sha256": "ae0de8046179eef6fbee151ce8873d067d8588a15a8e2f9619ed46676cfca8b4"
+        },
+        "case_drafts": {
+          "count": 1,
+          "rows_sha256": "ed1d1f1123bac88c8cfcca67225d3338d9d657d5aab4942a88e513a853668dba"
+        },
+        "approvals": {
+          "count": 2,
+          "rows_sha256": "6e6ff1d2c06e90a94f3ab465d64f18cbccb21eae4b01a9942ce2fb1372eee382"
+        },
+        "decisions": {
+          "count": 2,
+          "rows_sha256": "eaf9c134f3019660bd4fdfa0ceb57bcb2971cceae5ca7f2cf2ee12ca86cc3c90"
+        },
+        "results": {
+          "count": 1,
+          "rows_sha256": "d5672f58e97f7846c6e1d1fa4d37cdcfe65d3380d5e5ac9f0f6e3cb3bf8b81be"
+        },
+        "audit_events": {
+          "count": 7,
+          "rows_sha256": "5475a39509c241caf6aa5ad420a6760e951216d60d6ceb3745b83663816a98ec"
+        }
+      },
+      "cases": [
+        {
+          "case_id": "case-synthetic-001",
+          "version": 1,
+          "source_ref": "synthetic-source-1"
+        },
+        {
+          "case_id": "d7495e63-a56a-4381-9836-08c69aa1feab",
+          "version": 2,
+          "source_ref": "A"
+        }
+      ]
+    },
+    {
+      "timestamp": "2026-12-05T16:17:41.949859+08:00",
+      "tables": {
+        "cases": {
+          "count": 2,
+          "rows_sha256": "ae0de8046179eef6fbee151ce8873d067d8588a15a8e2f9619ed46676cfca8b4"
+        },
+        "case_drafts": {
+          "count": 1,
+          "rows_sha256": "ed1d1f1123bac88c8cfcca67225d3338d9d657d5aab4942a88e513a853668dba"
+        },
+        "approvals": {
+          "count": 2,
+          "rows_sha256": "6e6ff1d2c06e90a94f3ab465d64f18cbccb21eae4b01a9942ce2fb1372eee382"
+        },
+        "decisions": {
+          "count": 2,
+          "rows_sha256": "eaf9c134f3019660bd4fdfa0ceb57bcb2971cceae5ca7f2cf2ee12ca86cc3c90"
+        },
+        "results": {
+          "count": 1,
+          "rows_sha256": "d5672f58e97f7846c6e1d1fa4d37cdcfe65d3380d5e5ac9f0f6e3cb3bf8b81be"
+        },
+        "audit_events": {
+          "count": 7,
+          "rows_sha256": "5475a39509c241caf6aa5ad420a6760e951216d60d6ceb3745b83663816a98ec"
+        }
+      },
+      "cases": [
+        {
+          "case_id": "case-synthetic-001",
+          "version": 1,
+          "source_ref": "synthetic-source-1"
+        },
+        {
+          "case_id": "d7495e63-a56a-4381-9836-08c69aa1feab",
+          "version": 2,
+          "source_ref": "A"
+        }
+      ]
+    }
+  ],
+  "all_six_tables_identical_across_restart": true
+}
