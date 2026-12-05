@@ -588,8 +588,8 @@ async function action(a){
   if(!sameEditor() || c.serverDraft!==beforeDraft)throw Error('案例已变化，请核对当前表单后重新识别。');
   if(beforeDraft?.input)await saveBackend(c,recognized.fields,text,recognized.mode);
   c.text=text;c.name=name.trim()||c.name;
-  edit(c,recognized.fields,state.actor);c.evidence=recognized.evidence;c.intake={...recognized,inquiry_text:text};
-  log(c,'模型识别询价','本地模型',recognized.status);
+  edit(c,recognized.fields,'本地模型','模型写入字段',recognized.status);
+  c.evidence=recognized.evidence;c.intake={...recognized,inquiry_text:text};
   await persist();
   // Saving an existing draft is asynchronous too. Its receipt belongs to the
   // original case; keep any later edits or navigation visible in the browser.

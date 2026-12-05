@@ -105,11 +105,27 @@ test('main extraction button routes conversational inquiry to local intake and p
   const parsed=core.extract(raw);
   return {ok:true,json:async()=>({...parsed,fields:{...parsed.fields,goods:'塑料收纳盒',country:'巴西'},mode:'海运',status:'资料已齐'})};
  };
+ const previousFields={...c.fields}, firstNewLog=c.logs.length, previousVersion=c.version;
  await context.run('extract');
+ const added=c.logs.slice(firstNewLog);
+ assert.equal(added.length,1);
+ const [entry]=added;
+ assert.equal(entry.action,'模型写入字段');
+ assert.equal(entry.actor,'本地模型');
+ assert.equal(entry.version,previousVersion+1);
+ assert.deepEqual(JSON.parse(entry.details),{before:previousFields,after:{...c.fields},status:'资料已齐'});
  assert.deepEqual([c.fields.goods,c.fields.country,c.fields.boxes,c.fields.volume,c.fields.weight],['塑料收纳盒','巴西','30','3','400']);
  const notes=vm.runInContext('customerNotes(current())',context);
  for(const phrase of ['不加保险','不需要额外包装','用美元报价','哪些费用还需要单独确认'])assert.ok(notes.includes(phrase));
  assert.equal(c.fields.tax,'');
+ nodes['#fields-form'].values={...c.fields,weight:'450'};
+ await context.run('save-fields');
+ const manual=c.logs.at(-1);
+ assert.equal(manual.action,'人工修改');
+ assert.equal(manual.actor,'测试');
+ assert.equal(manual.version,entry.version+1);
+ assert.equal(JSON.parse(manual.details).before.weight,'400');
+ assert.equal(JSON.parse(manual.details).after.weight,'450');
 });
 
 test('customer followup asks only for missing or invalid fields and copies the edited message',async()=>{
