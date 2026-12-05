@@ -694,7 +694,11 @@ async function action(a){
  case 'save-fields':{
   const fields=fieldsFromForm(),text=$('#inquiry').value,name=$('#case-name').value.trim();
   const same=(x,y)=>[...new Set([...Object.keys(x||{}),...Object.keys(y||{})])].every(k=>String(x?.[k]??'')===String(y?.[k]??''));
-  if(same(fields,c.fields) && text===c.text && (name||c.name)===c.name){toast('没有改动，无需保存');return;}
+  // A changed rate table or transport mode is a change to the backend draft even when the form fields match.
+  const d=c.serverDraft,picked=$('#draft-source')?.value;
+  const draftChanged=!!d?.input && ((picked!==undefined && (picked||'')!==(['A','B'].includes(d.rate_source)?d.rate_source:'')) ||
+   selectedTransport(c,text)!==savedTransport(c,text));
+  if(same(fields,c.fields) && text===c.text && (name||c.name)===c.name && !draftChanged){toast('没有改动，无需保存');return;}
   if(c.serverDraft?.input)await saveBackend(c,fields,text);
   edit(c,fields,state.actor);c.name=name||c.name;c.text=text;toast('人工修改已保存，分类需要重新确认');break;
  }
