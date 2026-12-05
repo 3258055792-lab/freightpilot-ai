@@ -1,0 +1,160 @@
+{
+  "candidate": "5f0b832f0c079caf24bbe2dccba52cfa66b8e513",
+  "git_tree": "661b98ad9544927db70f400f1105b464df63532d",
+  "archive_verification": "Mac git archive，250 个受跟踪文件全部逐字节匹配候选提交，工作台清单 21/21",
+  "local_git_archive_zip_sha256": "9ed3a92ed0da815a733ecf405b7d3543a6adaaa739918f8756ccb4c74b706571",
+  "announced_zip_sha256": "4d6464fdb34ac7184436207e93c6419c80ed0b1f4f5c5252cc57fc7b13970291",
+  "environment": "macOS 27.2 (26B123), Safari 27.2, local qwen3.5-9b-mlx",
+  "sample": "中国海运至巴西，30 箱塑料收纳盒，3 m³、400 kg；改重样本 450 kg。",
+  "items": {
+    "01": "通过：补问、SOP、A表、许可、试算、内部审核，四页编号/版本/金额/工作簿完整 SHA 一致",
+    "02": "失败：只切换 A→B 或 B→A 均被当作无改动。额外修改案例名称的对照路径有三次独立试算和审核，货物数据相同。",
+    "03": "通过：400 kg 的 v2 已批准许可变为 INVALIDATED，450 kg 的 v3 需重新申请。",
+    "04": "通过：v3 许可 REJECTED，此案例所有版本均为零试算。",
+    "05": "通过：Safari 未确认后显示超时零试算，独立同服务询价轮询待审到未计算约 179.91 秒。",
+    "06": "阻塞：真实备份含两案例、零规则，新建专用 Safari 用户场景和第二个空库。原始文件和逐字节相同的副本均在原生选择器选中后上传不可用；未进入应用确认页，刷新仍为零案例。单独的 27 项恢复相关测试通过。"
+  },
+  "primary_db_initial_counts": {
+    "cases": 0,
+    "case_drafts": 0,
+    "approvals": 0,
+    "decisions": 0,
+    "results": 0,
+    "audit_events": 0
+  },
+  "restore_db_initial_counts": {
+    "cases": 0,
+    "case_drafts": 0,
+    "approvals": 0,
+    "decisions": 0,
+    "results": 0,
+    "audit_events": 0
+  },
+  "restore_db_final_counts": {
+    "cases": 0,
+    "case_drafts": 0,
+    "approvals": 0,
+    "decisions": 0,
+    "results": 0,
+    "audit_events": 0
+  },
+  "approvals": [
+    {
+      "case_id": "098e0025-432c-4a72-a15d-92c99c02d167",
+      "case_version": 2,
+      "source_ref": "A",
+      "scope": "classification_trial",
+      "state": "CONSUMED",
+      "approval_id": "approval-34ff9e28641c4f328c9150190e5a8c7e",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "098e0025-432c-4a72-a15d-92c99c02d167",
+      "case_version": 2,
+      "source_ref": "A",
+      "scope": "internal_quote_review",
+      "state": "INVALIDATED",
+      "approval_id": "approval-8dfe6c43294e41df9300266eda2bba5b",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "098e0025-432c-4a72-a15d-92c99c02d167",
+      "case_version": 3,
+      "source_ref": "B",
+      "scope": "classification_trial",
+      "state": "CONSUMED",
+      "approval_id": "approval-4489fcb9832b4c58a94c97ff390fca5a",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "098e0025-432c-4a72-a15d-92c99c02d167",
+      "case_version": 3,
+      "source_ref": "B",
+      "scope": "internal_quote_review",
+      "state": "INVALIDATED",
+      "approval_id": "approval-f41e53bea10b499e87f9220eefc68415",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "098e0025-432c-4a72-a15d-92c99c02d167",
+      "case_version": 4,
+      "source_ref": "A",
+      "scope": "classification_trial",
+      "state": "CONSUMED",
+      "approval_id": "approval-93e5a7ad8e3c48bc83bdfd0302366675",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "098e0025-432c-4a72-a15d-92c99c02d167",
+      "case_version": 4,
+      "source_ref": "A",
+      "scope": "internal_quote_review",
+      "state": "APPROVED",
+      "approval_id": "approval-c0851d4e1b2d4cce89867a7bd7b8333c",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "c44b9b78-e70d-48a0-9e1e-e4486de747f8",
+      "case_version": 2,
+      "source_ref": "A",
+      "scope": "classification_trial",
+      "state": "INVALIDATED",
+      "approval_id": "approval-7dbc49b2aac74e65ae24bf19cd9ebee3",
+      "decision": "APPROVE"
+    },
+    {
+      "case_id": "c44b9b78-e70d-48a0-9e1e-e4486de747f8",
+      "case_version": 3,
+      "source_ref": "A",
+      "scope": "classification_trial",
+      "state": "REJECTED",
+      "approval_id": "approval-2aaf3526989d417c8eec64b4276d904f",
+      "decision": "REJECT"
+    }
+  ],
+  "results": [
+    {
+      "case_id": "098e0025-432c-4a72-a15d-92c99c02d167",
+      "case_version": 2,
+      "source_ref": "A",
+      "amount": "2460.00",
+      "workbook_sha256": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc"
+    },
+    {
+      "case_id": "098e0025-432c-4a72-a15d-92c99c02d167",
+      "case_version": 3,
+      "source_ref": "B",
+      "amount": "2280.00",
+      "workbook_sha256": "b17fb83927e41102509dd93fbecc1cdf3492ce66dd3800196b8dad8205a6c8a0"
+    },
+    {
+      "case_id": "098e0025-432c-4a72-a15d-92c99c02d167",
+      "case_version": 4,
+      "source_ref": "A",
+      "amount": "2460.00",
+      "workbook_sha256": "72b99ebc0b9b5aea45d6f291bc2ee699716a704c5f845c84934426e7f86206cc"
+    }
+  ],
+  "temporary_review_seconds": 179.91,
+  "files": {
+    "01a-补问.jpg": "d089f6fde94d032fbe8079bb0c405b7c1281c6c544801c2ae9ca7895edc619a0",
+    "01b-详情.jpg": "85da0297e7a8ab8fe9c30ecb6d7da1db166c4f232cf0e64f63e94a6d6cad74c9",
+    "01c-首页.jpg": "fec36d205b8756e3e14ae332052242afc00c80fa87ffe94be70560c934ff7092",
+    "01d-案例库.jpg": "b0792ac476069232cde84a2b30bc1e0a394c0277e6a7c903da7e3a6d9524a9df",
+    "01e-导出.jpg": "225f70054e766a5dae83536f433f2f85265a06c1a3eafe26d802bae33df77fcc",
+    "02a-仅换B表被判无改动.jpg": "eda752c3e271addfa563eff9a12772d0be1e3bc4536c46f3ae4d3133a0bcbce7",
+    "02b-B表独立审核.jpg": "73017da0d9fda978735b385c454fbd87697911c89f6c86ab178f3455e52090e2",
+    "02c-A-B-A历版审核.jpg": "462be735456ddb453127925aae0dce56e44026fe93350535166d748cf9b57106",
+    "03a-改重前旧许可.jpg": "4181016bacfcf76e1ce1d9df2dcc7d62ad8424bcac5be3dbc31aa43ea5f0fd98",
+    "03b-改重后需重新申请.jpg": "2cb65a6eb18633db003ccca1c8f9f6e0b7a50f23b20ca73780b44875f3f8e041",
+    "04-拒绝后零试算.jpg": "b9c3da665c2af074f0db56d05d7bbd2a1c22897357868e52284d436f5980e909",
+    "05a-临时许可待确认.jpg": "eccf7469832f659bd204646bad41796ac24caaeee921faf3ea738d58ee545523",
+    "05b-超时零试算.jpg": "88f938f348ba9f80517598c52ce8a94244c21c8e22b2037a96c56f83491eca39",
+    "06a-新配置空库.jpg": "f9f6461b281048e86e8f18480781a5ae6977019a32b6a2023cf2a5fd8e25d09d",
+    "06b-原生选择器.jpg": "9a1575d0370a6b3a25e60c520039d7b0feef4fa183de2084a2655f96cbaf4e66",
+    "06c-刷新后空配置.jpg": "49f97f136efe9db329dd8811459bb46587f4f887ce52968bdb65fc9d0a5cfc50",
+    "freightpilot-098e0025.md": "41e699ca86d82790cae021b34c977ce4d35517c035d92e13ce331e76aaa5492e",
+    "freightpilot-backup-2026-12-05.json": "37ee50c1d3c88e2e34ca0d6ccd8fd1704d0c09d806d89f338ab72a2e7e2c4270",
+    "临时许可计时.json": "3b66421df6319deb484c33747ef96a93efdbc02e8a8c7a80ae9f42d9b3ddac2f"
+  }
+}

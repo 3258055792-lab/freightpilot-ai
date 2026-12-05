@@ -1,0 +1,21 @@
+{
+  "job_id": "82c5a8bf-c8a2-4328-b88d-04e79873880c",
+  "poll_interval_seconds": 0.5,
+  "transitions": [
+    {
+      "status": "running",
+      "detail": "本地模型正在读取客户询价",
+      "elapsed": 0.0
+    },
+    {
+      "status": "review",
+      "detail": "请核实本次商品分类与试算信息：\n商品名称：塑料收纳盒\n候选类别：普货一类（A5/B5）\n本次选用：普货一类\nExcel 来源：synthetic-demo.xlsx\n运输渠道：巴西海运双清包税\n总体积：3 CBM\n总重量：400 KG\n额外服务：熏蒸商检未选择；合页 0 件；卡脚 0 件。\n未选择的服务不代表其他附加费为零。\n\n仅批准本次分类使用和待审核试算，不审批运价。",
+      "elapsed": 6.24
+    },
+    {
+      "status": "not_calculated",
+      "detail": "本次未试算。等待操作员确认已超时，本次未执行试算。请核对原文后重新发起询价。",
+      "elapsed": 186.15
+    }
+  ]
+}
