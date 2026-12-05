@@ -1,0 +1,31 @@
+{
+ "bound": {
+  "volume": "",
+  "weight": "400",
+  "followup": "本次未试算。已从原文记录整票总毛重 400 KG、箱数 30 箱。请补充或确认整票总体积（CBM）。"
+ },
+ "filled": {
+  "volume": "3",
+  "weight": "400",
+  "followup": null
+ },
+ "net": {
+  "volume": "3",
+  "weight": "",
+  "followup": "本次未试算。已从原文记录整票总体积 3 CBM、箱数 30 箱。请补充或确认整票总毛重（含包装，KG）。"
+ },
+ "two_column": {
+  "country": {
+   "value": "巴西",
+   "lines": [
+    "País de destino\tBrasil"
+   ]
+  },
+  "mode": {
+   "value": "海运",
+   "lines": [
+    "Modal de transporte\tmarítimo"
+   ]
+  }
+ }
+}
