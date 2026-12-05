@@ -151,7 +151,14 @@ export function compare(f,rules){return CHANNELS.map(channel=>{
  });}
 export function newCase(name='新客户询价'){return{id:crypto.randomUUID(),name,created:new Date().toISOString(),version:1,text:'',fields:emptyFields(),evidence:{},classification:'候选分类',trial:'未生成',quote:'草稿',order:'未下单',exception:'无异常',approval:'未申请',logs:[],events:[],selected:'',locked:false};}
 export function log(c,action,actor,details=''){c.logs.push({at:new Date().toISOString(),action,actor,details,version:c.version});}
-export function edit(c,fields,actor){if(c.locked)throw Error('版本已锁定，请复制为新案例');const before=JSON.stringify(c.fields);c.fields={...fields};c.classification='候选分类';c.version++;log(c,'人工修改',actor,JSON.stringify({before:JSON.parse(before),after:fields}));}
+export function edit(c,fields,actor,action='人工修改',status){
+ if(c.locked)throw Error('版本已锁定，请复制为新案例');
+ const before=c.fields;
+ c.fields={...fields};
+ c.classification='候选分类';
+ c.version++;
+ log(c,action,actor,JSON.stringify({before,after:c.fields,status}));
+}
 export function confirmClassification(c,actor){if(c.locked||c.approval!=='未申请'||c.classification==='已确认')throw Error('流程不可重复');if(!['普货','敏感货','危险品'].includes(c.fields.category))throw Error('请先确认货物类别');c.classification='已确认';log(c,'分类确认',actor,c.fields.category);}
 export function requestApproval(c,rules,actor){if(c.locked||c.approval!=='未申请'||c.classification!=='已确认')throw Error('须先人工确认分类，且每版本仅允许一次审批');const row=compare(c.fields,rules).find(x=>x.channel===c.selected);if(!row||row.status!=='可直接计算')throw Error('所选渠道尚不能直接计算');c.snapshot=JSON.parse(JSON.stringify({fields:c.fields,row,version:c.version}));c.locked=true;c.approval='待审批';log(c,'申请试算审批',actor,'输入、规则、来源与版本已锁定');}
 export function decide(c,approved,actor){if(c.approval!=='待审批')throw Error('审批已处理或尚未申请');c.approval=approved?'已确认':'已拒绝';if(!approved){c.classification='已拒绝';c.trial='已停止';c.quote='已拒绝';c.order='已停止';log(c,'拒绝并终止',actor);return;}c.trial='已生成';c.quote='试算待核验';log(c,'批准并生成试算',actor);}
