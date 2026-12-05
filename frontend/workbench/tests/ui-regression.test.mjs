@@ -571,3 +571,32 @@ test('P2-1 approved states read as OK, the list shows a short workbook hash, det
  c.serverDraft.approval.state='REJECTED';
  assert.match(view('caseDetail()'),/分类状态<\/div><span class="badge bad">已拒绝/);
 });
+
+test('P2-1b switching only the rate table or transport mode still saves the backend draft',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ const sea='中国海运到巴西，塑料收纳盒30箱，总体积3CBM，总毛重400kg。';
+ c.text=sea;c.fields.country='巴西';
+ const values={product_name:c.fields.goods,volume_cbm:c.fields.volume,weight_kg:c.fields.weight,destination_country:'巴西'};
+ c.serverDraft={version:2,rate_source:'A',input:{...values,inquiry_text:sea,transport_mode:'海运'}};
+ nodes['#inquiry'].value=sea;nodes['#fields-form'].values={...c.fields};nodes['#draft-source']={value:'A'};
+ nodes['#draft-mode']={value:'海运',confirmedText:sea};
+ const saved=[];
+ context.fetch=async(url,options)=>{
+  const {action,body}=JSON.parse(options.body);
+  if(action==='save')saved.push([body.rate_source,body.input.transport_mode]);
+  const updated={version:c.serverDraft.version+1,rate_source:body.rate_source,input:{...c.serverDraft.input,...body.input}};
+  return {ok:true,json:async()=>updated};
+ };
+ const version=c.version,logs=c.logs.length;
+ await context.run('save-fields');
+ assert.deepEqual(saved,[]);assert.equal(c.version,version);assert.equal(c.logs.length,logs);
+ nodes['#draft-source'].value='B';
+ await context.run('save-fields');
+ assert.deepEqual(saved,[['B','海运']]);assert.equal(c.serverDraft.rate_source,'B');assert.equal(c.serverDraft.version,3);
+ assert.equal(c.version,version+1);assert.equal(c.logs.at(-1).action,'人工修改');
+ nodes['#draft-mode'].value='空运';
+ await context.run('save-fields');
+ assert.deepEqual(saved,[['B','海运'],['B','空运']]);assert.equal(c.version,version+2);
+ await context.run('save-fields');
+ assert.equal(saved.length,2);assert.equal(c.version,version+2);
+});
