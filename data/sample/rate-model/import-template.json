@@ -1,0 +1,113 @@
+{
+  "schema": "freightpilot.import-template/1",
+  "id": "SYN-TPL-1",
+  "name": "合成映射模板（P4-3，对应 prototype/tests/synthetic_workbook.py 生成的合成报价簿）",
+  "book_id": "SYN-IMPORT",
+  "zone_maps": [
+    {
+      "id": "SYN-US-ZONES",
+      "sheet": "邮编分区",
+      "country": "美国",
+      "rows": {"first": 2, "last": "blank"},
+      "columns": {"from": "A", "to": "B", "zone": "C"},
+      "pad": 5
+    }
+  ],
+  "charge_sets": [
+    {
+      "id": "SYN-FEES",
+      "name": "合成通用费项",
+      "sheet": "费项",
+      "rows": {"first": 2, "last": "blank"},
+      "columns": {"name": "A", "unit": "B", "amount": "C"},
+      "unit_map": {"%": "percent", "票": "shipment", "公斤": "kg"},
+      "currency": "CNY",
+      "percent_of": ["freight"]
+    }
+  ],
+  "blocks": [
+    {
+      "id": "EXP",
+      "type": "row_tiers",
+      "sheet": "纵向重量段",
+      "rows": {"first": 4, "last": 8},
+      "fill_down": ["A"],
+      "key": ["country"],
+      "columns": {"country": "A", "range": "B", "price": "C", "transit": "E"},
+      "bounds": "lower_exclusive",
+      "unit": "kg",
+      "currency": "CNY",
+      "freight": {"rounding": {"step": "0.5", "mode": "up"}},
+      "row_charges": [
+        {"id": "registration", "name": "挂号费", "kind": "fee", "currency": "CNY", "unit": "shipment", "column": "D"}
+      ],
+      "card": {
+        "mode": "express",
+        "categories": ["普货"],
+        "volumetric": {"divisor_cm3_per_kg": "6000"},
+        "validity": {"until": "2026-12-31"},
+        "charge_sets": ["SYN-FEES"]
+      }
+    },
+    {
+      "id": "EXP2",
+      "type": "row_tiers",
+      "sheet": "纵向重量段",
+      "rows": {"first": 12, "last": 13},
+      "fill_down": ["A"],
+      "key": ["country"],
+      "columns": {"country": "A", "range": "B", "price": "C", "transit": "E"},
+      "bounds": "lower_exclusive",
+      "unit": "kg",
+      "currency": "CNY",
+      "row_charges": [
+        {"id": "registration", "name": "挂号费", "kind": "fee", "currency": "CNY", "unit": "shipment", "column": "D"}
+      ],
+      "card": {"mode": "express", "categories": ["普货"], "validity": {"until": "2026-12-31"}}
+    },
+    {
+      "id": "AIR",
+      "type": "column_tiers",
+      "sheet": "横向重量档",
+      "rows": {"first": 3, "last": "blank"},
+      "header_row": 2,
+      "key": ["country", "category"],
+      "columns": {"country": "A", "category": "B", "transit": "F"},
+      "thresholds": [{"column": "C"}, {"column": "D"}, {"column": "E"}],
+      "bounds": "lower_inclusive",
+      "unit": "kg",
+      "currency": "CNY",
+      "freight": {"rounding": {"step": "1", "mode": "up"}},
+      "card": {"mode": "air", "volumetric": {"divisor_cm3_per_kg": "6000"}, "validity": {"until": "2027-03-31"}}
+    },
+    {
+      "id": "PARCEL",
+      "type": "first_additional",
+      "sheet": "首重续重",
+      "rows": {"first": 3, "last": "blank"},
+      "key": ["country"],
+      "columns": {"country": "A", "first": "B", "first_amount": "C", "step": "D", "step_amount": "E", "up_to": "F"},
+      "unit": "kg",
+      "currency": "CNY",
+      "card": {"mode": "express", "categories": ["普货"], "validity": {"until": "2027-01-31"}}
+    },
+    {
+      "id": "TRUCK",
+      "type": "zone_matrix",
+      "sheet": "分区矩阵",
+      "rows": {"first": 3, "last": 4},
+      "columns": {"range": "A"},
+      "zones": {"Z1": "B", "Z2": "C", "Z3": "D"},
+      "zone_map": "SYN-US-ZONES",
+      "price_mode": "amount",
+      "bounds": "lower_exclusive",
+      "beyond_row": 6,
+      "beyond_step": "1",
+      "unit": "kg",
+      "currency": "USD",
+      "freight": {"rounding": {"step": "1", "mode": "up"}},
+      "card": {"name": "合成卡派 美国分区", "mode": "truck", "destination": {"country": "美国"},
+               "categories": ["普货"], "validity": {"until": "2027-06-30"}}
+    }
+  ]
+}
