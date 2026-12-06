@@ -21,6 +21,19 @@ files.set('tracking.html', 'text/html');
 files.set('tracking.js', 'text/javascript');
 files.set('fx.html', 'text/html');
 files.set('fx.js', 'text/javascript');
+files.set('rates.html', 'text/html');
+files.set('rates.js', 'text/javascript');
+function rateStore(request,rateDb) {
+  // The local rate store answers one JSON request on stdin; real prices never leave this machine.
+  const args=[fileURLToPath(new URL('../rate_store.py',import.meta.url)),'api'];
+  if(rateDb)args.push('--db',rateDb);
+  return new Promise((resolve,reject)=>{
+    const child=execFile(draftPython,args,{timeout:30000,maxBuffer:64*1024*1024,env:{...process.env,PYTHONUTF8:'1'}},
+      (err,out)=>err?reject(Error('本机运价库暂不可用')):resolve(JSON.parse(out)));
+    child.stdin.on('error',()=>{});
+    child.stdin.end(JSON.stringify(request));
+  });
+}
 function snapshot(job) {
   const {id,status,detail}=job;
   return {id,status,detail};
@@ -62,13 +75,13 @@ async function processInquiry(job,prompt,jobs) {
   }
   finally {setTimeout(()=>jobs.delete(job.id),30*60*1000).unref();}
 }
-async function payload(req,origin) {
+async function payload(req,origin,limit=40000) {
   if(req.headers.origin!==origin || req.headers['content-type']!=='application/json') throw Error('请求来源无效');
   let size=0;const chunks=[];
-  for await (const chunk of req) {size+=chunk.length;if(size>40000)throw Error('询价过长');chunks.push(chunk);}
+  for await (const chunk of req) {size+=chunk.length;if(size>limit)throw Error('请求过长');chunks.push(chunk);}
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-async function handleRequest(req,res,{origin,trackingSource,jobs}) {
+async function handleRequest(req,res,{origin,trackingSource,jobs,rateDb}) {
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
@@ -88,6 +101,18 @@ async function handleRequest(req,res,{origin,trackingSource,jobs}) {
         res.off('close',cancelLookup);
       }
       return;
+    }
+    const rateBook=/^\/rate-books(?:\/(\d{1,9})(?:\/(reviews|quote))?)?$/.exec(path);
+    if(rateBook){
+      const [,number,action]=rateBook;
+      let request;
+      if(req.method==='GET' && !number && !action)request={op:'list'};
+      else if(req.method==='GET' && number && !action)request={op:'show',book:Number(number)};
+      else if(req.method==='POST' && number && action==='reviews')request={...await payload(req,origin,200000),op:'review',book:Number(number)};
+      else if(req.method==='POST' && number && action==='quote')request={...await payload(req,origin),op:'quote',book:Number(number)};
+      else return json(405,{error:'请求无效'});
+      const answer=await rateStore(request,rateDb);
+      return json(answer.http_status,answer.body);
     }
     if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));
     if(path==='/model-settings' && req.method==='POST')return json(200,saveSettings(await payload(req,origin)));
@@ -159,13 +184,13 @@ async function handleRequest(req,res,{origin,trackingSource,jobs}) {
   }catch(error){if(!res.destroyed)json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}
 }
 
-export function startWorkbench({trackingSource, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
+export function startWorkbench({trackingSource, rateDb, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
   if (trackingSource != null && typeof trackingSource.searchByBill !== 'function') {
     throw TypeError('箱货跟踪来源配置无效。');
   }
   const jobs=new Map();
   let origin;
-  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,jobs}));
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,jobs,rateDb}));
   return server.listen(port,'127.0.0.1',()=>{
     origin='http://127.0.0.1:'+server.address().port;
   });
