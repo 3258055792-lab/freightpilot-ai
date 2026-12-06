@@ -1,10 +1,11 @@
-# Excel 报价导入（P4-3）
+# Excel 报价导入（P4-3、P4-3b）
 
-按[阶段 4 试点计划](phase4-pilot-plan-2026-12-06.md)的 P4-3，由 Claude（Opus 5.5）实现。导入器把公司的 Excel 报价表转成[标准运价模型](rate-model.md)的运价簿，供试算使用。
+按[阶段 4 试点计划](phase4-pilot-plan-2026-12-06.md)的 P4-3，由 Claude（Opus 5.5）实现；P4-3b 补上了 6 张真实表试导入时发现的 5 个缺口。导入器把公司的 Excel 报价表（`.xlsx`，以及旧版 `.xls`）转成[标准运价模型](rate-model.md)的运价簿，供试算使用。
 
 - 代码：[`prototype/import_rates.py`](../prototype/import_rates.py)
 - 合成映射模板：[`data/sample/rate-model/import-template.json`](../data/sample/rate-model/import-template.json)
-- 合成报价簿生成器：[`prototype/tests/synthetic_workbook.py`](../prototype/tests/synthetic_workbook.py)。数值全部虚构，但仿照了真实表格的麻烦之处：标题行、跨两行的表头、合并单元格、表下备注、页中重新起表、隐藏的工作表、存成文字的数字、空的档位格。
+- 合成报价簿生成器：[`prototype/tests/synthetic_workbook.py`](../prototype/tests/synthetic_workbook.py)。数值全部虚构，但仿照了真实表格的麻烦之处：标题行、跨两行的表头、合并单元格、表下备注、页中重新起表、隐藏的工作表、存成文字的数字、空的档位格；P4-3b 又加了按重量段收的处理费、写着「单询」「拒运」的格子、写在表头里的首重续重，以及用小数逗号、千位点和「a」分隔档位的巴西分区表。
+- 合成 `.xls` 样本：[`data/sample/rate-model/synthetic-quotes.xls`](../data/sample/rate-model/synthetic-quotes.xls)，由 [`prototype/tests/synthetic_xls.py`](../prototype/tests/synthetic_xls.py) 生成（需另装 xlwt，只在重建样本时用）
 - 测试：[`prototype/tests/test_import_rates.py`](../prototype/tests/test_import_rates.py)
 
 ## 流程
@@ -51,6 +52,11 @@ python prototype/rate_model.py 运价簿.json --card EXP-德国 --shipment '{"de
 | `unit`、`currency` | 运费的计费单位和币种，由人确认 |
 | `freight` | 运费的其他设置：`rounding`、`minimum`、`maximum`、`min_quantity` |
 | `row_charges` | 每行都带的费用列，例如挂号费。同一张卡的各行必须相同，否则列为问题 |
+| `tier_charges` | 只用于 `row_tiers`：随档位变化的费用列，例如每个重量段一个处理费。每项写 `id`、`name`、`column`，`mode` 为 `amount`（这一档每票一口价，默认）或 `rate`。档位、边界、计费单位和进位规则都跟运费一致 |
+| `special_values` | 价格格里约定的文字及其含义，例如 `{"单询": "manual", "拒运": "refused", "不承运": "refused"}`。`manual` 表示人工核定，`refused` 表示不承运。格子里含这些词时，这一档留空（试算时不出金额），并列进导入报告的 `special`；一整行或一整张卡都是这些词，就不生成运价卡。模板没登记的文字仍列为问题 |
+| `number_format` | 数字写法，`{"decimal": ",", "thousands": "."}` 表示「1.250,50」这种写法。两个都要写，且不能相同。千位分组必须正好三位，「1.00,5」会列为问题；按逗号小数的模板读到「12.40」也会列为问题，不会悄悄当成 1240 |
+| `range_separators`、`range_units`、`open_markers` | 在默认写法之外，再登记档位区间的分隔词（如 `["a"]`，读「0,5 a 1」）、单位文字和「以上」类词 |
+| `constants` | 只用于 `first_additional`：不在每行出现、全表共用的数字。写 `{"value": "0.5"}`，或写 `{"cell": "B2"}` 从固定格读；加 `"from_text": true` 时从「首重 0.5KG」这样的文字里取数，文字里必须正好一个数字，否则列为问题 |
 | `card` | 写进每张卡的固定内容：运输方式、货类、有效期、体积重、引用的费项组，以及人工录入的条款（脚注、人工核定条款、税费） |
 
 可以从列读取的文字字段：`country`（目的国）、`category`（货类）、`channel`（渠道）、`transit`（时效）、`city`（城市）。
@@ -59,7 +65,7 @@ python prototype/rate_model.py 运价簿.json --card EXP-德国 --shipment '{"de
 | --- | --- | --- |
 | `row_tiers` | ① 纵向重量段 | 每行一个档位；关键列相同的连续几行组成一张卡。档位写在一格里用 `range`（如「5-20」「5~20kg」「45kg+」「100以上」），分两格用 `from` 和 `to`；价格列用 `price`。`price_mode` 为 `rate`（单价，默认）或 `amount`（整档一口价） |
 | `column_tiers` | ② 横向重量档、③ 体积档 | 每行一张卡，每列一个档位起点，档位一直延伸到下一列的起点。起点可以在 `thresholds` 里写明 `from`，或者从 `header_row` 表头格里取第一个数字（导入报告会列出取到的值，供人核对）。空格就是空档，试算时这一档不出金额。`columns.minimum` 可以读最低收费 |
-| `first_additional` | ④ 首重续重 | 每行一张卡：`first`、`first_amount`、`step`、`step_amount`，可选 `up_to` |
+| `first_additional` | ④ 首重续重 | 每行一张卡：`first`、`first_amount`、`step`、`step_amount`，可选 `up_to`。全表共用的首重、续重步长写在 `constants` 里 |
 | `zone_matrix` | ⑤ 分区矩阵 | 整块是一张卡：每行一个档位，`zones` 写明分区 → 列。`beyond_row` 和 `beyond_step` 读超出末档后的每步加价 |
 
 ### 邮编分区表 zone_maps
@@ -74,7 +80,8 @@ python prototype/rate_model.py 运价簿.json --card EXP-德国 --shipment '{"de
 
 导入器只按模板读，不做推断。下列情况都会逐格列入报告，有任何一条就不写出运价簿：
 
-- 价格格里混有文字，例如「52元」；
+- 价格格里混有文字，例如「52元」，或模板 `special_values` 没登记的词，例如「待定」；
+- 数字写法和模板的 `number_format` 不符；
 - 公式没有缓存值（文件由程序生成或没在 Excel 里保存过），请在 Excel 中打开并保存后再导入；
 - 档位区间读不出来，例如「十到三十」；
 - 应有数字的格子是空的；
@@ -84,7 +91,9 @@ python prototype/rate_model.py 运价簿.json --card EXP-德国 --shipment '{"de
 - 邮编区间不完整或起止不对；
 - 单位文字不在 `unit_map` 里。
 
-模板本身写错（工作表名不存在、缺档位边界、`key` 用了没指定列的字段等）会直接报错，不开始导入。
+模板本身写错（工作表名不存在、缺档位边界、`key` 用了没指定列的字段、`number_format` 只写了一半、`special_values` 的含义不是 manual 或 refused 等）会直接报错，不开始导入。
+
+登记过的「单询」「拒运」不算问题，但会逐格列进导入报告的 `special`（工作表、单元格、原文、人工核定还是不承运），供人核对哪些线路、哪些档位要人工报价。
 
 导入成功后，程序再用运价模型校验一遍，校验不通过同样不写出。
 
@@ -93,9 +102,12 @@ python prototype/rate_model.py 运价簿.json --card EXP-德国 --shipment '{"de
 - **不自动生成模板。** 模板由人写、由人确认。以后可以让本地模型根据表头提出模板草稿，但仍要人确认后才能用。
 - **不读脚注和备注里的规则。** 脚注、备注、税费和人工核定条款写在模板的 `card.charges` 里，`source.note` 注明出处。
 - **不处理 PDF。** PDF 报价在 P4-4 处理。
+- **`.xls` 不重算公式。** 旧版 `.xls` 文件本身存着公式的结果，导入器读这个结果；`.xlsx` 里没有缓存值的公式仍列为问题。
 - **不改原文件。** 原文件只读，运价簿里记录原文件名和 SHA-256。
 
 ## 下一步
 
-- **sukiyaki-Codex 在 Mac 上试导入（需所有者回「执行」）：** 每类版式挑 1 张真实表写模板并导入，回报能不能导入、问题出在哪一类。不发单价、渠道名、客户名，也不发工作表名和模板内容。
+- **sukiyaki-Codex 用 P4-3b 重试同样 6 张真实表（需所有者回「执行」）：** 回报每张能否整表导入、还剩哪类问题。
+
+- 回报只发结构和数量：不发单价、渠道名、客户名，也不发工作表名和模板内容。
 - **P4-5：** 工作台接入运价簿：上传、看导入报告、逐卡确认，再用已确认的卡试算。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Excel rate import (P4-3): read a quote workbook through a mapping template into a rate book.
+"""Excel rate import (P4-3, P4-3b): read a .xlsx or .xls quote workbook through a mapping template into a rate book.
 
 A person writes and confirms one mapping template per sheet layout: which
 sheet, which rows and columns, the tier bounds, currencies and units. The
@@ -9,7 +9,7 @@ remain. Every number keeps the cell it came from. Imported cards are always
 pending; `confirm` marks cards as checked by a named person.
 
 Usage:
-  python prototype/import_rates.py import QUOTES.xlsx TEMPLATE.json -o BOOK.json [--report REPORT.json]
+  python prototype/import_rates.py import QUOTES.xlsx|QUOTES.xls TEMPLATE.json -o BOOK.json [--report REPORT.json]
   python prototype/import_rates.py confirm BOOK.json --card ID [--card ID ...] --by NAME [--at YYYY-MM-DD]
 
 See docs/rate-import.md.
@@ -31,19 +31,26 @@ import rate_model
 
 TEMPLATE_SCHEMA = 'freightpilot.import-template/1'
 BLOCK_TYPES = {'row_tiers', 'column_tiers', 'first_additional', 'zone_matrix'}
-NUMBER = re.compile(r'^[+-]?(\d+(\.\d*)?|\.\d+)$')
-RANGE = re.compile(r'^\s*(\d+(?:\.\d+)?)\s*(?:kg|KG|公斤|m3|m³|CBM|cbm|方)?\s*(?:-|~|～|–|—|至|到)\s*'
-                   r'(\d+(?:\.\d+)?)\s*(?:kg|KG|公斤|m3|m³|CBM|cbm|方)?\s*$')
-OPEN_RANGE = re.compile(r'^\s*(?:>|＞|≥|>=)?\s*(\d+(?:\.\d+)?)\s*(?:kg|KG|公斤|m3|m³|CBM|cbm|方)?\s*(?:\+|＋|以上|及以上)\s*$')
-HEADER_NUMBER = re.compile(r'(\d+(?:\.\d+)?)')
+DEFAULT_FORMAT = {'decimal': '.', 'thousands': ','}
+DEFAULT_SEPARATORS = ['-', '~', '～', '–', '—', '至', '到']
+DEFAULT_UNITS = ['kg', 'KG', 'Kg', '公斤', 'm3', 'm³', 'CBM', 'cbm', '方']
+DEFAULT_OPEN = ['+', '＋', '以上', '及以上']
+SPECIAL_OUTCOMES = {'manual': '人工核定', 'refused': '不承运'}
 
 
 class TemplateError(ValueError):
     """The mapping template itself is wrong."""
 
 
+class Special:
+    """A price cell holding an agreed word such as 单询 or 拒运 instead of a number."""
+
+    def __init__(self, outcome, text):
+        self.outcome, self.text = outcome, text
+
+
 class Sheet:
-    """One worksheet read twice: cached values, and raw cells to spot formulas."""
+    """One .xlsx worksheet read twice: cached values, and raw cells to spot formulas."""
 
     def __init__(self, values, formulas, name):
         self.values, self.formulas, self.name = values, formulas, name
@@ -56,25 +63,89 @@ class Sheet:
         return isinstance(formula, str) and formula.startswith('=') and self.raw(column, row) is None
 
 
+class XlsSheet:
+    """One legacy .xls worksheet through xlrd. .xls files always store formula results."""
+
+    def __init__(self, sheet, name):
+        self.sheet, self.name = sheet, name
+
+    def raw(self, column, row):
+        r, c = row - 1, column_index_from_string(column) - 1
+        if r >= self.sheet.nrows or c >= self.sheet.ncols:
+            return None
+        cell = self.sheet.cell(r, c)
+        if cell.ctype == 5:  # xlrd.XL_CELL_ERROR
+            return '#错误值'
+        if cell.value == '' or cell.ctype == 0:
+            return None
+        return cell.value
+
+    def is_formula_without_value(self, column, row):
+        return False
+
+
+def number_pattern(fmt):
+    dec, th = re.escape(fmt['decimal']), re.escape(fmt['thousands'])
+    return rf'(?:\d{{1,3}}(?:{th}\d{{3}})+|\d+)(?:{dec}\d+)?|{dec}\d+'
+
+
+def normalize(text, fmt):
+    """Exact decimal text under the template's number format, or None when the writing is ambiguous."""
+    text = text.strip().replace('，', ',')
+    if not re.fullmatch(number_pattern(fmt), text):
+        return None
+    return text.replace(fmt['thousands'], '').replace(fmt['decimal'], '.')
+
+
 class Reader:
     def __init__(self, path):
         self.path = Path(path)
         data = self.path.read_bytes()
         self.sha256 = hashlib.sha256(data).hexdigest()
-        self.values = load_workbook(self.path, data_only=True, read_only=False)
-        self.formulas = load_workbook(self.path, data_only=False, read_only=False)
+        self.legacy = self.path.suffix.lower() == '.xls'
+        if self.legacy:
+            import xlrd  # only needed for legacy .xls files
+            self.book = xlrd.open_workbook(file_contents=data)
+            self.sheetnames = self.book.sheet_names()
+        else:
+            self.values = load_workbook(self.path, data_only=True, read_only=False)
+            self.formulas = load_workbook(self.path, data_only=False, read_only=False)
+            self.sheetnames = self.values.sheetnames
         self.issues = []
+        self.special = []
         self.sheets = {}
+        self.use({})
+
+    def use(self, block):
+        """Number format, band writing and agreed words of the block being read."""
+        self.fmt = {**DEFAULT_FORMAT, **(block.get('number_format') or {})}
+        if self.fmt['decimal'] == self.fmt['thousands']:
+            raise TemplateError(f'{block.get("id")}: number_format 的小数点和千位分隔符不能相同')
+        self.specials = block.get('special_values') or {}
+        number = number_pattern(self.fmt)
+        units = '|'.join(re.escape(u) for u in DEFAULT_UNITS + list(block.get('range_units') or []))
+        seps = '|'.join(re.escape(s) for s in DEFAULT_SEPARATORS + list(block.get('range_separators') or []))
+        opens = '|'.join(re.escape(s) for s in DEFAULT_OPEN + list(block.get('open_markers') or []))
+        self.range_re = re.compile(rf'^\s*({number})\s*(?:{units})?\s*(?:{seps})\s*({number})\s*(?:{units})?\s*$', re.I)
+        self.open_re = re.compile(rf'^\s*(?:>|＞|≥|>=)?\s*({number})\s*(?:{units})?\s*(?:{opens})\s*$', re.I)
+        self.header_re = re.compile(number)
 
     def sheet(self, name):
         if name not in self.sheets:
-            if name not in self.values.sheetnames:
-                raise TemplateError(f'工作簿里没有工作表 {name!r}；现有：{"、".join(self.values.sheetnames)}')
-            self.sheets[name] = Sheet(self.values[name], self.formulas[name], name)
+            if name not in self.sheetnames:
+                raise TemplateError(f'工作簿里没有工作表 {name!r}；现有：{"、".join(self.sheetnames)}')
+            if self.legacy:
+                self.sheets[name] = XlsSheet(self.book.sheet_by_name(name), name)
+            else:
+                self.sheets[name] = Sheet(self.values[name], self.formulas[name], name)
         return self.sheets[name]
 
     def issue(self, sheet, cell, message):
         self.issues.append({'sheet': sheet.name, 'cell': cell, 'problem': message})
+
+    def note_special(self, sheet, cell, special, what=''):
+        self.special.append({'sheet': sheet.name, 'cell': cell, 'outcome': SPECIAL_OUTCOMES[special.outcome],
+                             'text': special.text, **({'what': what} if what else {})})
 
     def text(self, sheet, column, row):
         value = sheet.raw(column, row)
@@ -84,8 +155,14 @@ class Reader:
             value = int(value)
         return str(value).strip() or None
 
-    def number(self, sheet, column, row, required=True):
-        """Exact decimal string from a cell, or None with an issue recorded."""
+    def special_of(self, text):
+        for word, outcome in self.specials.items():
+            if word in text:
+                return Special(outcome, text)
+        return None
+
+    def number(self, sheet, column, row, required=True, allow_special=False):
+        """Exact decimal string from a cell; a Special for agreed words; or None with an issue recorded."""
         cell = f'{column}{row}'
         if sheet.is_formula_without_value(column, row):
             self.issue(sheet, cell, '公式没有缓存值：请在 Excel 中打开并保存后再导入')
@@ -103,9 +180,13 @@ class Reader:
             if isinstance(value, float) and ('e' in text or 'E' in text):
                 text = format(Decimal(text), 'f')
         else:
-            text = value.strip().replace(',', '').replace('，', '')
-            if not NUMBER.match(text):
-                self.issue(sheet, cell, f'不是纯数字：{value!r}。文字说明请写成人工核定条款，或在模板里改用其他列')
+            special = self.special_of(value) if allow_special else None
+            if special:
+                return special
+            text = normalize(value, self.fmt)
+            if text is None:
+                self.issue(sheet, cell, f'不是按模板数字写法（小数点 {self.fmt["decimal"]!r}、千位 {self.fmt["thousands"]!r}）'
+                                        f'写的纯数字：{value!r}。文字说明请写成人工核定条款，或在模板的 special_values 里登记')
                 return None
         try:
             parsed = Decimal(text)
@@ -118,19 +199,36 @@ class Reader:
         return format(parsed.normalize(), 'f') if parsed == parsed.to_integral() else format(parsed, 'f')
 
     def range(self, sheet, column, row):
-        """(from, to) from a cell like "5-20kg" or "45kg+"; to is None for an open band."""
+        """(from, to) from a cell like "5-20kg", "0,5 a 1" or "45kg+"; to is None for an open band."""
         text = self.text(sheet, column, row)
         if text is None:
             self.issue(sheet, f'{column}{row}', '应有档位区间，但格子是空的')
             return None
-        match = RANGE.match(text)
+        match = self.range_re.match(text)
         if match:
-            return match.group(1), match.group(2)
-        match = OPEN_RANGE.match(text)
+            return normalize(match.group(1), self.fmt), normalize(match.group(2), self.fmt)
+        match = self.open_re.match(text)
         if match:
-            return match.group(1), None
-        self.issue(sheet, f'{column}{row}', f'读不出档位区间：{text!r}。支持「5-20」「5~20kg」「45kg+」「100以上」')
+            return normalize(match.group(1), self.fmt), None
+        self.issue(sheet, f'{column}{row}', f'读不出档位区间：{text!r}。支持「5-20」「5~20kg」「45kg+」「100以上」，'
+                                            '其他分隔符可在模板 range_separators 里登记')
         return None
+
+    def constant(self, spec, where):
+        """A number the template fixes: typed in the template, or read from one cell (optionally inside text)."""
+        if 'value' in spec:
+            return str(spec['value'])
+        sheet = self.sheet(spec.get('sheet') or where.name)
+        cell = spec['cell']
+        column, row = re.fullmatch(r'([A-Z]+)(\d+)', cell).groups()
+        if not spec.get('from_text'):
+            return self.number(sheet, column, int(row))
+        text = self.text(sheet, column, int(row)) or ''
+        found = self.header_re.findall(text)
+        if len(found) != 1:
+            self.issue(sheet, cell, f'这一格应该正好含一个数字，实际：{text!r}')
+            return None
+        return format(Decimal(normalize(found[0], self.fmt)).normalize(), 'f')
 
 
 def row_numbers(reader, sheet, rows, key_column):
@@ -260,9 +358,10 @@ def import_row_tiers(reader, block, sheet):
     if groups is None:
         reader.issue(sheet, f'{key_col}{rows[0]}', f'关键列的值 {"/".join(duplicate)} 不连续出现，分不清是不是同一张卡')
         return []
+    extra = {spec['column']: spec for spec in block.get('tier_charges') or []}
     cards = []
     for key, group in groups:
-        tiers = []
+        tiers, per_band, specials = [], {column: [] for column in extra}, 0
         for row in group:
             if 'range' in cols:
                 band = reader.range(sheet, cols['range'], row)
@@ -272,21 +371,52 @@ def import_row_tiers(reader, block, sheet):
             else:
                 low = reader.number(sheet, cols['from'], row)
                 high = reader.number(sheet, cols['to'], row, required=False) if cols.get('to') else None
-            value = reader.number(sheet, cols['price'], row)
+            value = reader.number(sheet, cols['price'], row, allow_special=True)
+            if isinstance(value, Special):
+                reader.note_special(sheet, f'{cols["price"]}{row}', value, '这一档运费')
+                specials += 1
+                continue  # a gap: the model refuses this band, a person quotes it
             if low is None or value is None:
                 continue
             tiers.append({'from': low, 'to': high, block.get('price_mode', 'rate'): value,
                           'source': source(sheet, f'{cols["price"]}{row}')})
+            for column, spec in extra.items():
+                fee = reader.number(sheet, column, row, required=spec.get('required', True), allow_special=True)
+                if isinstance(fee, Special):
+                    reader.note_special(sheet, f'{column}{row}', fee, f'这一档{spec["name"]}')
+                elif fee is not None:
+                    per_band[column].append({'from': low, 'to': high, spec.get('mode', 'amount'): fee,
+                                             'source': source(sheet, f'{column}{row}')})
+        if not tiers and specials:
+            continue  # every band is 单询/拒运: listed under special, no card
         pricing = {'type': 'tiers', 'bounds': block['bounds'], 'tiers': tiers}
         first, last = first_last(cols.values())
         src = source(sheet, cells=f'{first}{group[0]}:{last}{group[-1]}')
-        card = card_from(block, list(key), row_charges(reader, sheet, block, group),
-                         freight_charge(block, pricing, src), group[0], group[-1], sheet)
+        freight = freight_charge(block, pricing, src)
+        charges = row_charges(reader, sheet, block, group)
+        for column, spec in extra.items():
+            if per_band[column]:
+                charges.append(tier_charge(block, spec, freight, per_band[column],
+                                           source(sheet, cells=f'{column}{group[0]}:{column}{group[-1]}')))
+        card = card_from(block, list(key), charges, freight, group[0], group[-1], sheet)
         transit = table[group[0]].get('transit')
         if transit:
             card['transit'] = {'text': transit}
         cards.append(card)
     return cards
+
+
+def tier_charge(block, spec, freight, tiers, src):
+    """A fee that changes with the freight band, e.g. a handling fee per weight band."""
+    charge = {k: v for k, v in spec.items() if k not in {'column', 'required', 'mode'}}
+    charge.setdefault('kind', 'fee')
+    charge.setdefault('currency', block['currency'])
+    charge['unit'] = block['unit']
+    charge['pricing'] = {'type': 'tiers', 'bounds': block['bounds'], 'tiers': tiers}
+    charge['source'] = src
+    if 'rounding' in freight and 'rounding' not in charge:
+        charge['rounding'] = freight['rounding']
+    return charge
 
 
 def thresholds(reader, block, sheet):
@@ -297,11 +427,11 @@ def thresholds(reader, block, sheet):
             low = str(spec['from'])
         else:
             text = reader.text(sheet, spec['column'], block['header_row'])
-            match = HEADER_NUMBER.search(text or '')
+            match = reader.header_re.search(text or '')
             if not match:
                 reader.issue(sheet, f'{spec["column"]}{block["header_row"]}', f'表头读不出档位起点：{text!r}，请在模板里写明 from')
                 continue
-            low = match.group(1)
+            low = normalize(match.group(0), reader.fmt)
         result.append((spec['column'], low))
     lows = [Decimal(low) for _, low in result]
     if lows != sorted(lows) or len(set(lows)) != len(lows):
@@ -318,14 +448,20 @@ def import_column_tiers(reader, block, sheet):
     bands = thresholds(reader, block, sheet)
     cards = []
     for row in rows:
-        tiers = []
+        tiers, specials = [], 0
         for i, (column, low) in enumerate(bands):
             high = bands[i + 1][1] if i + 1 < len(bands) else block.get('last_to')
-            value = reader.number(sheet, column, row, required=False)
+            value = reader.number(sheet, column, row, required=False, allow_special=True)
+            if isinstance(value, Special):
+                reader.note_special(sheet, f'{column}{row}', value, '这一档运费')
+                specials += 1
+                continue
             if value is None:
                 continue  # an empty cell is a gap: the model then refuses that band, it is never priced
             tiers.append({'from': low, 'to': high, block.get('price_mode', 'rate'): value,
                           'source': source(sheet, f'{column}{row}')})
+        if not tiers and specials:
+            continue  # the whole row is 单询/拒运: listed under special, no card
         if not tiers:
             reader.issue(sheet, f'{bands[0][0] if bands else "?"}{row}', '这一行没有任何档位价格')
             continue
@@ -349,14 +485,25 @@ def import_first_additional(reader, block, sheet):
     rows = row_numbers(reader, sheet, block['rows'], cols[block['key'][0]])
     table = column_values(reader, sheet, block, rows)
     cards = []
+    fixed = {k: reader.constant(spec, sheet) for k, spec in (block.get('constants') or {}).items()}
     for row in rows:
-        values = {k: reader.number(sheet, cols[k], row) for k in ('first', 'first_amount', 'step', 'step_amount')}
-        if cols.get('up_to'):
+        values, special = dict(fixed), None
+        for k in ('first', 'first_amount', 'step', 'step_amount'):
+            if k in fixed:
+                continue
+            value = reader.number(sheet, cols[k], row, allow_special=True)
+            if isinstance(value, Special):
+                reader.note_special(sheet, f'{cols[k]}{row}', value, '首重续重价')
+                special = value
+            values[k] = value
+        if special:
+            continue  # 单询/拒运 for this destination: listed under special, no card
+        if cols.get('up_to') and 'up_to' not in fixed:
             values['up_to'] = reader.number(sheet, cols['up_to'], row, required=False)
-        if any(values[k] is None for k in ('first', 'first_amount', 'step', 'step_amount')):
+        if any(values.get(k) is None for k in ('first', 'first_amount', 'step', 'step_amount')):
             continue
         pricing = {'type': 'first_additional', **{k: v for k, v in values.items() if v is not None}}
-        first, last = first_last(cols[k] for k in ('first', 'first_amount', 'step', 'step_amount'))
+        first, last = first_last(cols[k] for k in ('first', 'first_amount', 'step', 'step_amount') if k in cols)
         freight = freight_charge(block, pricing, source(sheet, cells=f'{first}{row}:{last}{row}'))
         key = [table[row].get(field) or '' for field in block['key']]
         card = card_from(block, key, row_charges(reader, sheet, block, [row]), freight, row, row, sheet)
@@ -382,8 +529,10 @@ def import_zone_matrix(reader, block, sheet):
             high = reader.number(sheet, cols['to'], row, required=False) if cols.get('to') else None
         values = {}
         for zone, column in block['zones'].items():
-            value = reader.number(sheet, column, row, required=False)
-            if value is not None:
+            value = reader.number(sheet, column, row, required=False, allow_special=True)
+            if isinstance(value, Special):
+                reader.note_special(sheet, f'{column}{row}', value, f'{zone} 区这一档')
+            elif value is not None:
                 values[zone] = value
         if low is None or not values:
             continue
@@ -406,6 +555,7 @@ def import_zone_matrix(reader, block, sheet):
 
 
 def import_zone_map(reader, spec):
+    reader.use(spec)
     sheet = reader.sheet(spec['sheet'])
     cols = spec['columns']
     rows = row_numbers(reader, sheet, spec['rows'], cols['from'])
@@ -429,6 +579,7 @@ def import_zone_map(reader, spec):
 
 def import_fee_rows(reader, spec):
     """⑥ one fee per row: name, amount, and a unit text the template maps to a model unit."""
+    reader.use(spec)
     sheet = reader.sheet(spec['sheet'])
     cols = spec['columns']
     rows = row_numbers(reader, sheet, spec['rows'], cols['name'])
@@ -485,6 +636,34 @@ def check_template(template):
         for field in block.get('key') or []:
             if field not in (block.get('columns') or {}):
                 problems.append(f'{where}.key: {field} 没有在 columns 里指定列')
+        for word, outcome in (block.get('special_values') or {}).items():
+            if outcome not in SPECIAL_OUTCOMES or not str(word).strip():
+                problems.append(f'{where}.special_values.{word}: 应为 {sorted(SPECIAL_OUTCOMES)} 之一')
+        fmt = block.get('number_format')
+        if fmt is not None and (not isinstance(fmt, dict) or set(fmt) != {'decimal', 'thousands'}
+                                or any(v not in {'.', ',', ' ', "'"} for v in fmt.values())
+                                or fmt['decimal'] == fmt['thousands']):
+            problems.append(f'{where}.number_format: decimal 和 thousands 都要写，取值为 "." "," " " "\'"，两者不能相同')
+        if block.get('tier_charges') and block['type'] != 'row_tiers':
+            problems.append(f'{where}.tier_charges: 只用于 row_tiers')
+        for spec in block.get('tier_charges') or []:
+            if not spec.get('column') or not spec.get('id') or not spec.get('name'):
+                problems.append(f'{where}.tier_charges: 每项要写 id、name、column')
+            if spec.get('mode', 'amount') not in {'amount', 'rate'}:
+                problems.append(f'{where}.tier_charges.{spec.get("id")}.mode: 应为 amount 或 rate')
+        if block.get('constants') and block['type'] != 'first_additional':
+            problems.append(f'{where}.constants: 只用于 first_additional')
+        for field, spec in (block.get('constants') or {}).items():
+            if field not in {'first', 'first_amount', 'step', 'step_amount', 'up_to'}:
+                problems.append(f'{where}.constants.{field}: 不是首重续重的字段')
+            elif not isinstance(spec, dict) or ('value' in spec) == ('cell' in spec):
+                problems.append(f'{where}.constants.{field}: 写 value，或写 cell（可加 from_text）')
+            elif 'cell' in spec and not re.fullmatch(r'[A-Z]+\d+', str(spec['cell'])):
+                problems.append(f'{where}.constants.{field}.cell: 应为单元格地址，如 B2')
+        if block['type'] == 'first_additional':
+            for field in ('first', 'first_amount', 'step', 'step_amount'):
+                if field not in (block.get('columns') or {}) and field not in (block.get('constants') or {}):
+                    problems.append(f'{where}: {field} 要么在 columns 里指定列，要么写在 constants 里')
     if not template.get('blocks'):
         problems.append('blocks: 至少一个区块')
     if problems:
@@ -498,7 +677,7 @@ def import_workbook(xlsx, template):
     book = {
         'schema': rate_model.SCHEMA,
         'book': {'id': template.get('book_id', template.get('id', 'BOOK')), 'name': template.get('name', ''),
-                 'source': {'file': reader.path.name, 'sha256': reader.sha256, 'kind': 'xlsx'},
+                 'source': {'file': reader.path.name, 'sha256': reader.sha256, 'kind': 'xls' if reader.legacy else 'xlsx'},
                  'template': template.get('id'),
                  'imported_at': dt.date.today().isoformat()},
         'zone_maps': [import_zone_map(reader, spec) for spec in template.get('zone_maps') or []],
@@ -506,6 +685,7 @@ def import_workbook(xlsx, template):
         'cards': [],
     }
     for block in template['blocks']:
+        reader.use(block)
         book['cards'] += IMPORTERS[block['type']](reader, block, reader.sheet(block['sheet']))
     if not book['zone_maps']:
         del book['zone_maps']
@@ -518,6 +698,7 @@ def import_workbook(xlsx, template):
         'template': template.get('id'),
         'cards': [{'id': c['id'], 'name': c['name'], **c['import'],
                    'tiers': len((c['charges'][0]['pricing'].get('tiers') or [])) or None} for c in book['cards']],
+        'special': reader.special,
         'issues': reader.issues,
         'model_problems': problems,
         'ok': not reader.issues and not problems,
