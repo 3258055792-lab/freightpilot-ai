@@ -64,7 +64,7 @@ python prototype/rate_model.py 运价簿.json --card EXP-德国 --shipment '{"de
 | `type` | 对应版式 | 读法 |
 | --- | --- | --- |
 | `row_tiers` | ① 纵向重量段 | 每行一个档位；关键列相同的连续几行组成一张卡。档位写在一格里用 `range`（如「5-20」「5~20kg」「45kg+」「100以上」），分两格用 `from` 和 `to`；价格列用 `price`。`price_mode` 为 `rate`（单价，默认）或 `amount`（整档一口价） |
-| `column_tiers` | ② 横向重量档、③ 体积档 | 每行一张卡，每列一个档位起点，档位一直延伸到下一列的起点。起点可以在 `thresholds` 里写明 `from`，或者从 `header_row` 表头格里取第一个数字（导入报告会列出取到的值，供人核对）。空格就是空档，试算时这一档不出金额。`columns.minimum` 可以读最低收费 |
+| `column_tiers` | ② 横向重量档、③ 体积档 | 每行一张卡，每列一个档位起点，档位一直延伸到下一列的起点。起点可以在 `thresholds` 里写明 `from`，或者从 `header_row` 表头格里取第一个数字（导入报告会列出取到的值，供人核对）。空格就是空档，试算时这一档不出金额。一整行的价格格都是空的，就不生成这张卡，也不算问题，而是列进导入报告的 `unpriced_rows`（工作表、单元格、关键列的值，注明「整行无价，待人工核实」）；导入器不猜空价的含义。`columns.minimum` 可以读最低收费 |
 | `first_additional` | ④ 首重续重 | 每行一张卡：`first`、`first_amount`、`step`、`step_amount`，可选 `up_to`。全表共用的首重、续重步长写在 `constants` 里 |
 | `zone_matrix` | ⑤ 分区矩阵 | 整块是一张卡：每行一个档位，`zones` 写明分区 → 列。`beyond_row` 和 `beyond_step` 读超出末档后的每步加价 |
 
