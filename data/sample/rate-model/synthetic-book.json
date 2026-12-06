@@ -2,7 +2,7 @@
   "schema": "freightpilot.rate-book/1",
   "book": {
     "id": "SYN-BOOK-1",
-    "name": "合成报价簿（P4-2 六类版式样本）",
+    "name": "合成报价簿（P4-2 六类版式及 P4-2b 补充规则样本）",
     "notice": "全部为合成数据，结构仿照 P4-1 盘点出的 6 类版式，数值是虚构的，不是真实运价。",
     "source": {
       "file": "synthetic-rate-book.xlsx",
@@ -16,11 +16,26 @@
       "by": "postcode",
       "country": "美国",
       "ranges": [
-        {"from": "00000", "to": "29999", "zone": "Z1"},
-        {"from": "30000", "to": "69999", "zone": "Z2"},
-        {"from": "70000", "to": "99999", "zone": "Z3"}
+        {
+          "from": "00000",
+          "to": "29999",
+          "zone": "Z1"
+        },
+        {
+          "from": "30000",
+          "to": "69999",
+          "zone": "Z2"
+        },
+        {
+          "from": "70000",
+          "to": "99999",
+          "zone": "Z3"
+        }
       ],
-      "source": {"sheet": "合成-邮编分区", "range": "A2:C4"}
+      "source": {
+        "sheet": "合成-邮编分区",
+        "range": "A2:C4"
+      }
     }
   ],
   "charge_sets": [
@@ -33,8 +48,17 @@
           "name": "燃油附加费",
           "kind": "surcharge",
           "unit": "percent",
-          "pricing": {"type": "percent", "percent": "12", "of": ["freight"]},
-          "source": {"sheet": "合成-费项", "cell": "C3"}
+          "pricing": {
+            "type": "percent",
+            "percent": "12",
+            "of": [
+              "freight"
+            ]
+          },
+          "source": {
+            "sheet": "合成-费项",
+            "cell": "C3"
+          }
         },
         {
           "id": "customs",
@@ -42,8 +66,14 @@
           "kind": "fee",
           "currency": "CNY",
           "unit": "shipment",
-          "pricing": {"type": "rate", "rate": "150"},
-          "source": {"sheet": "合成-费项", "cell": "C4"}
+          "pricing": {
+            "type": "rate",
+            "rate": "150"
+          },
+          "source": {
+            "sheet": "合成-费项",
+            "cell": "C4"
+          }
         },
         {
           "id": "remote",
@@ -52,9 +82,15 @@
           "currency": "CNY",
           "unit": "kg",
           "optional": true,
-          "pricing": {"type": "rate", "rate": "4"},
+          "pricing": {
+            "type": "rate",
+            "rate": "4"
+          },
           "minimum": "120",
-          "source": {"sheet": "合成-费项", "cell": "C5"}
+          "source": {
+            "sheet": "合成-费项",
+            "cell": "C5"
+          }
         },
         {
           "id": "heavy",
@@ -62,9 +98,21 @@
           "kind": "surcharge",
           "currency": "CNY",
           "unit": "shipment",
-          "when": [{"field": "weight_kg", "op": "gt", "value": "30"}],
-          "pricing": {"type": "rate", "rate": "80"},
-          "source": {"sheet": "合成-费项", "note": "表下脚注 2：单票毛重超过 30 kg 加收，人工录入"}
+          "when": [
+            {
+              "field": "weight_kg",
+              "op": "gt",
+              "value": "30"
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "80"
+          },
+          "source": {
+            "sheet": "合成-费项",
+            "note": "表下脚注 2：单票毛重超过 30 kg 加收，人工录入"
+          }
         }
       ]
     }
@@ -75,14 +123,35 @@
       "name": "合成快递 德国专线",
       "layout": "① 纵向重量段",
       "mode": "express",
-      "origin": {"country": "中国"},
-      "destination": {"country": "德国"},
-      "categories": ["普货"],
-      "service": {"delivery": "到门", "customs": "包清关", "tax": "DDP"},
-      "transit": {"text": "7-10 个工作日", "min_days": 7, "max_days": 10},
-      "validity": {"from": "2026-12-01", "until": "2026-12-31"},
-      "volumetric": {"divisor_cm3_per_kg": "6000"},
-      "charge_sets": ["SYN-FEES"],
+      "origin": {
+        "country": "中国"
+      },
+      "destination": {
+        "country": "德国"
+      },
+      "categories": [
+        "普货"
+      ],
+      "service": {
+        "delivery": "到门",
+        "customs": "包清关",
+        "tax": "DDP"
+      },
+      "transit": {
+        "text": "7-10 个工作日",
+        "min_days": 7,
+        "max_days": 10
+      },
+      "validity": {
+        "from": "2026-12-01",
+        "until": "2026-12-31"
+      },
+      "volumetric": {
+        "divisor_cm3_per_kg": "6000"
+      },
+      "charge_sets": [
+        "SYN-FEES"
+      ],
       "charges": [
         {
           "id": "freight",
@@ -90,17 +159,47 @@
           "kind": "freight",
           "currency": "CNY",
           "unit": "kg",
-          "rounding": {"step": "0.5", "mode": "up"},
+          "rounding": {
+            "step": "0.5",
+            "mode": "up"
+          },
           "pricing": {
             "type": "tiers",
             "bounds": "lower_exclusive",
             "tiers": [
-              {"from": "0", "to": "5", "rate": "58", "source": {"sheet": "合成-纵向重量段", "cell": "D4"}},
-              {"from": "5", "to": "20", "rate": "52", "source": {"sheet": "合成-纵向重量段", "cell": "D5"}},
-              {"from": "20", "to": "50", "rate": "49", "source": {"sheet": "合成-纵向重量段", "cell": "D6"}}
+              {
+                "from": "0",
+                "to": "5",
+                "rate": "58",
+                "source": {
+                  "sheet": "合成-纵向重量段",
+                  "cell": "D4"
+                }
+              },
+              {
+                "from": "5",
+                "to": "20",
+                "rate": "52",
+                "source": {
+                  "sheet": "合成-纵向重量段",
+                  "cell": "D5"
+                }
+              },
+              {
+                "from": "20",
+                "to": "50",
+                "rate": "49",
+                "source": {
+                  "sheet": "合成-纵向重量段",
+                  "cell": "D6"
+                }
+              }
             ]
           },
-          "source": {"sheet": "合成-纵向重量段", "range": "A3:F6"}
+          "source": {
+            "sheet": "合成-纵向重量段",
+            "range": "A3:F6"
+          }
         },
         {
           "id": "registration",
@@ -108,23 +207,48 @@
           "kind": "fee",
           "currency": "CNY",
           "unit": "shipment",
-          "pricing": {"type": "rate", "rate": "18"},
-          "source": {"sheet": "合成-纵向重量段", "cell": "E4"}
+          "pricing": {
+            "type": "rate",
+            "rate": "18"
+          },
+          "source": {
+            "sheet": "合成-纵向重量段",
+            "cell": "E4"
+          }
         }
       ],
-      "status": {"state": "confirmed", "by": "合成样本", "at": "2026-12-06"}
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
     },
     {
       "id": "L2-AIR-US",
       "name": "合成空运 美国",
       "layout": "② 横向重量档",
       "mode": "air",
-      "origin": {"country": "中国", "port": "PVG"},
-      "destination": {"country": "美国", "port": "LAX"},
-      "categories": ["普货", "带电"],
-      "transit": {"text": "3-5 天"},
-      "validity": {"until": "2027-03-31"},
-      "volumetric": {"divisor_cm3_per_kg": "6000"},
+      "origin": {
+        "country": "中国",
+        "port": "PVG"
+      },
+      "destination": {
+        "country": "美国",
+        "port": "LAX"
+      },
+      "categories": [
+        "普货",
+        "带电"
+      ],
+      "transit": {
+        "text": "3-5 天"
+      },
+      "validity": {
+        "until": "2027-03-31"
+      },
+      "volumetric": {
+        "divisor_cm3_per_kg": "6000"
+      },
       "charges": [
         {
           "id": "freight",
@@ -132,17 +256,47 @@
           "kind": "freight",
           "currency": "CNY",
           "unit": "kg",
-          "rounding": {"step": "1", "mode": "up"},
+          "rounding": {
+            "step": "1",
+            "mode": "up"
+          },
           "pricing": {
             "type": "tiers",
             "bounds": "lower_inclusive",
             "tiers": [
-              {"from": "21", "to": "45", "rate": "38", "source": {"sheet": "合成-横向重量档", "cell": "C3"}},
-              {"from": "45", "to": "100", "rate": "34", "source": {"sheet": "合成-横向重量档", "cell": "D3"}},
-              {"from": "100", "to": null, "rate": "31", "source": {"sheet": "合成-横向重量档", "cell": "E3"}}
+              {
+                "from": "21",
+                "to": "45",
+                "rate": "38",
+                "source": {
+                  "sheet": "合成-横向重量档",
+                  "cell": "C3"
+                }
+              },
+              {
+                "from": "45",
+                "to": "100",
+                "rate": "34",
+                "source": {
+                  "sheet": "合成-横向重量档",
+                  "cell": "D3"
+                }
+              },
+              {
+                "from": "100",
+                "to": null,
+                "rate": "31",
+                "source": {
+                  "sheet": "合成-横向重量档",
+                  "cell": "E3"
+                }
+              }
             ]
           },
-          "source": {"sheet": "合成-横向重量档", "range": "A2:F3"}
+          "source": {
+            "sheet": "合成-横向重量档",
+            "range": "A2:F3"
+          }
         },
         {
           "id": "battery",
@@ -150,24 +304,56 @@
           "kind": "surcharge",
           "currency": "CNY",
           "unit": "kg",
-          "when": [{"field": "category", "op": "eq", "value": "带电"}],
-          "pricing": {"type": "rate", "rate": "3"},
-          "source": {"sheet": "合成-横向重量档", "cell": "F3"}
+          "when": [
+            {
+              "field": "category",
+              "op": "eq",
+              "value": "带电"
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "3"
+          },
+          "source": {
+            "sheet": "合成-横向重量档",
+            "cell": "F3"
+          }
         }
       ],
-      "status": {"state": "confirmed", "by": "合成样本", "at": "2026-12-06"}
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
     },
     {
       "id": "L3-SEA-LCL-BR",
       "name": "合成海运拼箱 巴西",
       "layout": "③ 体积档或最低起收",
       "mode": "sea",
-      "origin": {"country": "中国", "port": "宁波"},
-      "destination": {"country": "巴西", "port": "Santos"},
-      "categories": ["普货"],
-      "service": {"delivery": "到门", "customs": "双清", "tax": "包税"},
-      "transit": {"text": "45-55 天"},
-      "limits": {"max_kg_per_m3": "500"},
+      "origin": {
+        "country": "中国",
+        "port": "宁波"
+      },
+      "destination": {
+        "country": "巴西",
+        "port": "Santos"
+      },
+      "categories": [
+        "普货"
+      ],
+      "service": {
+        "delivery": "到门",
+        "customs": "双清",
+        "tax": "包税"
+      },
+      "transit": {
+        "text": "45-55 天"
+      },
+      "limits": {
+        "max_kg_per_m3": "500"
+      },
       "charges": [
         {
           "id": "freight",
@@ -180,12 +366,39 @@
             "type": "tiers",
             "bounds": "lower_exclusive",
             "tiers": [
-              {"from": "0", "to": "5", "rate": "120", "source": {"sheet": "合成-体积档", "cell": "E5"}},
-              {"from": "5", "to": "15", "rate": "105", "source": {"sheet": "合成-体积档", "cell": "F5"}},
-              {"from": "15", "to": null, "rate": "95", "source": {"sheet": "合成-体积档", "cell": "G5"}}
+              {
+                "from": "0",
+                "to": "5",
+                "rate": "120",
+                "source": {
+                  "sheet": "合成-体积档",
+                  "cell": "E5"
+                }
+              },
+              {
+                "from": "5",
+                "to": "15",
+                "rate": "105",
+                "source": {
+                  "sheet": "合成-体积档",
+                  "cell": "F5"
+                }
+              },
+              {
+                "from": "15",
+                "to": null,
+                "rate": "95",
+                "source": {
+                  "sheet": "合成-体积档",
+                  "cell": "G5"
+                }
+              }
             ]
           },
-          "source": {"sheet": "合成-体积档", "range": "A4:H5"}
+          "source": {
+            "sheet": "合成-体积档",
+            "range": "A4:H5"
+          }
         },
         {
           "id": "doc",
@@ -193,20 +406,36 @@
           "kind": "fee",
           "currency": "CNY",
           "unit": "shipment",
-          "pricing": {"type": "rate", "rate": "35"},
-          "source": {"sheet": "合成-体积档", "cell": "H5"}
+          "pricing": {
+            "type": "rate",
+            "rate": "35"
+          },
+          "source": {
+            "sheet": "合成-体积档",
+            "cell": "H5"
+          }
         }
       ],
-      "status": {"state": "confirmed", "by": "合成样本", "at": "2026-12-06"}
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
     },
     {
       "id": "L4-PARCEL-GB",
       "name": "合成小包 英国",
       "layout": "④ 首重续重",
       "mode": "express",
-      "destination": {"country": "英国"},
-      "categories": ["普货"],
-      "validity": {"until": "2027-01-31"},
+      "destination": {
+        "country": "英国"
+      },
+      "categories": [
+        "普货"
+      ],
+      "validity": {
+        "until": "2027-01-31"
+      },
       "charges": [
         {
           "id": "freight",
@@ -214,20 +443,41 @@
           "kind": "freight",
           "currency": "CNY",
           "unit": "kg",
-          "pricing": {"type": "first_additional", "first": "0.5", "first_amount": "62", "step": "0.5", "step_amount": "14", "up_to": "30"},
-          "source": {"sheet": "合成-首重续重", "range": "B3:E3"}
+          "pricing": {
+            "type": "first_additional",
+            "first": "0.5",
+            "first_amount": "62",
+            "step": "0.5",
+            "step_amount": "14",
+            "up_to": "30"
+          },
+          "source": {
+            "sheet": "合成-首重续重",
+            "range": "B3:E3"
+          }
         }
       ],
-      "status": {"state": "confirmed", "by": "合成样本", "at": "2026-12-06"}
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
     },
     {
       "id": "L5-TRUCK-US-ZONE",
       "name": "合成卡派 美国分区",
       "layout": "⑤ 分区矩阵",
       "mode": "truck",
-      "destination": {"country": "美国", "zone_map": "SYN-US-ZONES"},
-      "categories": ["普货"],
-      "validity": {"until": "2027-06-30"},
+      "destination": {
+        "country": "美国",
+        "zone_map": "SYN-US-ZONES"
+      },
+      "categories": [
+        "普货"
+      ],
+      "validity": {
+        "until": "2027-06-30"
+      },
       "charges": [
         {
           "id": "freight",
@@ -240,25 +490,71 @@
             "zone_map": "SYN-US-ZONES",
             "bounds": "lower_exclusive",
             "tiers": [
-              {"from": "0", "to": "100", "mode": "rate", "values": {"Z1": "6.5", "Z2": "7.2", "Z3": "8.0"}, "source": {"sheet": "合成-分区矩阵", "range": "B3:D3"}},
-              {"from": "100", "to": "500", "mode": "rate", "values": {"Z1": "5.8", "Z2": "6.4", "Z3": "7.1"}, "source": {"sheet": "合成-分区矩阵", "range": "B4:D4"}}
+              {
+                "from": "0",
+                "to": "100",
+                "mode": "rate",
+                "values": {
+                  "Z1": "6.5",
+                  "Z2": "7.2",
+                  "Z3": "8.0"
+                },
+                "source": {
+                  "sheet": "合成-分区矩阵",
+                  "range": "B3:D3"
+                }
+              },
+              {
+                "from": "100",
+                "to": "500",
+                "mode": "rate",
+                "values": {
+                  "Z1": "5.8",
+                  "Z2": "6.4",
+                  "Z3": "7.1"
+                },
+                "source": {
+                  "sheet": "合成-分区矩阵",
+                  "range": "B4:D4"
+                }
+              }
             ]
           },
-          "source": {"sheet": "合成-分区矩阵", "range": "A2:D4"}
+          "source": {
+            "sheet": "合成-分区矩阵",
+            "range": "A2:D4"
+          }
         }
       ],
-      "status": {"state": "confirmed", "by": "合成样本", "at": "2026-12-06"}
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
     },
     {
       "id": "L6-SEA-FCL-US",
       "name": "合成海运整柜 美国",
       "layout": "⑥ 费项或多区块（引用通用费项组）",
       "mode": "sea",
-      "origin": {"country": "中国", "port": "宁波"},
-      "destination": {"country": "美国", "port": "LGB"},
-      "categories": ["普货"],
-      "validity": {"from": "2026-12-01", "until": "2026-12-31"},
-      "charge_sets": ["SYN-FEES"],
+      "origin": {
+        "country": "中国",
+        "port": "宁波"
+      },
+      "destination": {
+        "country": "美国",
+        "port": "LGB"
+      },
+      "categories": [
+        "普货"
+      ],
+      "validity": {
+        "from": "2026-12-01",
+        "until": "2026-12-31"
+      },
+      "charge_sets": [
+        "SYN-FEES"
+      ],
       "charges": [
         {
           "id": "freight",
@@ -266,11 +562,483 @@
           "kind": "freight",
           "currency": "USD",
           "unit": "container:40HQ",
-          "pricing": {"type": "rate", "rate": "2650"},
-          "source": {"sheet": "合成-整柜", "cell": "D6"}
+          "pricing": {
+            "type": "rate",
+            "rate": "2650"
+          },
+          "source": {
+            "sheet": "合成-整柜",
+            "cell": "D6"
+          }
         }
       ],
-      "status": {"state": "confirmed", "by": "合成样本", "at": "2026-12-06"}
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
+    },
+    {
+      "id": "L7-EXPRESS-FR-DDP",
+      "name": "合成快递 法国包税",
+      "layout": "① 纵向重量段 + 货值税费 + 逐件附加 + 条件启用体积重",
+      "mode": "express",
+      "destination": {
+        "country": "法国"
+      },
+      "categories": [
+        "普货"
+      ],
+      "validity": {
+        "until": "2027-03-31"
+      },
+      "volumetric": {
+        "divisor_cm3_per_kg": "6000",
+        "when": [
+          {
+            "field": "longest_side_cm",
+            "op": "gte",
+            "value": "60"
+          }
+        ]
+      },
+      "charges": [
+        {
+          "id": "freight",
+          "name": "运费",
+          "kind": "freight",
+          "currency": "CNY",
+          "unit": "kg",
+          "rounding": {
+            "step": "0.5",
+            "mode": "up"
+          },
+          "pricing": {
+            "type": "tiers",
+            "bounds": "lower_exclusive",
+            "tiers": [
+              {
+                "from": "0",
+                "to": "30",
+                "rate": "55"
+              },
+              {
+                "from": "30",
+                "to": "100",
+                "rate": "50"
+              }
+            ]
+          },
+          "source": {
+            "sheet": "合成-法国包税",
+            "range": "A3:D5"
+          }
+        },
+        {
+          "id": "vat",
+          "name": "进口增值税",
+          "kind": "fee",
+          "currency": "EUR",
+          "unit": "percent",
+          "when": [
+            {
+              "field": "declared_value",
+              "op": "gt",
+              "value": "150",
+              "currency": "EUR"
+            }
+          ],
+          "pricing": {
+            "type": "value_percent",
+            "of": "declared_value",
+            "percent": "20"
+          },
+          "source": {
+            "sheet": "合成-法国包税",
+            "note": "表下脚注 1：申报货值超过 150 EUR 按 20% 计税，人工录入"
+          }
+        },
+        {
+          "id": "clearance",
+          "name": "正式清关费",
+          "kind": "fee",
+          "currency": "EUR",
+          "unit": "shipment",
+          "when": [
+            {
+              "any": [
+                {
+                  "field": "declared_value",
+                  "op": "gt",
+                  "value": "150",
+                  "currency": "EUR"
+                },
+                {
+                  "field": "pieces",
+                  "op": "gt",
+                  "value": "5"
+                }
+              ]
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "15"
+          },
+          "source": {
+            "sheet": "合成-法国包税",
+            "cell": "F3"
+          }
+        },
+        {
+          "id": "oversize",
+          "name": "超尺寸附加费",
+          "kind": "surcharge",
+          "currency": "CNY",
+          "unit": "piece",
+          "per_piece": true,
+          "when": [
+            {
+              "any": [
+                {
+                  "field": "longest_side_cm",
+                  "op": "gt",
+                  "value": "120"
+                },
+                {
+                  "field": "length_plus_girth_cm",
+                  "op": "gt",
+                  "value": "300"
+                }
+              ]
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "120"
+          },
+          "source": {
+            "sheet": "合成-法国包税",
+            "cell": "F4"
+          }
+        },
+        {
+          "id": "overweight",
+          "name": "单件超重附加费",
+          "kind": "surcharge",
+          "currency": "CNY",
+          "unit": "piece",
+          "per_piece": true,
+          "when": [
+            {
+              "field": "piece_weight_kg",
+              "op": "gt",
+              "value": "30"
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "80"
+          },
+          "source": {
+            "sheet": "合成-法国包税",
+            "cell": "F5"
+          }
+        }
+      ],
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
+    },
+    {
+      "id": "L8-COD-SA",
+      "name": "合成代收货款 沙特",
+      "layout": "④ 首重续重 + ⑥ 代收货款运输报价",
+      "mode": "express",
+      "destination": {
+        "country": "沙特阿拉伯"
+      },
+      "categories": [
+        "普货"
+      ],
+      "validity": {
+        "until": "2027-03-31"
+      },
+      "charges": [
+        {
+          "id": "freight",
+          "name": "运费",
+          "kind": "freight",
+          "currency": "SAR",
+          "unit": "kg",
+          "pricing": {
+            "type": "first_additional",
+            "first": "1",
+            "first_amount": "28",
+            "step": "0.5",
+            "step_amount": "6"
+          },
+          "source": {
+            "sheet": "合成-代收沙特",
+            "range": "B3:E3"
+          }
+        },
+        {
+          "id": "cod_fee",
+          "name": "代收手续费",
+          "kind": "fee",
+          "currency": "SAR",
+          "unit": "percent",
+          "minimum": "10",
+          "pricing": {
+            "type": "value_percent",
+            "of": "cod_amount",
+            "percent": "3"
+          },
+          "source": {
+            "sheet": "合成-代收沙特",
+            "cell": "F3"
+          }
+        },
+        {
+          "id": "delivery",
+          "name": "末端派送费",
+          "kind": "fee",
+          "currency": "SAR",
+          "unit": "shipment",
+          "when": [
+            {
+              "field": "city",
+              "op": "not_in",
+              "value": [
+                "利雅得",
+                "吉达"
+              ]
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "15"
+          },
+          "source": {
+            "sheet": "合成-代收沙特",
+            "note": "备注：利雅得、吉达免派送费"
+          }
+        },
+        {
+          "id": "remote",
+          "name": "偏远地址派送",
+          "kind": "surcharge",
+          "unit": "shipment",
+          "when": [
+            {
+              "field": "city",
+              "op": "in",
+              "value": [
+                "塔布克"
+              ]
+            }
+          ],
+          "pricing": {
+            "type": "actual",
+            "note": "按实结算，派送后据实收取"
+          },
+          "source": {
+            "sheet": "合成-代收沙特",
+            "cell": "F6"
+          }
+        },
+        {
+          "id": "reject",
+          "name": "拒签退回费",
+          "kind": "fee",
+          "currency": "SAR",
+          "unit": "shipment",
+          "contingent": "客户拒签时收取",
+          "pricing": {
+            "type": "rate",
+            "rate": "25"
+          },
+          "source": {
+            "sheet": "合成-代收沙特",
+            "cell": "F4"
+          }
+        }
+      ],
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
+    },
+    {
+      "id": "L9-SEA-LCL-BR-CITY",
+      "name": "合成海运拼箱 巴西按城市",
+      "layout": "③ 最低起收方数 + 按城市选价 + 按 SKU 收费",
+      "mode": "sea",
+      "destination": {
+        "country": "巴西"
+      },
+      "categories": [
+        "普货"
+      ],
+      "validity": {
+        "until": "2027-03-31"
+      },
+      "charges": [
+        {
+          "id": "freight_sp",
+          "name": "海运费（圣保罗）",
+          "kind": "freight",
+          "currency": "USD",
+          "unit": "m3",
+          "min_quantity": "2",
+          "when": [
+            {
+              "field": "city",
+              "op": "eq",
+              "value": "圣保罗"
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "130"
+          },
+          "source": {
+            "sheet": "合成-巴西城市",
+            "cell": "C3"
+          }
+        },
+        {
+          "id": "freight_rj",
+          "name": "海运费（里约热内卢）",
+          "kind": "freight",
+          "currency": "USD",
+          "unit": "m3",
+          "min_quantity": "2",
+          "when": [
+            {
+              "field": "city",
+              "op": "eq",
+              "value": "里约热内卢"
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "145"
+          },
+          "source": {
+            "sheet": "合成-巴西城市",
+            "cell": "C4"
+          }
+        },
+        {
+          "id": "sku_fee",
+          "name": "多品名申报费",
+          "kind": "fee",
+          "currency": "CNY",
+          "unit": "sku",
+          "when": [
+            {
+              "field": "sku_count",
+              "op": "gt",
+              "value": "3"
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "20"
+          },
+          "source": {
+            "sheet": "合成-巴西城市",
+            "cell": "E3"
+          }
+        }
+      ],
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
+    },
+    {
+      "id": "L10-TRUCK-US-BEYOND",
+      "name": "合成卡派 美国分区超档",
+      "layout": "⑤ 分区矩阵 + 超档按步加价",
+      "mode": "truck",
+      "destination": {
+        "country": "美国",
+        "zone_map": "SYN-US-ZONES"
+      },
+      "categories": [
+        "普货"
+      ],
+      "validity": {
+        "until": "2027-06-30"
+      },
+      "charges": [
+        {
+          "id": "freight",
+          "name": "派送费",
+          "kind": "freight",
+          "currency": "USD",
+          "unit": "kg",
+          "rounding": {
+            "step": "1",
+            "mode": "up"
+          },
+          "pricing": {
+            "type": "zone_tiers",
+            "zone_map": "SYN-US-ZONES",
+            "bounds": "lower_exclusive",
+            "tiers": [
+              {
+                "from": "0",
+                "to": "10",
+                "mode": "amount",
+                "values": {
+                  "Z1": "18",
+                  "Z2": "22",
+                  "Z3": "26"
+                }
+              },
+              {
+                "from": "10",
+                "to": "30",
+                "mode": "amount",
+                "values": {
+                  "Z1": "35",
+                  "Z2": "41",
+                  "Z3": "48"
+                }
+              }
+            ],
+            "beyond": {
+              "step": "1",
+              "values": {
+                "Z1": "1.2",
+                "Z2": "1.5",
+                "Z3": "1.8"
+              },
+              "source": {
+                "sheet": "合成-分区超档",
+                "range": "B6:D6"
+              }
+            }
+          },
+          "source": {
+            "sheet": "合成-分区超档",
+            "range": "A2:D6"
+          }
+        }
+      ],
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
     }
   ]
 }

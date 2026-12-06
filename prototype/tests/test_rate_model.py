@@ -131,6 +131,109 @@ class RateModelTests(unittest.TestCase):
                                               weight_kg='20000', containers={'40HQ': 1})), {'CURRENCY_MIX'})
 
 
+class RateModelGapTests(unittest.TestCase):
+    """P4-2b: rules found in the real sheets (Pachat #1030), on synthetic cards L7–L10."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.book = load(BOOK_PATH)
+
+    def calc(self, card, **shipment):
+        return calculate(self.book, card, shipment, DAY)
+
+    def amounts(self, result):
+        self.assertEqual(result['status'], 'ok', result['blocked'])
+        return {line['charge']: line['amount'] for line in result['lines']}
+
+    def codes(self, result):
+        self.assertEqual((result['status'], result['lines'], result['totals']), ('blocked', [], {}))
+        return {b['code'] for b in result['blocked']}
+
+    def fr(self, **extra):
+        base = dict(destination_country='法国', category='普货')
+        base.update(extra)
+        return self.calc('L7-EXPRESS-FR-DDP', **base)
+
+    def test_small_parcel_skips_value_fees_piece_fees_and_volumetric(self):
+        r = self.fr(weight_kg='12', volume_m3='0.12', declared_value={'amount': '100', 'currency': 'EUR'},
+                    pieces_detail=[{'weight_kg': '6', 'length_cm': '50', 'width_cm': '40', 'height_cm': '30'}] * 2)
+        self.assertEqual(self.amounts(r), {'freight': '660.00'})
+        self.assertEqual(r['chargeable_weight_kg'], '12.00')
+
+    def test_value_tax_and_stacked_piece_surcharges(self):
+        r = self.fr(weight_kg='40', volume_m3='0.456', declared_value={'amount': '400', 'currency': 'EUR'},
+                    pieces_detail=[{'weight_kg': '35', 'length_cm': '130', 'width_cm': '40', 'height_cm': '30'},
+                                   {'weight_kg': '5', 'length_cm': '100', 'width_cm': '60', 'height_cm': '50'}])
+        self.assertEqual(r['chargeable_weight_kg'], '76.00')
+        self.assertEqual(self.amounts(r), {'freight': '3800.00', 'vat': '80.00', 'clearance': '15.00',
+                                           'oversize': '240.00', 'overweight': '80.00'})
+        self.assertEqual(r['totals'], {'CNY': '4120.00', 'EUR': '95.00'})
+        oversize = next(line for line in r['lines'] if line['charge'] == 'oversize')
+        self.assertEqual(oversize['detail'], '2 件符合条件，逐件计收')
+
+    def test_or_condition_triggers_on_either_side(self):
+        r = self.fr(weight_kg='12', volume_m3='0.12', declared_value={'amount': '100', 'currency': 'EUR'},
+                    pieces_detail=[{'weight_kg': '2', 'length_cm': '30', 'width_cm': '20', 'height_cm': '10'}] * 6)
+        self.assertEqual(self.amounts(r)['clearance'], '15.00')
+        self.assertNotIn('vat', self.amounts(r))
+
+    def test_value_threshold_in_another_currency_is_not_converted(self):
+        r = self.fr(weight_kg='12', volume_m3='0.12', declared_value={'amount': '400', 'currency': 'USD'},
+                    pieces_detail=[{'weight_kg': '6', 'length_cm': '50', 'width_cm': '40', 'height_cm': '30'}] * 2)
+        self.assertEqual(self.codes(r), {'CURRENCY_MIX'})
+
+    def test_missing_piece_detail_or_value_blocks(self):
+        self.assertEqual(self.codes(self.fr(weight_kg='12', volume_m3='0.12',
+                                            declared_value={'amount': '100', 'currency': 'EUR'})), {'MISSING_INPUT'})
+        self.assertEqual(self.codes(self.fr(weight_kg='12', volume_m3='0.12', pieces_detail=[
+            {'weight_kg': '6', 'length_cm': '50', 'width_cm': '40', 'height_cm': '30'}] * 2)), {'MISSING_INPUT'})
+
+    def test_cod_fee_free_city_and_contingent_rejection(self):
+        r = self.calc('L8-COD-SA', destination_country='沙特阿拉伯', category='普货', weight_kg='2.2', city='吉达',
+                      cod_amount={'amount': '500', 'currency': 'SAR'})
+        self.assertEqual(self.amounts(r), {'freight': '46.00', 'cod_fee': '15.00'})
+        self.assertEqual(r['totals'], {'SAR': '61.00'})
+        self.assertTrue(r['complete'])
+        self.assertEqual([(c['charge'], c['amount'], c['condition']) for c in r['contingent_lines']],
+                         [('reject', '25.00', '客户拒签时收取')])
+
+    def test_actual_cost_is_listed_never_estimated(self):
+        r = self.calc('L8-COD-SA', destination_country='沙特阿拉伯', category='普货', weight_kg='2.2', city='塔布克',
+                      cod_amount={'amount': '200', 'currency': 'SAR'})
+        self.assertEqual(self.amounts(r), {'freight': '46.00', 'cod_fee': '10.00', 'delivery': '15.00'})
+        self.assertEqual(r['totals'], {'SAR': '71.00'})
+        self.assertFalse(r['complete'])
+        self.assertEqual([(p['charge'], p['note']) for p in r['pending_lines']], [('remote', '按实结算，派送后据实收取')])
+        self.assertIn('含按实结算的费项，合计不包括这些费用，须人工核定后另行告知', r['warnings'])
+
+    def test_cod_needs_amount_and_city(self):
+        self.assertEqual(self.codes(self.calc('L8-COD-SA', destination_country='沙特阿拉伯', category='普货',
+                                              weight_kg='2.2', city='吉达')), {'MISSING_INPUT'})
+        self.assertEqual(self.codes(self.calc('L8-COD-SA', destination_country='沙特阿拉伯', category='普货', weight_kg='2.2',
+                                              cod_amount={'amount': '500', 'currency': 'SAR'})), {'MISSING_INPUT'})
+
+    def test_minimum_quantity_city_price_and_sku_fee(self):
+        r = self.calc('L9-SEA-LCL-BR-CITY', destination_country='巴西', category='普货', volume_m3='1.2', city='圣保罗',
+                      sku_count='5')
+        self.assertEqual(self.amounts(r), {'freight_sp': '260.00', 'sku_fee': '100.00'})
+        self.assertTrue(r['lines'][0]['detail'].startswith('不足最低计费量 2 m3，按最低量计'))
+        r = self.calc('L9-SEA-LCL-BR-CITY', destination_country='巴西', category='普货', volume_m3='3', city='里约热内卢',
+                      sku_count='2')
+        self.assertEqual(self.amounts(r), {'freight_rj': '435.00'})
+
+    def test_city_not_on_sheet_has_no_freight(self):
+        r = self.calc('L9-SEA-LCL-BR-CITY', destination_country='巴西', category='普货', volume_m3='3', city='马瑙斯',
+                      sku_count='2')
+        self.assertEqual(self.codes(r), {'MISSING_RATE'})
+
+    def test_zone_beyond_last_tier_adds_per_step(self):
+        for weight, amount in [('8', '22.00'), ('30', '41.00'), ('34.2', '48.50')]:
+            with self.subTest(weight=weight):
+                r = self.calc('L10-TRUCK-US-BEYOND', destination_country='美国', category='普货', weight_kg=weight,
+                              postcode='30301')
+                self.assertEqual(self.amounts(r)['freight'], amount)
+
+
 class RateBookValidationTests(unittest.TestCase):
     def setUp(self):
         self.book = json.loads(BOOK_PATH.read_text(encoding='utf-8'))
@@ -168,6 +271,23 @@ class RateBookValidationTests(unittest.TestCase):
         self.assertProblem("引用了不存在的费项 'nope'")
         self.book['cards'][4]['destination']['zone_map'] = 'missing'
         self.assertProblem('找不到分区表')
+
+    def test_gap_rules_are_checked(self):
+        cards = {c['id']: c for c in self.book['cards']}
+        vat = cards['L7-EXPRESS-FR-DDP']['charges'][1]
+        del vat['when'][0]['currency']
+        self.assertProblem('必须写明门槛的币种')
+        cards['L7-EXPRESS-FR-DDP']['charges'][3]['pricing'] = {'type': 'first_additional', 'first': '1', 'first_amount': '1',
+                                                              'step': '1', 'step_amount': '1'}
+        self.assertProblem('逐件费项只支持')
+        cards['L10-TRUCK-US-BEYOND']['charges'][0]['pricing']['tiers'][-1]['mode'] = 'rate'
+        self.assertProblem('末档必须有上限且为整档一口价')
+        cards['L7-EXPRESS-FR-DDP']['charges'][2]['when'] = [{'any': [{'field': 'pieces', 'op': 'gt', 'value': '5'}]}]
+        self.assertProblem('「或」条件至少两项')
+        cards['L8-COD-SA']['charges'][2]['when'] = [{'field': 'city', 'op': 'gt', 'value': '1'}]
+        self.assertProblem('city 是文字，不能比大小')
+        cards['L8-COD-SA']['charges'][4]['contingent'] = ''
+        self.assertProblem('写明在什么情况下收取')
 
     def test_load_raises_with_all_problems(self):
         path = BOOK_PATH.with_name('does-not-matter.json')
