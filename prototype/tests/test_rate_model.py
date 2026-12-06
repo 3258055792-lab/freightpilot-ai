@@ -165,9 +165,11 @@ class RateModelGapTests(unittest.TestCase):
                     pieces_detail=[{'weight_kg': '35', 'length_cm': '130', 'width_cm': '40', 'height_cm': '30'},
                                    {'weight_kg': '5', 'length_cm': '100', 'width_cm': '60', 'height_cm': '50'}])
         self.assertEqual(r['chargeable_weight_kg'], '76.00')
-        self.assertEqual(self.amounts(r), {'freight': '3800.00', 'vat': '80.00', 'clearance': '15.00',
+        self.assertEqual(self.amounts(r), {'freight': '3800.00', 'clearance': '15.00',
                                            'oversize': '240.00', 'overweight': '80.00'})
-        self.assertEqual(r['totals'], {'CNY': '4120.00', 'EUR': '95.00'})
+        self.assertEqual(r['totals'], {'CNY': '4120.00', 'EUR': '15.00'})
+        self.assertFalse(r['complete'])
+        self.assertEqual([(p['charge'], p['kind'], p['type']) for p in r['pending_lines']], [('vat', 'tax', 'manual')])
         oversize = next(line for line in r['lines'] if line['charge'] == 'oversize')
         self.assertEqual(oversize['detail'], '2 件符合条件，逐件计收')
 
@@ -188,14 +190,16 @@ class RateModelGapTests(unittest.TestCase):
         self.assertEqual(self.codes(self.fr(weight_kg='12', volume_m3='0.12', pieces_detail=[
             {'weight_kg': '6', 'length_cm': '50', 'width_cm': '40', 'height_cm': '30'}] * 2)), {'MISSING_INPUT'})
 
-    def test_cod_fee_free_city_and_contingent_rejection(self):
+    def test_cod_fee_free_city_and_rejection_scenario(self):
         r = self.calc('L8-COD-SA', destination_country='沙特阿拉伯', category='普货', weight_kg='2.2', city='吉达',
                       cod_amount={'amount': '500', 'currency': 'SAR'})
         self.assertEqual(self.amounts(r), {'freight': '46.00', 'cod_fee': '15.00'})
         self.assertEqual(r['totals'], {'SAR': '61.00'})
         self.assertTrue(r['complete'])
-        self.assertEqual([(c['charge'], c['amount'], c['condition']) for c in r['contingent_lines']],
-                         [('reject', '25.00', '客户拒签时收取')])
+        self.assertEqual(r['scenario'], '签收')
+        rejected = r['other_scenarios']['拒签']
+        self.assertEqual({l['charge']: l['amount'] for l in rejected['lines']}, {'freight': '46.00', 'reject': '25.00'})
+        self.assertEqual(rejected['totals'], {'SAR': '71.00'})
 
     def test_actual_cost_is_listed_never_estimated(self):
         r = self.calc('L8-COD-SA', destination_country='沙特阿拉伯', category='普货', weight_kg='2.2', city='塔布克',
@@ -204,7 +208,8 @@ class RateModelGapTests(unittest.TestCase):
         self.assertEqual(r['totals'], {'SAR': '71.00'})
         self.assertFalse(r['complete'])
         self.assertEqual([(p['charge'], p['note']) for p in r['pending_lines']], [('remote', '按实结算，派送后据实收取')])
-        self.assertIn('含按实结算的费项，合计不包括这些费用，须人工核定后另行告知', r['warnings'])
+        self.assertEqual(r['pending_lines'][0]['type'], 'actual')
+        self.assertIn('含待人工核定的费项（按实结算、人工核定条款或税费），合计不包括这些费用，处理完之前报价不算完成', r['warnings'])
 
     def test_cod_needs_amount_and_city(self):
         self.assertEqual(self.codes(self.calc('L8-COD-SA', destination_country='沙特阿拉伯', category='普货',
@@ -232,6 +237,76 @@ class RateModelGapTests(unittest.TestCase):
                 r = self.calc('L10-TRUCK-US-BEYOND', destination_country='美国', category='普货', weight_kg=weight,
                               postcode='30301')
                 self.assertEqual(self.amounts(r)['freight'], amount)
+
+
+class RateModelClauseTests(unittest.TestCase):
+    """P4-2c: manual clauses, taxes left to a person, and six general rules (Pachat #1044, #1045)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.book = load(BOOK_PATH)
+
+    def calc(self, card, **shipment):
+        return calculate(self.book, card, shipment, DAY)
+
+    def amounts(self, result):
+        self.assertEqual(result['status'], 'ok', result['blocked'])
+        return {line['charge']: line['amount'] for line in result['lines']}
+
+    def au(self, **extra):
+        base = dict(destination_country='澳大利亚', category='普货')
+        base.update(extra)
+        return self.calc('L11-EXPRESS-AU', **base)
+
+    def test_once_per_shipment_cap_and_minimum(self):
+        r = self.au(weight_kg='68', declared_value={'amount': '800', 'currency': 'AUD'}, pieces_detail=[
+            {'weight_kg': '25', 'length_cm': '105', 'width_cm': '40', 'height_cm': '30'},
+            {'weight_kg': '22', 'length_cm': '50', 'width_cm': '50', 'height_cm': '40.5'},
+            {'weight_kg': '21', 'length_cm': '101', 'width_cm': '20', 'height_cm': '20'}])
+        self.assertEqual(r['chargeable_weight_kg'], '68.00')
+        self.assertEqual(self.amounts(r), {'freight': '2584.00', 'handling': '75.00', 'oversize_once': '200.00',
+                                           'clearance': '20.00'})
+        details = {l['charge']: l['detail'] for l in r['lines']}
+        self.assertEqual(details['oversize_once'], '2 件符合条件，整票只收一次')
+        self.assertEqual(details['handling'], '3 件符合条件，逐件计收，超过封顶按 75')
+        self.assertEqual(r['totals'], {'AUD': '20.00', 'CNY': '2859.00'})
+        self.assertTrue(r['complete'])
+
+    def test_sides_rounded_down_before_volume_and_tax_left_to_a_person(self):
+        r = self.au(category='带电', weight_kg='2', declared_value={'amount': '4000', 'currency': 'AUD'},
+                    insured_amount={'amount': '2000', 'currency': 'AUD'}, optional_charges=['insurance'],
+                    pieces_detail=[{'weight_kg': '2', 'length_cm': '60.9', 'width_cm': '60.9', 'height_cm': '60.9'}])
+        self.assertEqual(r['chargeable_weight_kg'], '43.20')
+        self.assertEqual(self.amounts(r), {'freight': '1653.00', 'clearance': '60.00', 'insurance': '30.00'})
+        self.assertEqual(r['totals'], {'AUD': '90.00', 'CNY': '1653.00'})
+        self.assertFalse(r['complete'])
+        self.assertEqual([(p['charge'], p['kind'], p['type']) for p in r['pending_lines']],
+                         [('gst', 'tax', 'manual'), ('battery', 'surcharge', 'manual')])
+        self.assertIn('税费不由系统计算，须人工核定', r['warnings'])
+
+    def test_volume_from_pieces_needs_every_side(self):
+        r = self.au(weight_kg='2', declared_value={'amount': '100', 'currency': 'AUD'},
+                    pieces_detail=[{'weight_kg': '2'}])
+        self.assertEqual(r['status'], 'blocked')
+        self.assertIn('MISSING_INPUT', {b['code'] for b in r['blocked']})
+
+    def test_missing_declared_value_blocks_on_the_value_fee(self):
+        r = self.au(weight_kg='2', pieces_detail=[{'weight_kg': '2', 'length_cm': '20', 'width_cm': '20', 'height_cm': '20'}])
+        self.assertEqual(r['status'], 'blocked')  # the clearance fee needs the declared value
+        self.assertEqual({b['code'] for b in r['blocked']}, {'MISSING_INPUT'})
+        self.assertTrue(all('清关服务费' in b['message'] for b in r['blocked']))
+
+    def test_higher_of_two_methods(self):
+        r = self.calc('L12-PARCEL-NZ', destination_country='新西兰', category='普货', weight_kg='3',
+                      pieces_detail=[{'weight_kg': '3', 'length_cm': '40', 'width_cm': '30', 'height_cm': '20'}])
+        self.assertEqual(self.amounts(r), {'freight': '150.00'})
+        self.assertTrue(r['lines'][0]['detail'].startswith('取较高者。按计费重量：'))
+        r = self.calc('L12-PARCEL-NZ', destination_country='新西兰', category='普货', weight_kg='6',
+                      pieces_detail=[{'weight_kg': '6', 'length_cm': '30', 'width_cm': '20', 'height_cm': '10'}])
+        self.assertEqual(self.amounts(r), {'freight': '216.00'})
+        r = self.calc('L12-PARCEL-NZ', destination_country='新西兰', category='普货', weight_kg='6',
+                      pieces_detail=[{'weight_kg': '3', 'length_cm': '30', 'width_cm': '20', 'height_cm': '10'}] * 2)
+        self.assertEqual({b['code'] for b in r['blocked']}, {'MISSING_INPUT'})
 
 
 class RateBookValidationTests(unittest.TestCase):
@@ -286,8 +361,18 @@ class RateBookValidationTests(unittest.TestCase):
         self.assertProblem('「或」条件至少两项')
         cards['L8-COD-SA']['charges'][2]['when'] = [{'field': 'city', 'op': 'gt', 'value': '1'}]
         self.assertProblem('city 是文字，不能比大小')
-        cards['L8-COD-SA']['charges'][4]['contingent'] = ''
-        self.assertProblem('写明在什么情况下收取')
+        cards['L8-COD-SA']['charges'][4]['scenarios'] = ['改派']
+        self.assertProblem("场景 '改派' 不在本卡的 scenarios 里")
+        cards['L11-EXPRESS-AU']['charges'][5]['pricing'] = {'type': 'rate', 'rate': '1'}
+        self.assertProblem('税费暂不由系统计算')
+        cards['L11-EXPRESS-AU']['charges'][6]['pricing'] = {'type': 'manual'}
+        self.assertProblem('人工核定条款必须写明条款内容')
+        cards['L11-EXPRESS-AU']['charges'][0]['charge_once'] = True
+        self.assertProblem('只用于逐件判断的费项')
+        cards['L11-EXPRESS-AU']['charges'][3]['minimum'] = '70'
+        self.assertProblem('最低收费不能高于封顶')
+        cards['L12-PARCEL-NZ']['charges'][0]['pricing']['options'].pop()
+        self.assertProblem('至少两种算法')
 
     def test_load_raises_with_all_problems(self):
         path = BOOK_PATH.with_name('does-not-matter.json')

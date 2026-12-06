@@ -2,7 +2,7 @@
   "schema": "freightpilot.rate-book/1",
   "book": {
     "id": "SYN-BOOK-1",
-    "name": "合成报价簿（P4-2 六类版式及 P4-2b 补充规则样本）",
+    "name": "合成报价簿（P4-2 六类版式及 P4-2b、P4-2c 补充规则样本）",
     "notice": "全部为合成数据，结构仿照 P4-1 盘点出的 6 类版式，数值是虚构的，不是真实运价。",
     "source": {
       "file": "synthetic-rate-book.xlsx",
@@ -637,9 +637,8 @@
         {
           "id": "vat",
           "name": "进口增值税",
-          "kind": "fee",
+          "kind": "tax",
           "currency": "EUR",
-          "unit": "percent",
           "when": [
             {
               "field": "declared_value",
@@ -649,9 +648,8 @@
             }
           ],
           "pricing": {
-            "type": "value_percent",
-            "of": "declared_value",
-            "percent": "20"
+            "type": "manual",
+            "note": "申报货值超过 150 EUR 须缴进口增值税，税费待核定"
           },
           "source": {
             "sheet": "合成-法国包税",
@@ -800,7 +798,10 @@
           "source": {
             "sheet": "合成-代收沙特",
             "cell": "F3"
-          }
+          },
+          "scenarios": [
+            "签收"
+          ]
         },
         {
           "id": "delivery",
@@ -856,7 +857,6 @@
           "kind": "fee",
           "currency": "SAR",
           "unit": "shipment",
-          "contingent": "客户拒签时收取",
           "pricing": {
             "type": "rate",
             "rate": "25"
@@ -864,14 +864,21 @@
           "source": {
             "sheet": "合成-代收沙特",
             "cell": "F4"
-          }
+          },
+          "scenarios": [
+            "拒签"
+          ]
         }
       ],
       "status": {
         "state": "confirmed",
         "by": "合成样本",
         "at": "2026-12-06"
-      }
+      },
+      "scenarios": [
+        "签收",
+        "拒签"
+      ]
     },
     {
       "id": "L9-SEA-LCL-BR-CITY",
@@ -1031,6 +1038,266 @@
           "source": {
             "sheet": "合成-分区超档",
             "range": "A2:D6"
+          }
+        }
+      ],
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
+    },
+    {
+      "id": "L11-EXPRESS-AU",
+      "name": "合成快递 澳大利亚",
+      "layout": "P4-2c：逐件取整算体积、整票一次、封顶、上下限、保费、人工核定条款、税费待核定",
+      "mode": "express",
+      "destination": {
+        "country": "澳大利亚"
+      },
+      "categories": [
+        "普货",
+        "带电"
+      ],
+      "validity": {
+        "until": "2027-03-31"
+      },
+      "volumetric": {
+        "divisor_cm3_per_kg": "5000",
+        "from_pieces": true,
+        "side_rounding": {
+          "step": "1",
+          "mode": "down"
+        }
+      },
+      "charges": [
+        {
+          "id": "freight",
+          "name": "运费",
+          "kind": "freight",
+          "currency": "CNY",
+          "unit": "kg",
+          "rounding": {
+            "step": "0.5",
+            "mode": "up"
+          },
+          "pricing": {
+            "type": "rate",
+            "rate": "38"
+          },
+          "source": {
+            "sheet": "合成-澳洲快递",
+            "cell": "C3"
+          }
+        },
+        {
+          "id": "handling",
+          "name": "重件搬运费",
+          "kind": "surcharge",
+          "currency": "CNY",
+          "unit": "piece",
+          "per_piece": true,
+          "maximum": "75",
+          "when": [
+            {
+              "field": "piece_weight_kg",
+              "op": "gt",
+              "value": "20"
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "30"
+          },
+          "source": {
+            "sheet": "合成-澳洲快递",
+            "cell": "E3",
+            "note": "备注：每件 30，单票合计封顶 75"
+          }
+        },
+        {
+          "id": "oversize_once",
+          "name": "超长操作费",
+          "kind": "surcharge",
+          "currency": "CNY",
+          "unit": "shipment",
+          "per_piece": true,
+          "charge_once": true,
+          "when": [
+            {
+              "field": "longest_side_cm",
+              "op": "gt",
+              "value": "100"
+            }
+          ],
+          "pricing": {
+            "type": "rate",
+            "rate": "200"
+          },
+          "source": {
+            "sheet": "合成-澳洲快递",
+            "cell": "E4",
+            "note": "任一件最长边超过 100 cm，整票收一次"
+          }
+        },
+        {
+          "id": "clearance",
+          "name": "清关服务费",
+          "kind": "fee",
+          "currency": "AUD",
+          "unit": "percent",
+          "minimum": "20",
+          "maximum": "60",
+          "pricing": {
+            "type": "value_percent",
+            "of": "declared_value",
+            "percent": "2"
+          },
+          "source": {
+            "sheet": "合成-澳洲快递",
+            "cell": "E5"
+          }
+        },
+        {
+          "id": "insurance",
+          "name": "保险费",
+          "kind": "fee",
+          "currency": "AUD",
+          "unit": "percent",
+          "optional": true,
+          "minimum": "5",
+          "pricing": {
+            "type": "value_percent",
+            "of": "insured_amount",
+            "percent": "1.5"
+          },
+          "source": {
+            "sheet": "合成-澳洲快递",
+            "cell": "E6"
+          }
+        },
+        {
+          "id": "gst",
+          "name": "进口商品服务税",
+          "kind": "tax",
+          "when": [
+            {
+              "field": "declared_value",
+              "op": "gt",
+              "value": "1000",
+              "currency": "AUD"
+            }
+          ],
+          "pricing": {
+            "type": "manual",
+            "note": "申报货值超过 1000 AUD 须缴商品服务税，税费待核定"
+          },
+          "source": {
+            "sheet": "合成-澳洲快递",
+            "note": "表下脚注 1"
+          }
+        },
+        {
+          "id": "battery",
+          "name": "内装电池附加",
+          "kind": "surcharge",
+          "when": [
+            {
+              "field": "category",
+              "op": "eq",
+              "value": "带电"
+            }
+          ],
+          "pricing": {
+            "type": "manual",
+            "note": "按单个电池的功率和重量另计，模型不能计算，须人工核定"
+          },
+          "source": {
+            "sheet": "合成-澳洲快递",
+            "cell": "E7"
+          }
+        }
+      ],
+      "status": {
+        "state": "confirmed",
+        "by": "合成样本",
+        "at": "2026-12-06"
+      }
+    },
+    {
+      "id": "L12-PARCEL-NZ",
+      "name": "合成小包 新西兰 两种算法取高",
+      "layout": "P4-2c：按三边之和与按重量分别查档，取较高者",
+      "mode": "express",
+      "destination": {
+        "country": "新西兰"
+      },
+      "categories": [
+        "普货"
+      ],
+      "validity": {
+        "until": "2027-03-31"
+      },
+      "charges": [
+        {
+          "id": "freight",
+          "name": "运费",
+          "kind": "freight",
+          "currency": "CNY",
+          "pricing": {
+            "type": "max_of",
+            "options": [
+              {
+                "unit": "kg",
+                "pricing": {
+                  "type": "tiers",
+                  "bounds": "lower_exclusive",
+                  "tiers": [
+                    {
+                      "from": "0",
+                      "to": "5",
+                      "rate": "40"
+                    },
+                    {
+                      "from": "5",
+                      "to": "30",
+                      "rate": "36"
+                    }
+                  ]
+                },
+                "source": {
+                  "sheet": "合成-新西兰",
+                  "range": "B3:C4"
+                }
+              },
+              {
+                "unit": "sides_cm",
+                "pricing": {
+                  "type": "tiers",
+                  "bounds": "lower_exclusive",
+                  "tiers": [
+                    {
+                      "from": "0",
+                      "to": "90",
+                      "amount": "150"
+                    },
+                    {
+                      "from": "90",
+                      "to": "150",
+                      "amount": "260"
+                    }
+                  ]
+                },
+                "source": {
+                  "sheet": "合成-新西兰",
+                  "range": "E3:F4"
+                }
+              }
+            ]
+          },
+          "source": {
+            "sheet": "合成-新西兰",
+            "range": "A2:F4"
           }
         }
       ],

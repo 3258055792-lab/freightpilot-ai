@@ -1,13 +1,16 @@
-# 标准运价模型（P4-2）
+# 标准运价模型（P4-2、P4-2b、P4-2c）
 
 按[阶段 4 试点计划](phase4-pilot-plan-2026-12-06.md)的 P4-2，由 Claude（Opus 5.5）设计。
 
 - 初版依据 P4-1 对所有者真实报价表的盘点（Pachat #1016，只含结构，不含单价）。
 - P4-2b 按真实表头的核对结果补充了 6 类收费规则（#1030、#1031、#1033）。
-- 范围：所有者 2026-12-06 决定，仓储、库内操作和打包价目这次不纳入，只做运输报价；代收货款运输报价纳入。
+- P4-2c 加了「人工核定条款」，并补了 6 条通用规则（#1044、#1045）。
+- 所有者 2026-12-06 的两项决定：
+  - 仓储、库内操作和打包价目这次不纳入，只做运输报价；代收货款运输报价纳入。
+  - 税费报价时不由系统计算，一律列为「税费待核定」，由操作员处理。
 
 - 代码：[`prototype/rate_model.py`](../prototype/rate_model.py)，包括校验和试算，只用 Python 标准库。
-- 合成样本：[`data/sample/rate-model/synthetic-book.json`](../data/sample/rate-model/synthetic-book.json)，6 类版式各一张卡（L1–L6），P4-2b 补充规则 4 张卡（L7–L10），数值全部是虚构的。
+- 合成样本：[`data/sample/rate-model/synthetic-book.json`](../data/sample/rate-model/synthetic-book.json)，6 类版式各一张卡（L1–L6），P4-2b 补充规则 4 张卡（L7–L10），P4-2c 补充 2 张卡（L11、L12），数值全部是虚构的。
 - 测试：[`prototype/tests/test_rate_model.py`](../prototype/tests/test_rate_model.py)。
 
 ```sh
@@ -40,6 +43,7 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
    ├─ origin, destination（国家、港口，可选分区表）
    ├─ categories[]    适用货类
    ├─ service, transit, validity, volumetric, limits
+   ├─ scenarios[]     结果场景，例如 ["签收", "拒签"]，第一个是默认场景
    ├─ charge_sets[]   引用的费项组
    ├─ charges[]       本卡的费项
    └─ status          pending / confirmed（确认人、时间）
@@ -52,16 +56,18 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
 | 字段 | 说明 |
 | --- | --- |
 | `id`、`name` | 卡内唯一。运费统一用 `freight`，比例费项可以引用 |
-| `kind` | `freight` 运费 / `surcharge` 附加费 / `fee` 杂费。每张卡至少要有一项运费 |
-| `currency` | 三位币种代码。比例费项沿用基数的币种 |
-| `unit` | `kg`、`g`、`m3`、`piece`（件）、`shipment`（票）、`sku`（SKU 数）、`product`（品名数）、`container:<柜型>`，或比例费项专用的 `percent` |
+| `kind` | `freight` 运费 / `surcharge` 附加费 / `fee` 杂费 / `tax` 税费。每张卡至少要有一项运费。税费只能用 `manual` 或 `actual` 计价，系统不算 |
+| `currency` | 三位币种代码。比例费项沿用基数的币种；待核定的费项可以不写 |
+| `unit` | `kg`、`g`、`m3`、`piece`（件）、`shipment`（票）、`sku`（SKU 数）、`product`（品名数）、`sides_cm`（单件三边之和）、`container:<柜型>`，或比例费项专用的 `percent`。待核定和取较高者的费项不写 |
 | `pricing` | 计价方式，见下表 |
-| `minimum` | 最低收费。按本费项算出的金额低于它时，按它收 |
+| `minimum` | 最低收费。按本费项算出的金额低于它时，按它收。逐件费项按每件分别适用 |
+| `maximum` | 封顶。算出的金额高于它时，按它收。逐件费项按整票合计封顶 |
 | `min_quantity` | 最低计费量。不足时把计费量上调到这个数再计价，例如最低起收 2 方 |
 | `rounding` | 计费量进位，例如 `{"step":"0.5","mode":"up"}`，表示不足 0.5 kg 按 0.5 kg 计 |
 | `when` | 适用条件，见下文「条件」。所有条件同时满足才收；缺少判断所需的信息时，不出金额 |
 | `per_piece` | 逐件计收，例如单件超重、超长、超围长。每件单独判断条件，符合的件各收一次；不同的逐件费项可以叠加 |
-| `contingent` | 只在特定情况下收取，写明情况，例如「客户拒签时收取」。照常计算，但单独列出，不计入合计 |
+| `charge_once` | 和 `per_piece` 一起用：任一件符合条件，整票只收一次 |
+| `scenarios` | 适用的结果场景，例如 `["拒签"]`。不写就是所有场景都收 |
 | `optional` | 由操作员选择是否收取，例如偏远派送 |
 | `source` | 原表位置：`sheet` 加 `cell` 或 `range`，PDF 用 `page`。表上的脚注要人工录入，用 `note` 说明出处 |
 
@@ -74,8 +80,10 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
 | `first_additional` | ④ 首重续重 | 首重 `first` 收 `first_amount`，超出部分按 `step` 向上取整，每步收 `step_amount`；`up_to` 是适用上限 |
 | `zone_tiers` | ⑤ 分区矩阵 | 先用分区表把邮编换成分区，再按档位和分区查价 |
 | `percent` | ⑥ 比例费项，如燃油附加 | 按 `of` 列出的费项合计乘以百分比。只计实际收取的费项；基数涉及多个币种时不出金额 |
-| `value_percent` | 税费、清关费、代收手续费 | 按申报货值（`of: "declared_value"`）或代收金额（`of: "cod_amount"`）乘以百分比。货值或代收金额的币种必须和费项币种相同 |
+| `value_percent` | 清关费、代收手续费、保险费 | 按申报货值（`declared_value`）、代收金额（`cod_amount`）或投保金额（`insured_amount`）乘以百分比。基数的币种必须和费项币种相同 |
+| `max_of` | 两种算法取较高者 | `options` 里列至少两种算法，每种有自己的单位和计价方式（`rate`、`tiers`、`first_additional`），分别算出后取较高者。例如按重量查档和按三边之和查档 |
 | `actual` | 按实结算 | 表上没有金额。只列为「待核定」，绝不估算，合计不含这一项 |
+| `manual` | 人工核定条款 | 模型算不了的条款，`note` 写明条款内容，附原表位置。只列为「待核定」，由操作员处理 |
 
 `zone_tiers` 可以加 `beyond`：最后一档必须是整档一口价，超出这一档的部分按 `step` 向上取整，每步加收该分区的 `values`。对应 ⑤ 里「超出末档后每增 1 kg 加价」的写法。
 
@@ -110,7 +118,8 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
 | 字段 | 说明 |
 | --- | --- |
 | `validity` | `from` 和 `until` 都可以不填，因为 P4-1 发现不能假定表上有有效期。没有写明时，试算照常进行，但会提示人工确认仍然有效；写了的，过期或未生效就不出金额 |
-| `volumetric` | 体积重。快递、空运用 `divisor_cm3_per_kg`（如 6000）；按每立方米折算的用 `kg_per_m3`。计费重量取实重和体积重中较大的一个。可以加 `when`，例如「任一边达到 60 cm 才计体积重」 |
+| `volumetric` | 体积重。快递、空运用 `divisor_cm3_per_kg`（如 6000）；按每立方米折算的用 `kg_per_m3`。计费重量取实重和体积重中较大的一个。可以加 `when`，例如「任一边达到 60 cm 才计体积重」。`from_pieces: true` 时按逐件的长宽高算体积，不用询价填的总体积；再加 `side_rounding` 可以先把每条边取整，例如 `{"step": "1", "mode": "down"}` 表示先向下取整到厘米 |
+| `scenarios` | 结果场景，例如 `["签收", "拒签", "改派"]`。第一个是默认场景，合计按它算；其余场景各自算一套完整的费用，单独列出 |
 | `limits` | `max_weight_kg`、`max_volume_m3`、`max_kg_per_m3`（密度），超过就不出金额 |
 | `status` | 导入后为 `pending`，人工核对后改为 `confirmed`，并记录确认人和时间。未确认的卡不能试算 |
 | `layout` | 可选，记录原表版式，便于核对 |
@@ -121,7 +130,7 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
 
 - 目的国、货类、城市、邮编；
 - 毛重、体积、件数，以及逐件明细（`pieces_detail`：每件的重量和长宽高）；
-- 申报货值、代收金额（`{"amount": "400", "currency": "EUR"}`）；
+- 申报货值、代收金额、投保金额（`{"amount": "400", "currency": "EUR"}`）；
 - SKU 数、品名数、柜型和柜数；
 - 选择收取的可选费项、报价日期。
 
@@ -129,9 +138,9 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
 
 - `lines`：每个费项一行，包括金额、计算过程和原表位置；
 - `totals`：**按币种分别合计，不做汇率换算**；
-- `pending_lines`：按实结算、待核定的费项，没有金额；
-- `contingent_lines`：只在特定情况下收取的费项，比如拒签费，不计入合计；
-- `complete`：没有待核定的费项时为 true；
+- `pending_lines`：待核定的费项，没有金额。包括按实结算（`actual`）、人工核定条款（`manual`）和税费；条件是否成立还不确定的人工条款也列在这里，并注明「是否适用待核」；
+- `complete`：没有待核定的费项时为 true。为 false 时，操作员处理完这些费项之前，报价不算完成；
+- `scenario` 和 `other_scenarios`：卡上定义了结果场景时才有。合计按默认场景算；其他场景各有自己的 `lines` 和 `totals`；
 - `blocked` 和 `warnings`。
 
 只要有一条 `blocked`，就不输出任何金额。原因代码如下：
@@ -166,14 +175,40 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
 
 | 核对发现 | 模型表达 | 合成样本 |
 | --- | --- | --- |
-| 以申报货值或代收额为基数、带门槛的费项（税费、清关费、代收手续费） | `value_percent`，门槛写在 `when` 里并带币种 | `L7` 进口增值税、`L8` 代收手续费 |
-| 签收和拒签收不同的费 | `contingent` 单独列出 | `L8` 拒签退回费 |
+| 以申报货值或代收额为基数、带门槛的费项（税费、清关费、代收手续费） | `value_percent`，门槛写在 `when` 里并带币种；P4-2c 起税费改为待核定 | `L7` 清关费、`L8` 代收手续费 |
+| 签收和拒签收不同的费 | 结果场景 `scenarios`（P4-2c 起，取代初版的 `contingent`） | `L8` 拒签退回费 |
 | 按单件尺寸或重量触发、可叠加的附加费 | `per_piece`，加上逐件字段 | `L7` 超尺寸、单件超重 |
 | 不足最低起收方数时上调计费量 | `min_quantity` | `L9` |
 | 「或」条件、按城市判断、任一边达到阈值才计体积重 | `any`、`city`、`volumetric.when` | `L7`、`L8`、`L9` |
 | 分区矩阵超出末档后按步加价 | `zone_tiers.beyond` | `L10` |
 | 按实结算 | `actual`，列为待核定 | `L8` 偏远地址派送 |
 | 按 SKU 数、品名数收费 | 单位 `sku`、`product` | `L9` 多品名申报费 |
+
+## P4-2c：人工核定条款和 6 条通用规则
+
+复核（#1044）显示，P4-2b 补的规则都生效了，但剩下的是长尾：每张表各有一两条特别的条款，逐条加进模型永远补不完。P4-2c 因此分两部分。
+
+**A. 人工核定条款。** 模型算不了的条款写成 `manual` 费项，附原表位置。报价时一律列为待核定，`complete` 为 false，直到操作员处理完。系统不会悄悄漏算，算不了的部分交给人。以下条款按此处理：
+
+- 按单个电池的功率和重量计费；
+- 每箱 SKU 有额度，只对超出部分收费；
+- 报关续页按页收费；
+- 同一税号同批包裹合并计税；
+- 付款方代扣时按比例扣减；
+- 以到岸价为基础的复合税基。
+
+**税费：** 按所有者决定，系统不计算，`kind: "tax"` 的费项只能写成 `manual` 或 `actual`。
+
+**B. 6 条通用规则：**
+
+| 核对发现 | 模型表达 | 合成样本 |
+| --- | --- | --- |
+| 任一件触发，整票只收一次 | `per_piece` + `charge_once` | `L11` 超长操作费 |
+| 各边先取整到厘米，再相乘算体积 | `volumetric.from_pieces` + `side_rounding` | `L11` |
+| 按三边之和、按重量分别查档，取较高者 | `max_of`，单位 `sides_cm` | `L12` |
+| 费用有下限和上限，逐件费用有合计封顶 | `minimum`、`maximum` | `L11` 清关服务费、重件搬运费 |
+| 保费按投保金额计 | `value_percent`，基数为 `insured_amount` | `L11` 保险费 |
+| 签收、拒签、改派各用一整套费用 | 卡上的 `scenarios` + 费项上的 `scenarios` | `L8` |
 
 ## 仍不覆盖
 
@@ -182,12 +217,15 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
 3. **一张卡只对应一个目的国。** 多国同价的表在导入时拆成多张卡；同一国家按城市不同价时，用多项带城市条件的运费表达（见 `L9`）。
 4. **辅助页（27 张）和只有嵌入图片的页（2 张）不进模型。** 需要的话，作为 `note` 来源由人工录入。
 5. **逐件费项只支持固定单价和档位计价**，最低收费按每件分别计算。
+6. **按三边之和计价（`sides_cm`）只适用于单件**，多件货会提示缺少信息。
+7. **改派的次数和新地址**：「改派」可以作为结果场景，但费用要随次数或新地址变化时，写成人工核定条款。
 
 ## 下一步
 
 - **sukiyaki-Codex 复核（需所有者回「执行」）**，按 #1034 的口径：
   - 先逐张定范围，仓储类表标「范围外」单列；
-  - 范围内的表分三档记录：完整覆盖 / 含按实待核项 / 仍缺规则；
+  - 范围内的表分三档记录：完整覆盖 / 含待核项（按实结算、人工核定条款或税费）/ 仍缺规则；
+  - 目标是「仍缺规则」为 0；
   - 只回报结构，不发单价。
 - **P4-3 Excel 导入器**：从原表生成本模型的运价簿，映射模板经人确认后保存；导入后所有卡都是 `pending`。
 - **P4-5**：工作台改为使用本模型试算，替代 `demo-rates.json` 的规则格式和写死巴西表的计算。

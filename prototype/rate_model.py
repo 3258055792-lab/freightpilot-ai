@@ -5,7 +5,8 @@ A rate book is JSON produced by an importer (P4-3 Excel, P4-4 PDF) from one
 source file. Calculation is deterministic and uses Decimal only. Every amount
 line carries the source location it came from. Cards that a person has not
 confirmed are never priced. Currencies are never converted. Charges settled
-"at actual cost" are listed as pending and never estimated.
+"at actual cost", clauses the model cannot compute and taxes are listed as
+pending for a person and never estimated.
 
 See docs/rate-model.md for the field reference.
 """
@@ -18,14 +19,19 @@ from pathlib import Path
 
 SCHEMA = 'freightpilot.rate-book/1'
 MODES = {'sea', 'air', 'express', 'rail', 'truck', 'other'}
-KINDS = {'freight', 'surcharge', 'fee'}
-BASE_UNITS = {'kg', 'g', 'm3', 'piece', 'shipment', 'sku', 'product', 'percent'}
-PRICING = {'rate', 'tiers', 'first_additional', 'zone_tiers', 'percent', 'value_percent', 'actual'}
+KINDS = {'freight', 'surcharge', 'fee', 'tax'}
+BASE_UNITS = {'kg', 'g', 'm3', 'piece', 'shipment', 'sku', 'product', 'sides_cm', 'percent'}
+UNIT_LABELS = {'kg': '计费重量', 'g': '计费重量', 'm3': '体积', 'piece': '件数', 'shipment': '票',
+               'sku': 'SKU 数', 'product': '品名数', 'sides_cm': '三边之和'}
+PRICING = {'rate', 'tiers', 'first_additional', 'zone_tiers', 'percent', 'value_percent', 'actual', 'manual', 'max_of'}
+PENDING = {'actual', 'manual'}
+MAX_OF_PRICING = {'rate', 'tiers', 'first_additional'}
 PER_PIECE_PRICING = {'rate', 'tiers'}
-VALUE_BASES = {'declared_value', 'cod_amount'}
+VALUE_BASES = {'declared_value', 'cod_amount', 'insured_amount'}
+VALUE_LABELS = {'declared_value': '申报货值', 'cod_amount': '代收金额', 'insured_amount': '投保金额'}
 BOUNDS = {'lower_exclusive', 'lower_inclusive'}
 SHIPMENT_FIELDS = {'category', 'city', 'postcode', 'zone', 'weight_kg', 'volume_m3', 'pieces', 'density_kg_per_m3',
-                   'declared_value', 'cod_amount', 'sku_count', 'product_count', 'longest_side_cm',
+                   'declared_value', 'cod_amount', 'insured_amount', 'sku_count', 'product_count', 'longest_side_cm',
                    'heaviest_piece_kg'}
 PIECE_FIELDS = {'piece_weight_kg', 'length_cm', 'width_cm', 'height_cm', 'longest_side_cm', 'length_plus_girth_cm'}
 TEXT_FIELDS = {'category', 'city', 'postcode', 'zone'}
@@ -139,6 +145,87 @@ def check_tiers(tiers, where, problems, zone=False):
             check_source(tier['source'], here, problems)
 
 
+def check_pricing(p, ptype, where, problems, zone_maps):
+    if ptype == 'rate':
+        dec(p.get('rate'), f'{where}.rate', problems)
+        if 'per' in p:
+            dec(p['per'], f'{where}.per', problems, positive=True)
+    elif ptype in {'tiers', 'zone_tiers'}:
+        if p.get('bounds') not in BOUNDS:
+            problems.append(f'{where}.bounds: 档位边界必须人工确认，应为 {sorted(BOUNDS)} 之一')
+        if 'per' in p:
+            dec(p['per'], f'{where}.per', problems, positive=True)
+        check_tiers(p.get('tiers'), where, problems, zone=ptype == 'zone_tiers')
+        if ptype == 'zone_tiers':
+            if p.get('zone_map') not in zone_maps:
+                problems.append(f'{where}.zone_map: 找不到分区表 {p.get("zone_map")!r}')
+            beyond = p.get('beyond')
+            if beyond is not None:
+                last = (p.get('tiers') or [{}])[-1]
+                if not isinstance(last, dict) or last.get('to') is None or last.get('mode') != 'amount':
+                    problems.append(f'{where}.beyond: 末档必须有上限且为整档一口价(amount)，才能按步加价')
+                if not isinstance(beyond, dict):
+                    problems.append(f'{where}.beyond: 应为 {{"step": ..., "values": {{分区: 每步加价}}}}')
+                else:
+                    dec(beyond.get('step'), f'{where}.beyond.step', problems, positive=True)
+                    values = beyond.get('values')
+                    if not isinstance(values, dict) or not values:
+                        problems.append(f'{where}.beyond.values: 应为 分区→每步加价')
+                    else:
+                        for name, value in values.items():
+                            dec(value, f'{where}.beyond.values.{name}', problems)
+    elif ptype == 'first_additional':
+        for key in ('first', 'step'):
+            dec(p.get(key), f'{where}.{key}', problems, positive=True)
+        for key in ('first_amount', 'step_amount'):
+            dec(p.get(key), f'{where}.{key}', problems)
+        if p.get('up_to') is not None:
+            dec(p.get('up_to'), f'{where}.up_to', problems, positive=True)
+    elif ptype == 'percent':
+        dec(p.get('percent'), f'{where}.percent', problems)
+        if not isinstance(p.get('of'), list) or not p.get('of'):
+            problems.append(f'{where}.of: 列出按比例计算的费项 id')
+    elif ptype == 'value_percent':
+        dec(p.get('percent'), f'{where}.percent', problems)
+        if p.get('of') not in VALUE_BASES:
+            problems.append(f'{where}.of: 应为 {sorted(VALUE_BASES)} 之一')
+    elif ptype in PENDING:
+        if 'note' in p and not (isinstance(p['note'], str) and p['note'].strip()):
+            problems.append(f'{where}.note: 写明待核定的内容')
+        if ptype == 'manual' and not p.get('note'):
+            problems.append(f'{where}.note: 人工核定条款必须写明条款内容')
+    elif ptype == 'max_of':
+        options = p.get('options')
+        if not isinstance(options, list) or len(options) < 2:
+            problems.append(f'{where}.options: 至少两种算法')
+            return
+        for i, option in enumerate(options):
+            here = f'{where}.options[{i}]'
+            if not isinstance(option, dict):
+                problems.append(f'{here}: 应为对象')
+                continue
+            if not unit_ok(option.get('unit')) or option.get('unit') == 'percent':
+                problems.append(f'{here}.unit: 应为计费单位')
+            inner = option.get('pricing') if isinstance(option.get('pricing'), dict) else {}
+            if inner.get('type') not in MAX_OF_PRICING:
+                problems.append(f'{here}.pricing.type: 应为 {sorted(MAX_OF_PRICING)} 之一')
+            else:
+                check_pricing(inner, inner['type'], f'{here}.pricing', problems, zone_maps)
+            check_extras(option, here, problems)
+
+
+def check_extras(item, where, problems):
+    """min_quantity and rounding, shared by charges and max_of options."""
+    if 'min_quantity' in item:
+        dec(item['min_quantity'], f'{where}.min_quantity', problems, positive=True)
+    rounding = item.get('rounding')
+    if rounding is not None:
+        if not isinstance(rounding, dict) or rounding.get('mode') not in ROUNDING:
+            problems.append(f'{where}.rounding.mode: 应为 {sorted(ROUNDING)} 之一')
+        else:
+            dec(rounding.get('step'), f'{where}.rounding.step', problems, positive=True)
+
+
 def check_charge(charge, where, problems, zone_maps):
     if not isinstance(charge, dict):
         problems.append(f'{where}: 应为对象')
@@ -148,81 +235,48 @@ def check_charge(charge, where, problems, zone_maps):
             problems.append(f'{where}.{key}: 必填')
     if charge.get('kind') not in KINDS:
         problems.append(f'{where}.kind: 应为 {sorted(KINDS)} 之一')
-    unit = charge.get('unit')
-    if not unit_ok(unit):
-        problems.append(f'{where}.unit: 应为 {sorted(BASE_UNITS)} 或 container:<柜型>')
     pricing = charge.get('pricing')
     ptype = pricing.get('type') if isinstance(pricing, dict) else None
     if ptype not in PRICING:
         problems.append(f'{where}.pricing.type: 应为 {sorted(PRICING)} 之一')
         ptype = None
-    if ptype and ptype != 'actual' and (ptype in {'percent', 'value_percent'}) != (unit == 'percent'):
+    if charge.get('kind') == 'tax' and ptype not in PENDING:
+        problems.append(f'{where}: 税费暂不由系统计算（所有者 2026-12-06 决定），计价方式应为 manual 或 actual')
+    unit = charge.get('unit')
+    if ptype in PENDING or ptype == 'max_of':
+        if unit is not None and not unit_ok(unit):
+            problems.append(f'{where}.unit: 应为 {sorted(BASE_UNITS)} 或 container:<柜型>')
+    elif not unit_ok(unit):
+        problems.append(f'{where}.unit: 应为 {sorted(BASE_UNITS)} 或 container:<柜型>')
+    elif ptype and (ptype in {'percent', 'value_percent'}) != (unit == 'percent'):
         problems.append(f'{where}: 只有 percent 和 value_percent 计价使用 percent 单位')
     currency = charge.get('currency')
-    needs_currency = ptype not in {'percent', 'actual'}
+    needs_currency = ptype not in {'percent'} | PENDING
     if (needs_currency or currency is not None) and not (isinstance(currency, str) and len(currency) == 3
                                                          and currency.isupper()):
         problems.append(f'{where}.currency: 应为三位大写币种代码，例如 CNY；币种按费项记录')
-    p = pricing or {}
-    if ptype == 'rate':
-        dec(p.get('rate'), f'{where}.pricing.rate', problems)
-        if 'per' in p:
-            dec(p['per'], f'{where}.pricing.per', problems, positive=True)
-    elif ptype in {'tiers', 'zone_tiers'}:
-        if p.get('bounds') not in BOUNDS:
-            problems.append(f'{where}.pricing.bounds: 档位边界必须人工确认，应为 {sorted(BOUNDS)} 之一')
-        if 'per' in p:
-            dec(p['per'], f'{where}.pricing.per', problems, positive=True)
-        check_tiers(p.get('tiers'), f'{where}.pricing', problems, zone=ptype == 'zone_tiers')
-        if ptype == 'zone_tiers':
-            if p.get('zone_map') not in zone_maps:
-                problems.append(f'{where}.pricing.zone_map: 找不到分区表 {p.get("zone_map")!r}')
-            beyond = p.get('beyond')
-            if beyond is not None:
-                last = (p.get('tiers') or [{}])[-1]
-                if not isinstance(last, dict) or last.get('to') is None or last.get('mode') != 'amount':
-                    problems.append(f'{where}.pricing.beyond: 末档必须有上限且为整档一口价(amount)，才能按步加价')
-                if not isinstance(beyond, dict):
-                    problems.append(f'{where}.pricing.beyond: 应为 {{"step": ..., "values": {{分区: 每步加价}}}}')
-                else:
-                    dec(beyond.get('step'), f'{where}.pricing.beyond.step', problems, positive=True)
-                    values = beyond.get('values')
-                    if not isinstance(values, dict) or not values:
-                        problems.append(f'{where}.pricing.beyond.values: 应为 分区→每步加价')
-                    else:
-                        for name, value in values.items():
-                            dec(value, f'{where}.pricing.beyond.values.{name}', problems)
-    elif ptype == 'first_additional':
-        for key in ('first', 'step'):
-            dec(p.get(key), f'{where}.pricing.{key}', problems, positive=True)
-        for key in ('first_amount', 'step_amount'):
-            dec(p.get(key), f'{where}.pricing.{key}', problems)
-        if p.get('up_to') is not None:
-            dec(p.get('up_to'), f'{where}.pricing.up_to', problems, positive=True)
-    elif ptype == 'percent':
-        dec(p.get('percent'), f'{where}.pricing.percent', problems)
-        if not isinstance(p.get('of'), list) or not p.get('of'):
-            problems.append(f'{where}.pricing.of: 列出按比例计算的费项 id')
-    elif ptype == 'value_percent':
-        dec(p.get('percent'), f'{where}.pricing.percent', problems)
-        if p.get('of') not in VALUE_BASES:
-            problems.append(f'{where}.pricing.of: 应为 {sorted(VALUE_BASES)} 之一')
+    if ptype:
+        check_pricing(pricing, ptype, f'{where}.pricing', problems, zone_maps)
     if charge.get('per_piece'):
         if ptype not in PER_PIECE_PRICING:
             problems.append(f'{where}.per_piece: 逐件费项只支持 {sorted(PER_PIECE_PRICING)} 计价')
-        if unit not in {'piece', 'kg'}:
-            problems.append(f'{where}.per_piece: 逐件费项的单位应为 piece 或 kg')
-    if 'contingent' in charge and not (isinstance(charge['contingent'], str) and charge['contingent'].strip()):
-        problems.append(f'{where}.contingent: 写明在什么情况下收取，例如「拒签时」')
-    for key in ('minimum', 'min_quantity'):
-        if key in charge:
-            dec(charge[key], f'{where}.{key}', problems, positive=key == 'min_quantity')
-    rounding = charge.get('rounding')
-    if rounding is not None:
-        if not isinstance(rounding, dict) or rounding.get('mode') not in ROUNDING:
-            problems.append(f'{where}.rounding.mode: 应为 {sorted(ROUNDING)} 之一')
-        else:
-            dec(rounding.get('step'), f'{where}.rounding.step', problems, positive=True)
+        allowed = {'piece', 'shipment'} if charge.get('charge_once') else {'piece', 'kg'}
+        if unit not in allowed:
+            problems.append(f'{where}.per_piece: 单位应为 {"、".join(sorted(allowed))}'
+                            + ('（整票只收一次）' if charge.get('charge_once') else ''))
+    elif charge.get('charge_once'):
+        problems.append(f'{where}.charge_once: 只用于逐件判断的费项（per_piece）')
+    if 'contingent' in charge:
+        problems.append(f'{where}.contingent: 已改为 scenarios，请写在适用的结果场景里')
+    minimum = dec(charge['minimum'], f'{where}.minimum', problems) if 'minimum' in charge else None
+    maximum = dec(charge['maximum'], f'{where}.maximum', problems, positive=True) if 'maximum' in charge else None
+    if minimum is not None and maximum is not None and minimum > maximum:
+        problems.append(f'{where}: 最低收费不能高于封顶')
+    check_extras(charge, where, problems)
+    scenarios = charge.get('scenarios')
+    if scenarios is not None and (not isinstance(scenarios, list) or not scenarios
+                                  or not all(isinstance(s, str) and s for s in scenarios)):
+        problems.append(f'{where}.scenarios: 应为结果场景名称的列表')
     fields = SHIPMENT_FIELDS | PIECE_FIELDS if charge.get('per_piece') else SHIPMENT_FIELDS
     for i, cond in enumerate(charge.get('when') or []):
         check_condition(cond, f'{where}.when[{i}]', problems, fields)
@@ -314,12 +368,22 @@ def validate(book):
                 dec(vol[keys[0]], f'{where}.volumetric.{keys[0]}', problems, positive=True)
             for j, cond in enumerate((vol or {}).get('when') or []):
                 check_condition(cond, f'{where}.volumetric.when[{j}]', problems, SHIPMENT_FIELDS)
+            side = (vol or {}).get('side_rounding')
+            if side is not None:
+                if not (vol or {}).get('from_pieces'):
+                    problems.append(f'{where}.volumetric.side_rounding: 只在按逐件尺寸算体积(from_pieces)时使用')
+                check_extras({'rounding': side}, f'{where}.volumetric.side', problems)
         for key in ('max_weight_kg', 'max_volume_m3', 'max_kg_per_m3'):
             if key in (card.get('limits') or {}):
                 dec(card['limits'][key], f'{where}.limits.{key}', problems, positive=True)
         for set_id in card.get('charge_sets') or []:
             if set_id not in charge_sets:
                 problems.append(f'{where}.charge_sets: 找不到费项组 {set_id!r}')
+        scenarios = card.get('scenarios')
+        if scenarios is not None and (not isinstance(scenarios, list) or len(scenarios) < 2
+                                      or len(set(scenarios)) != len(scenarios)):
+            problems.append(f'{where}.scenarios: 至少两个不重复的结果场景，第一个是默认场景，例如 ["签收", "拒签"]')
+            scenarios = None
         charges = card.get('charges') or []
         for j, charge in enumerate(charges):
             check_charge(charge, f'{where}.charges[{j}]', problems, zone_maps)
@@ -331,10 +395,15 @@ def validate(book):
         if not any(isinstance(c, dict) and c.get('kind') == 'freight' for c in all_charges):
             problems.append(f'{where}: 至少要有一项 freight（运费）')
         for c in all_charges:
-            if isinstance(c, dict) and (c.get('pricing') or {}).get('type') == 'percent':
+            if not isinstance(c, dict):
+                continue
+            if (c.get('pricing') or {}).get('type') == 'percent':
                 for ref in c['pricing'].get('of') or []:
                     if ref not in ids:
                         problems.append(f'{where}: 比例费项 {c.get("id")!r} 引用了不存在的费项 {ref!r}')
+            for name in c.get('scenarios') or []:
+                if not scenarios or name not in scenarios:
+                    problems.append(f'{where}: 费项 {c.get("id")!r} 的场景 {name!r} 不在本卡的 scenarios 里')
         status = card.get('status') or {}
         if status.get('state') not in {'pending', 'confirmed'}:
             problems.append(f'{where}.status.state: 应为 pending 或 confirmed')
@@ -383,6 +452,7 @@ def piece_facts(piece, index):
             facts[key] = number(piece[key], f'pieces_detail[{index}].{key}')
             sides.append(facts[key])
     if len(sides) == 3:
+        facts['sides'] = sides
         longest, *others = sorted(sides, reverse=True)
         facts['longest_side_cm'] = longest
         facts['length_plus_girth_cm'] = longest + 2 * sum(others)
@@ -452,7 +522,7 @@ def all_hold(conds, facts):
     for cond in value_conditions(conds):
         have = facts.get(cond['field'] + '_currency')
         if have is not None and have != cond['currency']:
-            label = '申报货值' if cond['field'] == 'declared_value' else '代收金额'
+            label = VALUE_LABELS[cond['field']]
             raise Blocked('CURRENCY_MIX', f'门槛按 {cond["currency"]} 写，{label}是 {have}，不做汇率换算')
     results = [holds(c, facts) for c in conds or []]
     if False in results:
@@ -486,13 +556,12 @@ def money(value):
 
 
 def price(charge, qty, facts):
-    """Amount, explanation and source for one quantity. Raises Blocked."""
-    name, unit, pricing = charge['name'], charge['unit'], charge['pricing']
+    """Raw amount, explanation and source for one quantity, before minimum and cap. Raises Blocked."""
+    name, unit, pricing = charge['name'], charge.get('unit'), charge['pricing']
+    note = ''
     if charge.get('min_quantity') is not None and qty < Decimal(charge['min_quantity']):
         note = f'不足最低计费量 {charge["min_quantity"]} {unit}，按最低量计；'
         qty = Decimal(charge['min_quantity'])
-    else:
-        note = ''
     rounding = charge.get('rounding')
     if rounding:
         step = Decimal(rounding['step'])
@@ -546,18 +615,30 @@ def price(charge, qty, facts):
         detail = f'首重 {pricing["first"]} 收 {pricing["first_amount"]}，续 {steps} × {pricing["step"]} 收 {pricing["step_amount"]}'
     else:  # value_percent
         base = facts.get(pricing['of'])
-        label = '申报货值' if pricing['of'] == 'declared_value' else '代收金额'
+        label = VALUE_LABELS[pricing['of']]
         if base is None:
             raise Blocked('MISSING_INPUT', f'{name}：需要{label}')
         if facts[pricing['of'] + '_currency'] != charge['currency']:
             raise Blocked('CURRENCY_MIX', f'{name}：{label}币种与费项币种 {charge["currency"]} 不同，不做汇率换算')
         amount = base * Decimal(pricing['percent']) / 100
         detail = f'{label} {money(base)} × {pricing["percent"]}%'
-    detail = note + detail
+    return amount, note + detail, source
+
+
+def apply_minimum(charge, amount, detail):
     if 'minimum' in charge and amount < Decimal(charge['minimum']):
-        detail += f'，低于最低收费按 {charge["minimum"]}'
-        amount = Decimal(charge['minimum'])
-    return amount.quantize(CENT, rounding=ROUND_HALF_UP), detail, source
+        return Decimal(charge['minimum']), f'{detail}，低于最低收费按 {charge["minimum"]}'
+    return amount, detail
+
+
+def apply_maximum(charge, amount, detail):
+    if 'maximum' in charge and amount > Decimal(charge['maximum']):
+        return Decimal(charge['maximum']), f'{detail}，超过封顶按 {charge["maximum"]}'
+    return amount, detail
+
+
+def cents(amount):
+    return amount.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 def calculate(book, card_id, shipment, quote_date=None):
@@ -571,7 +652,8 @@ def calculate(book, card_id, shipment, quote_date=None):
     blocked, warnings = [], []
 
     def block(code, message):
-        blocked.append({'code': code, 'message': message})
+        if not any(b['code'] == code and b['message'] == message for b in blocked):
+            blocked.append({'code': code, 'message': message})
 
     if card['status']['state'] != 'confirmed':
         block('UNCONFIRMED', '这张运价卡还没有人工确认，不能用于试算')
@@ -607,14 +689,19 @@ def calculate(book, card_id, shipment, quote_date=None):
         except Blocked as stop:
             block(stop.code, f'体积重：{stop.message}')
             enabled = False
+        volume = facts.get('volume_m3')
+        if enabled and vol.get('from_pieces'):
+            volume = pieces_volume(facts.get('pieces_detail'), vol.get('side_rounding'))
+            if volume is None:
+                block('MISSING_INPUT', '本卡按逐件尺寸算体积重，需要每件的长宽高')
         if enabled is None:
             block('MISSING_INPUT', '本卡按条件启用体积重，判断需要的尺寸等信息缺失')
-        elif enabled and facts.get('volume_m3') is None:
+        elif enabled and volume is None and not vol.get('from_pieces'):
             block('MISSING_INPUT', '本卡按实重与体积重取大计费，需要总体积')
-        elif enabled:
+        elif enabled and volume is not None:
             factor = (Decimal(vol['kg_per_m3']) if 'kg_per_m3' in vol
                       else Decimal(1000000) / Decimal(vol['divisor_cm3_per_kg']))
-            chargeable = max(facts['weight_kg'], facts['volume_m3'] * factor)
+            chargeable = max(facts['weight_kg'], volume * factor)
     limits = card.get('limits') or {}
     for key, fact, label in (('max_weight_kg', 'weight_kg', '重量'), ('max_volume_m3', 'volume_m3', '体积'),
                              ('max_kg_per_m3', 'density_kg_per_m3', '密度')):
@@ -627,6 +714,11 @@ def calculate(book, card_id, shipment, quote_date=None):
                  'product': (facts.get('product_count'), '品名数'), 'shipment': (Decimal(1), '')}
         if unit == 'g':
             value, label = chargeable * 1000 if chargeable is not None else None, '毛重'
+        elif unit == 'sides_cm':
+            pieces = facts.get('pieces_detail') or []
+            if len(pieces) != 1 or 'sides' not in pieces[0]:
+                raise Blocked('MISSING_INPUT', '按三边之和计价只适用于单件，需要这一件的长宽高')
+            value, label = sum(pieces[0]['sides']), '三边之和'
         elif unit in known:
             value, label = known[unit]
         else:
@@ -637,110 +729,162 @@ def calculate(book, card_id, shipment, quote_date=None):
             raise Blocked('MISSING_INPUT', f'需要{label}')
         return value
 
+    def one_charge(charge):
+        """('line', amount, detail, source), ('pending', note), ('percent',) or None when it does not apply."""
+        ptype = charge['pricing']['type']
+        if charge.get('per_piece'):
+            result = per_piece_charge(charge, facts)
+            return None if result is None else ('line', *result)
+        applies = all_hold(charge.get('when'), facts)
+        if applies is False:
+            return None
+        if ptype in PENDING:
+            note = charge['pricing'].get('note') or ('税费待核定' if charge['kind'] == 'tax' else '按实结算，金额待核定')
+            return 'pending', note + ('（是否适用待核）' if applies is None else '')
+        if applies is None:
+            raise Blocked('MISSING_INPUT', '适用条件需要的信息缺失')
+        if ptype == 'percent':
+            return ('percent',)
+        if ptype == 'zone_tiers' and facts.get('zone') is None:
+            return ('skip',)  # already blocked: no postcode, or postcode outside the zones
+        if ptype == 'max_of':
+            best = None
+            parts = []
+            for option in charge['pricing']['options']:
+                sub = {'name': charge['name'], 'unit': option['unit'], 'pricing': option['pricing'],
+                       'source': option.get('source', charge['source']), 'rounding': option.get('rounding'),
+                       'min_quantity': option.get('min_quantity')}
+                amount, detail, source = price(sub, quantity(option['unit']), facts)
+                parts.append(f'按{UNIT_LABELS.get(option["unit"], option["unit"])}：{detail} = {money(amount)}')
+                if best is None or amount > best[0]:
+                    best = (amount, source)
+            amount, detail, source = best[0], '取较高者。' + '；'.join(parts), best[1]
+        else:
+            qty = Decimal(1) if ptype == 'value_percent' else quantity(charge['unit'])
+            amount, detail, source = price(charge, qty, facts)
+        amount, detail = apply_minimum(charge, amount, detail)
+        amount, detail = apply_maximum(charge, amount, detail)
+        return 'line', cents(amount), detail, source
+
     charges = list(card.get('charges') or [])
     for set_id in card.get('charge_sets') or []:
         charges += sets[set_id].get('charges') or []
     chosen = set(shipment.get('optional_charges') or [])
-    lines, contingent, pending, amounts, failed, percent_charges = [], [], [], {}, set(), []
-    for charge in charges:
-        if charge.get('optional') and charge['id'] not in chosen:
-            continue
-        try:
-            if charge.get('per_piece'):
-                result = per_piece_charge(charge, facts)
-                if result is None:
-                    continue
-                amount, detail, source = result
+    charges = [c for c in charges if not c.get('optional') or c['id'] in chosen]
+
+    def run(scenario):
+        lines, pending, amounts, failed, percent_charges = [], [], {}, set(), []
+        for charge in charges:
+            if scenario is not None and charge.get('scenarios') is not None and scenario not in charge['scenarios']:
+                continue
+            try:
+                result = one_charge(charge)
+            except Blocked as stop:
+                message = stop.message if stop.message.startswith(charge['name']) else f'{charge["name"]}：{stop.message}'
+                block(stop.code, message)
+                failed.add(charge['id'])
+                continue
+            if result is None:
+                continue
+            if result[0] == 'skip':
+                failed.add(charge['id'])
+            elif result[0] == 'percent':
+                percent_charges.append(charge)
+            elif result[0] == 'pending':
+                pending.append({'charge': charge['id'], 'name': charge['name'], 'kind': charge['kind'],
+                                'type': charge['pricing']['type'], 'note': result[1], 'source': charge['source']})
             else:
-                applies = all_hold(charge.get('when'), facts)
-                if applies is False:
-                    continue
-                if applies is None:
-                    raise Blocked('MISSING_INPUT', '适用条件需要的信息缺失')
-                ptype = charge['pricing']['type']
-                if ptype == 'percent':
-                    percent_charges.append(charge)
-                    continue
-                if ptype == 'actual':
-                    pending.append({'charge': charge['id'], 'name': charge['name'], 'kind': charge['kind'],
-                                    'note': charge['pricing'].get('note') or '按实结算，金额待核定',
-                                    'source': charge['source']})
-                    continue
-                if ptype == 'zone_tiers' and facts.get('zone') is None:
-                    failed.add(charge['id'])  # already blocked: no postcode, or postcode outside the zones
-                    continue
-                qty = Decimal(1) if ptype == 'value_percent' else quantity(charge['unit'])
-                amount, detail, source = price(charge, qty, facts)
-        except Blocked as stop:
-            message = stop.message if stop.message.startswith(charge['name']) else f'{charge["name"]}：{stop.message}'
-            block(stop.code, message)
-            failed.add(charge['id'])
-            continue
-        line = {'charge': charge['id'], 'name': charge['name'], 'kind': charge['kind'],
-                'currency': charge['currency'], 'amount': money(amount), 'detail': detail, 'source': source}
-        if charge.get('contingent'):
-            line['condition'] = charge['contingent']
-            contingent.append(line)
-        else:
-            amounts[charge['id']] = (amount, charge['currency'])
-            lines.append(line)
-    for charge in percent_charges:
-        refs = charge['pricing']['of']
-        if any(ref in failed for ref in refs):
-            continue  # the base charge is already reported as blocked
-        base = [amounts[ref] for ref in refs if ref in amounts]
-        if not base:
-            continue  # none of its base charges applies to this shipment
-        currencies = {b[1] for b in base}
-        if len(currencies) != 1:
-            block('CURRENCY_MIX', f'{charge["name"]}：基数涉及多个币种，不做汇率换算')
-            continue
-        total = sum(b[0] for b in base)
-        amount = (total * Decimal(charge['pricing']['percent']) / 100).quantize(CENT, rounding=ROUND_HALF_UP)
-        lines.append({'charge': charge['id'], 'name': charge['name'], 'kind': charge['kind'],
-                      'currency': currencies.pop(), 'amount': money(amount),
-                      'detail': f'{money(total)} × {charge["pricing"]["percent"]}%', 'source': charge['source']})
-    if not any(l['kind'] == 'freight' for l in lines) and not any(
-            c['kind'] == 'freight' and c['id'] in failed for c in charges) and not any(
-            p['kind'] == 'freight' for p in pending):
-        block('MISSING_RATE', '没有适用于这票货的运费（例如城市不在表上）')
-    totals = {}
-    for line in lines:
-        totals[line['currency']] = totals.get(line['currency'], Decimal(0)) + Decimal(line['amount'])
-    if pending:
-        warnings.append('含按实结算的费项，合计不包括这些费用，须人工核定后另行告知')
-    if contingent:
-        warnings.append('有只在特定情况下收取的费项，单独列出，不计入合计')
+                _, amount, detail, source = result
+                amounts[charge['id']] = (amount, charge['currency'])
+                lines.append({'charge': charge['id'], 'name': charge['name'], 'kind': charge['kind'],
+                              'currency': charge['currency'], 'amount': money(amount), 'detail': detail,
+                              'source': source})
+        for charge in percent_charges:
+            refs = charge['pricing']['of']
+            if any(ref in failed for ref in refs):
+                continue  # the base charge is already reported as blocked
+            base = [amounts[ref] for ref in refs if ref in amounts]
+            if not base:
+                continue  # none of its base charges applies to this shipment
+            currencies = {b[1] for b in base}
+            if len(currencies) != 1:
+                block('CURRENCY_MIX', f'{charge["name"]}：基数涉及多个币种，不做汇率换算')
+                continue
+            total = sum(b[0] for b in base)
+            amount = cents(total * Decimal(charge['pricing']['percent']) / 100)
+            lines.append({'charge': charge['id'], 'name': charge['name'], 'kind': charge['kind'],
+                          'currency': currencies.pop(), 'amount': money(amount),
+                          'detail': f'{money(total)} × {charge["pricing"]["percent"]}%', 'source': charge['source']})
+        if not any(l['kind'] == 'freight' for l in lines) and not any(
+                c['kind'] == 'freight' and c['id'] in failed for c in charges) and not any(
+                p['kind'] == 'freight' for p in pending):
+            block('MISSING_RATE', '没有适用于这票货的运费（例如城市不在表上）'
+                  + (f'，场景「{scenario}」' if scenario else ''))
+        totals = {}
+        for line in lines:
+            totals[line['currency']] = totals.get(line['currency'], Decimal(0)) + Decimal(line['amount'])
+        return {'lines': lines, 'totals': {k: money(v) for k, v in sorted(totals.items())}, 'pending_lines': pending,
+                'complete': not pending}
+
+    names = card.get('scenarios') or [None]
+    results = {name: run(name) for name in names}
+    main = results[names[0]]
+    if main['pending_lines']:
+        warnings.append('含待人工核定的费项（按实结算、人工核定条款或税费），合计不包括这些费用，处理完之前报价不算完成')
+    if any(p['kind'] == 'tax' for p in main['pending_lines']):
+        warnings.append('税费不由系统计算，须人工核定')
     ok = not blocked
-    return {
+    result = {
         'status': 'ok' if ok else 'blocked',
         'card': card_id,
         'chargeable_weight_kg': None if chargeable is None else money(chargeable),
-        'lines': lines if ok else [],
-        'totals': {k: money(v) for k, v in sorted(totals.items())} if ok else {},
-        'complete': ok and not pending,
-        'pending_lines': pending if ok else [],
-        'contingent_lines': contingent if ok else [],
+        'lines': main['lines'] if ok else [],
+        'totals': main['totals'] if ok else {},
+        'complete': ok and main['complete'],
+        'pending_lines': main['pending_lines'] if ok else [],
         'blocked': blocked,
         'warnings': warnings,
         'source_file': book['book']['source']['file'],
         'source_sha256': book['book']['source']['sha256'],
         'notice': '按原币种分别合计，不做汇率换算。金额是内部试算，须经人工批准。',
     }
+    if names[0] is not None:
+        result['scenario'] = names[0]
+        result['other_scenarios'] = {name: results[name] for name in names[1:]} if ok else {}
+    return result
+
+
+def pieces_volume(pieces, side_rounding):
+    """Total m³ from each piece's sides, optionally rounding every side first; None if any side is missing."""
+    if not pieces or not all('sides' in p for p in pieces):
+        return None
+    total = Decimal(0)
+    for piece in pieces:
+        product = Decimal(1)
+        for side in piece['sides']:
+            if side_rounding:
+                step = Decimal(side_rounding['step'])
+                side = (side / step).to_integral_value(rounding=ROUNDING[side_rounding['mode']]) * step
+            product *= side
+        total += product
+    return total / Decimal(1000000)
 
 
 def per_piece_charge(charge, facts):
-    """Sum a per-piece charge over the pieces it applies to; None if none applies."""
+    """Per-piece charge: each matching piece pays (minimum per piece), or once per shipment; cap on the total."""
     pieces = facts.get('pieces_detail')
     if pieces is None:
         raise Blocked('MISSING_INPUT', '按单件尺寸或重量收费，需要逐件的长宽高和重量')
-    total, hits, sources = Decimal(0), 0, []
+    total, hits, source = Decimal(0), 0, charge['source']
     for index, piece in enumerate(pieces, 1):
         here = {**facts, **piece}
         applies = all_hold(charge.get('when'), here)
         if applies is None:
             raise Blocked('MISSING_INPUT', f'第 {index} 件缺少判断所需的尺寸或重量')
         if not applies:
+            continue
+        hits += 1
+        if charge.get('charge_once'):
             continue
         if charge['unit'] == 'kg':
             if 'piece_weight_kg' not in piece:
@@ -749,12 +893,18 @@ def per_piece_charge(charge, facts):
         else:
             qty = Decimal(1)
         amount, _, source = price(charge, qty, here)
-        total += amount
-        hits += 1
-        sources.append(source)
+        amount, _ = apply_minimum(charge, amount, '')
+        total += cents(amount)
     if not hits:
         return None
-    return total, f'{hits} 件符合条件，逐件计收', sources[0]
+    if charge.get('charge_once'):
+        amount, _, source = price(charge, Decimal(1), facts)
+        amount, _ = apply_minimum(charge, amount, '')
+        total, detail = cents(amount), f'{hits} 件符合条件，整票只收一次'
+    else:
+        detail = f'{hits} 件符合条件，逐件计收'
+    total, detail = apply_maximum(charge, total, detail)
+    return cents(total), detail, source
 
 
 def main(argv=None):
