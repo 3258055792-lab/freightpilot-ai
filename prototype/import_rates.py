@@ -113,6 +113,7 @@ class Reader:
             self.sheetnames = self.values.sheetnames
         self.issues = []
         self.special = []
+        self.unpriced = []
         self.sheets = {}
         self.use({})
 
@@ -463,7 +464,12 @@ def import_column_tiers(reader, block, sheet):
         if not tiers and specials:
             continue  # the whole row is 单询/拒运: listed under special, no card
         if not tiers:
-            reader.issue(sheet, f'{bands[0][0] if bands else "?"}{row}', '这一行没有任何档位价格')
+            # Every price cell of the row is empty. Nothing is guessed: no card, and the row is
+            # listed under unpriced_rows for a person to check against the source.
+            cells = f'{bands[0][0]}{row}:{bands[-1][0]}{row}' if bands else f'?{row}'
+            reader.unpriced.append({'sheet': sheet.name, 'cells': cells,
+                                    'key': '/'.join(table[row].get(field) or '' for field in block['key']),
+                                    'note': '整行无价，待人工核实'})
             continue
         pricing = {'type': 'tiers', 'bounds': block['bounds'], 'tiers': tiers}
         freight = freight_charge(block, pricing, source(sheet, cells=f'{bands[0][0]}{row}:{bands[-1][0]}{row}'))
@@ -699,6 +705,7 @@ def import_workbook(xlsx, template):
         'cards': [{'id': c['id'], 'name': c['name'], **c['import'],
                    'tiers': len((c['charges'][0]['pricing'].get('tiers') or [])) or None} for c in book['cards']],
         'special': reader.special,
+        'unpriced_rows': reader.unpriced,
         'issues': reader.issues,
         'model_problems': problems,
         'ok': not reader.issues and not problems,

@@ -203,6 +203,21 @@ class TemplateGapTests(unittest.TestCase):
         gap = self.price('AIR-美国-纺织', destination_country='美国', category='纺织', weight_kg='50', volume_m3='0.1')
         self.assertEqual({b['code'] for b in gap['blocked']}, {'MISSING_RATE'})  # the 单询 band is never priced
 
+    def test_a_row_with_every_price_empty_is_listed_not_guessed(self):
+        from openpyxl import load_workbook
+        wb = load_workbook(self.good)
+        for cell in ('C7', 'D7', 'E7'):  # 美国 · 纺织: every price cell blank
+            wb['横向重量档'][cell] = None
+        path = Path(self.tmp.name) / 'blank-row-quotes.xlsx'
+        wb.save(path)
+        book, report = import_workbook(path, self.template)
+        self.assertTrue(report['ok'], report)
+        self.assertNotIn('AIR-美国-纺织', {c['id'] for c in book['cards']})
+        self.assertIn('AIR-美国-普货', {c['id'] for c in book['cards']})
+        self.assertEqual(report['unpriced_rows'], [{'sheet': '横向重量档', 'cells': 'C7:E7', 'key': '美国/纺织',
+                                                    'note': '整行无价，待人工核实'}])
+        self.assertEqual(self.report['unpriced_rows'], [])
+
     def test_constants_from_fixed_cells(self):
         pricing = self.cards['HDR-西班牙']['charges'][0]['pricing']
         self.assertEqual(pricing, {'type': 'first_additional', 'first': '0.5', 'step': '0.5', 'up_to': '20',
