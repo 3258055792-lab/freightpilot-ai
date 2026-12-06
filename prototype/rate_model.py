@@ -294,8 +294,8 @@ def validate(book):
     sha = source.get('sha256')
     if not (isinstance(sha, str) and len(sha) == 64 and all(c in '0123456789abcdef' for c in sha)):
         problems.append('book.source.sha256: 应为原始文件的 64 位小写 SHA-256')
-    if source.get('kind') not in {'xlsx', 'pdf', 'manual'}:
-        problems.append('book.source.kind: 应为 xlsx、pdf 或 manual')
+    if source.get('kind') not in {'xlsx', 'xls', 'pdf', 'manual'}:
+        problems.append('book.source.kind: 应为 xlsx、xls、pdf 或 manual')
     zone_maps = {}
     for i, zmap in enumerate(book.get('zone_maps') or []):
         where = f'zone_maps[{i}]'

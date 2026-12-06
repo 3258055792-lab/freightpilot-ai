@@ -12,7 +12,9 @@ from import_rates import TemplateError, confirm, import_workbook
 from rate_model import calculate, validate
 from tests.synthetic_workbook import build
 
-TEMPLATE_PATH = Path(__file__).resolve().parents[2] / 'data/sample/rate-model/import-template.json'
+SAMPLES = Path(__file__).resolve().parents[2] / 'data/sample/rate-model'
+TEMPLATE_PATH = SAMPLES / 'import-template.json'
+XLS_PATH = SAMPLES / 'synthetic-quotes.xls'
 DAY = '2026-12-10'
 
 
@@ -36,7 +38,7 @@ class ExcelImportTests(unittest.TestCase):
     def test_every_layout_becomes_pending_cards(self):
         self.assertTrue(self.report['ok'], self.report)
         self.assertEqual(list(self.cards()), ['EXP-德国', 'EXP-法国', 'EXP2-英国', 'AIR-美国-普货', 'AIR-美国-带电',
-                                             'PARCEL-英国', 'TRUCK'])
+                                             'AIR-美国-纺织', 'HANDLE-意大利', 'PARCEL-英国', 'HDR-西班牙', 'TRUCK', 'BR'])
         self.assertEqual({c['status']['state'] for c in self.book['cards']}, {'pending'})
         self.assertEqual(validate(self.book), [])
         sha = hashlib.sha256(self.good.read_bytes()).hexdigest()
@@ -110,11 +112,13 @@ class ExcelImportTests(unittest.TestCase):
         self.assertFalse(report['ok'])
         found = {(i['sheet'], i['cell']) for i in report['issues']}
         self.assertEqual(found, {('纵向重量段', 'C5'), ('纵向重量段', 'D7:D8'), ('横向重量档', 'D3'),
-                                 ('首重续重', 'B3'), ('分区矩阵', 'A4')})
+                                 ('横向重量档', 'C7'), ('首重续重', 'B3'), ('分区矩阵', 'A4'), ('巴西分区', 'B4')})
         problems = {i['cell']: i['problem'] for i in report['issues']}
         self.assertIn('公式没有缓存值', problems['D3'])
         self.assertIn("'52元'", problems['C5'])
         self.assertIn("['20', '25']", problems['D7:D8'])
+        self.assertIn("'待定'", problems['C7'])  # a word the template does not list stays an issue
+        self.assertIn("'12.40'", problems['B4'])  # decimal point where the template says decimal comma
 
     def test_template_mistakes_are_refused(self):
         template = copy.deepcopy(self.template)
@@ -157,6 +161,109 @@ class ExcelImportTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(import_rates.main(['import', str(self.broken), str(TEMPLATE_PATH), '-o', str(missing)]), 1)
         self.assertFalse(missing.exists())
+
+
+class TemplateGapTests(unittest.TestCase):
+    """P4-3b: the five gaps found when importing six real sheets (Pachat #1063)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.good = build(Path(cls.tmp.name) / 'synthetic-quotes.xlsx')
+        cls.template = json.loads(TEMPLATE_PATH.read_text(encoding='utf-8'))
+        book, cls.report = import_workbook(cls.good, cls.template)
+        cls.book = confirm(book, ['HANDLE-意大利', 'HDR-西班牙', 'BR', 'AIR-美国-纺织'], '合成样本核对人', '2026-12-06')
+        cls.cards = {c['id']: c for c in cls.book['cards']}
+
+    def price(self, card, **shipment):
+        return calculate(self.book, card, {'category': '普货', **shipment}, DAY)
+
+    def test_a_fee_per_weight_band(self):
+        handling = self.cards['HANDLE-意大利']['charges'][1]
+        self.assertEqual((handling['id'], handling['unit'], handling['rounding']), ('handling', 'kg', {'step': '0.5', 'mode': 'up'}))
+        self.assertEqual([(t['from'], t['to'], t['amount'], t['source']['cell']) for t in handling['pricing']['tiers']],
+                         [('0', '2', '8', 'D3'), ('2', '10', '12', 'D4'), ('10', '30', '20', 'D5')])
+        for weight, lines in [('1.8', {'运费': '90.00', '处理费': '8.00'}), ('5', {'运费': '200.00', '处理费': '12.00'})]:
+            result = self.price('HANDLE-意大利', destination_country='意大利', weight_kg=weight)
+            self.assertEqual({l['name']: l['amount'] for l in result['lines']}, lines)
+
+    def test_agreed_words_are_listed_not_errors(self):
+        self.assertTrue(self.report['ok'], self.report['issues'])
+        self.assertNotIn('AIR-美国-敏感', self.cards)  # all 单询: no card
+        self.assertNotIn('AIR-美国-液体', self.cards)  # all 拒运: no card
+        self.assertNotIn('HDR-葡萄牙', self.cards)
+        special = {(s['sheet'], s['cell']): s['outcome'] for s in self.report['special']}
+        self.assertEqual(special[('横向重量档', 'C5')], '人工核定')
+        self.assertEqual(special[('横向重量档', 'C6')], '不承运')
+        self.assertEqual(special[('首重续重-表头', 'B4')], '人工核定')
+        self.assertEqual(special[('巴西分区', 'C5')], '不承运')
+        textile = self.cards['AIR-美国-纺织']['charges'][0]['pricing']['tiers']
+        self.assertEqual([(t['from'], t['to'], t['rate']) for t in textile], [('21', '45', '39'), ('100', None, '30')])
+        gap = self.price('AIR-美国-纺织', destination_country='美国', category='纺织', weight_kg='50', volume_m3='0.1')
+        self.assertEqual({b['code'] for b in gap['blocked']}, {'MISSING_RATE'})  # the 单询 band is never priced
+
+    def test_constants_from_fixed_cells(self):
+        pricing = self.cards['HDR-西班牙']['charges'][0]['pricing']
+        self.assertEqual(pricing, {'type': 'first_additional', 'first': '0.5', 'step': '0.5', 'up_to': '20',
+                                   'first_amount': '58', 'step_amount': '13'})
+        self.assertEqual(self.price('HDR-西班牙', destination_country='西班牙', weight_kg='1.2')['totals'], {'CNY': '84.00'})
+        template = copy.deepcopy(self.template)
+        template['blocks'][5]['constants']['first'] = {'cell': 'A2', 'from_text': True}  # '国家' has no number
+        book, report = import_workbook(self.good, template)
+        self.assertIsNone(book)
+        self.assertIn(('首重续重-表头', 'A2'), {(i['sheet'], i['cell']) for i in report['issues']})
+
+    def test_decimal_comma_thousands_dot_and_band_word(self):
+        pricing = self.cards['BR']['charges'][0]['pricing']
+        self.assertEqual([(t['from'], t['to'], t['values']) for t in pricing['tiers']],
+                         [('0', '1', {'Z1': '15.90', 'Z2': '18.30'}), ('1', '2.5', {'Z1': '12.40', 'Z2': '14.10'}),
+                          ('2.5', '10', {'Z1': '9.80'}), ('10', '1000', {'Z1': '8.75'})])
+        self.assertEqual(self.book['zone_maps'][1]['ranges'][0], {'from': '01000000', 'to': '19999999', 'zone': 'Z1'})
+        self.assertEqual(self.price('BR', destination_country='巴西', weight_kg='2', postcode='01310-100')['totals'],
+                         {'BRL': '24.80'})
+        refused = self.price('BR', destination_country='巴西', weight_kg='5', postcode='22000-000')
+        self.assertEqual({b['code'] for b in refused['blocked']}, {'MISSING_RATE'})
+
+    def test_number_writing_is_exact(self):
+        comma = {'decimal': ',', 'thousands': '.'}
+        for text, expected in [('12,50', '12.50'), ('1.000', '1000'), ('1.000,5', '1000.5'), ('0,5', '0.5'),
+                               ('1.5', None), ('12.5', None), ('1.00,5', None)]:
+            self.assertEqual(import_rates.normalize(text, comma), expected, text)
+        point = import_rates.DEFAULT_FORMAT
+        for text, expected in [('1,234.5', '1234.5'), ('12.5', '12.5'), ('12,50', None), ('1，000', '1000')]:
+            self.assertEqual(import_rates.normalize(text, point), expected, text)
+
+    def test_legacy_xls(self):
+        template = copy.deepcopy(self.template)
+        template['blocks'] = [copy.deepcopy(template['blocks'][0])]
+        del template['blocks'][0]['card']['charge_sets']
+        template['zone_maps'], template['charge_sets'] = [], []
+        book, report = import_workbook(XLS_PATH, template)
+        self.assertTrue(report['ok'], report)
+        self.assertEqual(book['book']['source'], {'file': 'synthetic-quotes.xls', 'kind': 'xls',
+                                                  'sha256': hashlib.sha256(XLS_PATH.read_bytes()).hexdigest()})
+        xls = {c['id']: c for c in book['cards']}
+        self.assertEqual(list(xls), ['EXP-德国', 'EXP-法国'])
+        for card in xls:
+            self.assertEqual([(t['from'], t['to'], t['rate']) for t in xls[card]['charges'][0]['pricing']['tiers']],
+                             [(t['from'], t['to'], t['rate']) for t in self.cards[card]['charges'][0]['pricing']['tiers']])
+        self.assertEqual(xls['EXP-德国']['charges'][1]['pricing']['rate'], '18')
+
+    def test_new_template_mistakes_are_refused(self):
+        cases = [
+            (5, 'special_values', {'单询': 'maybe'}, 'special_values'),
+            (5, 'number_format', {'decimal': ','}, 'decimal 和 thousands 都要写'),
+            (0, 'number_format', {'decimal': ',', 'thousands': ','}, '不能相同'),
+            (0, 'constants', {'first': {'value': '0.5'}}, '只用于 first_additional'),
+            (2, 'tier_charges', [{'id': 'x', 'name': 'x', 'column': 'D'}], '只用于 row_tiers'),
+            (5, 'constants', {'first': {'cell': 'B2', 'value': '1'}}, '写 value，或写 cell'),
+        ]
+        for index, field, value, message in cases:
+            template = copy.deepcopy(self.template)
+            template['blocks'][index][field] = value
+            with self.assertRaisesRegex(TemplateError, message):
+                import_workbook(self.good, template)
 
 
 if __name__ == '__main__':
