@@ -98,6 +98,13 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
 
 档位之间可以有空隙。计费量落在空隙里，或者超出最高档，都会返回 `MISSING_RATE`，不出金额。
 
+原表在某一档写的是「单询」或「拒运」，不是价格时，这一档写成 `{"from", "to", "state", "note", "source"}`，不填 `rate` 或 `amount`；分区档位写在 `states` 里，形如 `{"Z2": {"state", "note"}}`。
+
+- `state: "manual"`（单询）：货落在这一档时，这项费用列为待核，`complete` 为 false。按它计算的比例费项也列为待核。
+- `state: "refused"`（拒运）：货落在这一档时返回 `REFUSED`，不出报价，并显示原表写法。
+
+`note` 写明原表怎么写的，例如「原表 D4 写「单询」」。
+
 ### 条件 when
 
 一个条件写成 `{"field": ..., "op": ..., "value": ...}`。多个条件之间是「并且」；需要「或者」时写成 `{"any": [条件, 条件, ...]}`，至少两项。
@@ -151,6 +158,7 @@ python prototype/rate_model.py data/sample/rate-model/synthetic-book.json --card
 | `NOT_APPLICABLE` | 目的国或货类不适用 |
 | `MISSING_INPUT` | 缺少计价需要的信息（体积、邮编、柜数等） |
 | `MISSING_RATE` | 计费量不在任何档位内；档位中没有对应分区的价格；或者没有任何一项运费适用（例如城市不在表上） |
+| `REFUSED` | 计费量落在原表写「拒运」「不承运」的档位或分区 |
 | `OUT_OF_LIMIT` | 超过重量、体积、密度或首续重的适用上限 |
 | `ZONE_NOT_FOUND` | 邮编不在分区表内 |
 | `EXPIRED`、`NOT_YET_VALID` | 不在有效期内 |

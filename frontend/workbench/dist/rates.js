@@ -43,18 +43,21 @@ function table(headers, rows) {
 
 const cell = source => source ? [source.sheet, source.cell || source.range].filter(Boolean).join(' ') : '';
 const band = tier => (tier.from ?? '') + ' – ' + (tier.to ?? '以上');
+const STATE_WORD = {manual: '单询（待核）', refused: '拒运（不承运）'};
+const stateText = state => STATE_WORD[state.state] + '：' + state.note;
 
 export function describePricing(pricing, unit) {
   const box = element('div');
   if (pricing.type === 'tiers') {
     box.append(element('p', '按档位，边界：' + (pricing.bounds === 'lower_exclusive' ? '下限不含' : '下限含') + '，单位 ' + unit, 'tiny'));
     box.append(table(['档位', '单价', '每档一口价', '原单元格'],
-      pricing.tiers.map(t => [band(t), t.rate ?? '', t.amount ?? '', cell(t.source)])));
+      pricing.tiers.map(t => t.state ? [band(t), stateText(t), '', cell(t.source)]
+        : [band(t), t.rate ?? '', t.amount ?? '', cell(t.source)])));
   } else if (pricing.type === 'zone_tiers') {
-    const zones = [...new Set(pricing.tiers.flatMap(t => Object.keys(t.values)))];
+    const zones = [...new Set(pricing.tiers.flatMap(t => [...Object.keys(t.values || {}), ...Object.keys(t.states || {})]))];
     box.append(element('p', '分区档位，分区表 ' + pricing.zone_map + '，单位 ' + unit, 'tiny'));
     const rows = pricing.tiers.map(t => [band(t) + (t.mode === 'amount' ? '（一口价）' : '（单价）'),
-      ...zones.map(z => t.values[z] ?? '空档'), cell(t.source)]);
+      ...zones.map(z => t.values?.[z] ?? (t.states?.[z] ? stateText(t.states[z]) : '空档')), cell(t.source)]);
     if (pricing.beyond) rows.push(['超出末档每 ' + pricing.beyond.step + ' ' + unit, ...zones.map(z => pricing.beyond.values[z] ?? ''), cell(pricing.beyond.source)]);
     box.append(table(['档位', ...zones, '原单元格'], rows));
   } else if (pricing.type === 'first_additional') {
