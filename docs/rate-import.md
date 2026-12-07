@@ -53,7 +53,7 @@ python prototype/rate_model.py 运价簿.json --card EXP-德国 --shipment '{"de
 | `freight` | 运费的其他设置：`rounding`、`minimum`、`maximum`、`min_quantity` |
 | `row_charges` | 每行都带的费用列，例如挂号费。同一张卡的各行必须相同，否则列为问题 |
 | `tier_charges` | 只用于 `row_tiers`：随档位变化的费用列，例如每个重量段一个处理费。每项写 `id`、`name`、`column`，`mode` 为 `amount`（这一档每票一口价，默认）或 `rate`。档位、边界、计费单位和进位规则都跟运费一致 |
-| `special_values` | 价格格里约定的文字及其含义，例如 `{"单询": "manual", "拒运": "refused", "不承运": "refused"}`。`manual` 表示人工核定，`refused` 表示不承运。格子里含这些词时，这一档留空（试算时不出金额），并列进导入报告的 `special`；一整行或一整张卡都是这些词，就不生成运价卡。模板没登记的文字仍列为问题 |
+| `special_values` | 价格格里约定的文字及其含义，例如 `{"单询": "manual", "拒运": "refused", "不承运": "refused"}`。`manual` 表示人工核定，`refused` 表示不承运。格子里含这些词时，这一档保留原义（见下文），并列进导入报告的 `special`。运费格一整行或一整张卡都是这些词时，不生成运价卡。模板没登记的文字仍列为问题 |
 | `number_format` | 数字写法，`{"decimal": ",", "thousands": "."}` 表示「1.250,50」这种写法。两个都要写，且不能相同。千位分组必须正好三位，「1.00,5」会列为问题；按逗号小数的模板读到「12.40」也会列为问题，不会悄悄当成 1240 |
 | `range_separators`、`range_units`、`open_markers` | 在默认写法之外，再登记档位区间的分隔词（如 `["a"]`，读「0,5 a 1」）、单位文字和「以上」类词 |
 | `constants` | 只用于 `first_additional`：不在每行出现、全表共用的数字。写 `{"value": "0.5"}`，或写 `{"cell": "B2"}` 从固定格读；加 `"from_text": true` 时从「首重 0.5KG」这样的文字里取数，文字里必须正好一个数字，否则列为问题 |
@@ -93,7 +93,12 @@ python prototype/rate_model.py 运价簿.json --card EXP-德国 --shipment '{"de
 
 模板本身写错（工作表名不存在、缺档位边界、`key` 用了没指定列的字段、`number_format` 只写了一半、`special_values` 的含义不是 manual 或 refused 等）会直接报错，不开始导入。
 
-**写着「单询」「拒运」的费用不会被漏掉。** 运费格写这些词时，这一档留空，货落在这一档就不出报价。`tier_charges` 的费用列只有部分档写这些词时，也一样留空档。如果整列都写这些词，这笔费用会变成「人工核定」的待核行，试算结果标为不完整，不会只拿运费当作完整报价。
+**「单询」和「拒运」逐档保留原义。** 运费格和 `tier_charges` 的费用格都一样，分区矩阵按分区逐格处理：
+
+- 写「单询」（`manual`）：货落在这一档时，这项费用列为待核，试算不给完整总价；
+- 写「拒运」（`refused`）：货落在这一档时拦下报价，显示「拒运」和原单元格，不当成待补的金额；
+- 同一列里有数字档、单询档和拒运档时，各档分别按自己的结果计算，互不影响；
+- 整列都写这些词的费用也不会被漏掉，每一档都按上面的规则处理。
 
 **原表缺内容时，用模板条款标为待核。** 比如原表找不到尺寸价档，就在区块的 `card.charges` 里加一条 `manual` 条款，例如 `{"id": "size-tiers", "name": "尺寸价档", "kind": "surcharge", "currency": "CNY", "unit": "shipment", "pricing": {"type": "manual", "note": "尺寸价档待核"}, "source": {"note": "模板人工条款"}}`。这样这张卡的每次试算都标为不完整，并列出这条待核项。
 

@@ -45,6 +45,17 @@ class RateBookError(ValueError):
     """The rate book does not follow the model. Messages list every problem."""
 
 
+TIER_STATES = {'manual': '单询，金额待人工核定', 'refused': '不承运'}
+
+
+class PendingBand(Exception):
+    """The band the shipment falls in has no price yet (e.g. 单询): the line is pending, never a complete quote."""
+
+    def __init__(self, note):
+        super().__init__(note)
+        self.note = note
+
+
 class Blocked(Exception):
     """One charge cannot be priced. The whole calculation then shows no amount."""
 
@@ -130,12 +141,20 @@ def check_tiers(tiers, where, problems, zone=False):
         if zone:
             if tier.get('mode') not in {'rate', 'amount'}:
                 problems.append(f'{here}.mode: 应为 rate 或 amount')
-            values = tier.get('values')
-            if not isinstance(values, dict) or not values:
-                problems.append(f'{here}.values: 应为 分区→价格 的对象')
+            values, states = tier.get('values', {}), tier.get('states', {})
+            if not isinstance(values, dict) or not isinstance(states, dict) or not (values or states):
+                problems.append(f'{here}.values: 应为 分区→价格 的对象（单询、拒运的分区写在 states 里）')
             else:
                 for name, value in values.items():
                     dec(value, f'{here}.values.{name}', problems)
+                for name, state in states.items():
+                    if name in values:
+                        problems.append(f'{here}.states.{name}: 这个分区已经有价格')
+                    check_tier_state(state, f'{here}.states.{name}', problems)
+        elif 'state' in tier:
+            check_tier_state(tier, here, problems)
+            if 'rate' in tier or 'amount' in tier:
+                problems.append(f'{here}: 写了 state 的档位不能再填 rate 或 amount')
         else:
             has_rate, has_amount = 'rate' in tier, 'amount' in tier
             if has_rate == has_amount:
@@ -143,6 +162,20 @@ def check_tiers(tiers, where, problems, zone=False):
             dec(tier['rate'] if has_rate else tier.get('amount'), f'{here}.{"rate" if has_rate else "amount"}', problems)
         if 'source' in tier:
             check_source(tier['source'], here, problems)
+
+
+def check_tier_state(state, where, problems):
+    if not isinstance(state, dict) or state.get('state') not in TIER_STATES:
+        problems.append(f'{where}.state: 应为 {sorted(TIER_STATES)} 之一（manual 单询待核，refused 不承运）')
+    elif not isinstance(state.get('note'), str) or not state['note'].strip():
+        problems.append(f'{where}.note: 写明原表怎么写的，例如「原表 D4 写「单询」」')
+
+
+def band_state(state, name, span):
+    """Stop at a band the source marks 单询 (pending) or 拒运 (refused)."""
+    if state['state'] == 'refused':
+        raise Blocked('REFUSED', f'{name}：{span} 档不承运（{state["note"]}）')
+    raise PendingBand(f'{span} 档{TIER_STATES["manual"]}（{state["note"]}）')
 
 
 def check_pricing(p, ptype, where, problems, zone_maps):
@@ -578,6 +611,8 @@ def price(charge, qty, facts):
         beyond = pricing.get('beyond') if ptype == 'zone_tiers' else None
         last_to = None if tiers[-1].get('to') is None else Decimal(tiers[-1]['to'])
         if beyond and last_to is not None and qty > last_to:
+            if zone in tiers[-1].get('states', {}):
+                band_state(tiers[-1]['states'][zone], name, f'分区 {zone} 超出末档')
             base, step = tiers[-1]['values'].get(zone), beyond.get('values', {}).get(zone)
             if base is None or step is None:
                 raise Blocked('MISSING_RATE', f'{name}：分区 {zone} 没有末档价或超档加价')
@@ -591,6 +626,10 @@ def price(charge, qty, facts):
             if tier is None:
                 raise Blocked('MISSING_RATE', f'{name}：计费量 {qty} {unit} 不在任何档位内')
             span = f'{tier["from"]}–{tier.get("to") or "以上"}'
+            if ptype == 'zone_tiers' and zone in tier.get('states', {}):
+                band_state(tier['states'][zone], name, f'分区 {zone} {span}')
+            if ptype == 'tiers' and 'state' in tier:
+                band_state(tier, name, span)
             if ptype == 'zone_tiers':
                 value = tier['values'].get(zone)
                 if value is None:
@@ -784,6 +823,10 @@ def calculate(book, card_id, shipment, quote_date=None):
                 block(stop.code, message)
                 failed.add(charge['id'])
                 continue
+            except PendingBand as wait:
+                pending.append({'charge': charge['id'], 'name': charge['name'], 'kind': charge['kind'],
+                                'type': 'manual', 'note': wait.note, 'source': charge['source']})
+                continue
             if result is None:
                 continue
             if result[0] == 'skip':
@@ -803,6 +846,12 @@ def calculate(book, card_id, shipment, quote_date=None):
             refs = charge['pricing']['of']
             if any(ref in failed for ref in refs):
                 continue  # the base charge is already reported as blocked
+            waiting = [p['name'] for p in pending if p['charge'] in refs]
+            if waiting:
+                pending.append({'charge': charge['id'], 'name': charge['name'], 'kind': charge['kind'], 'type': 'percent',
+                                'note': f'按{"、".join(waiting)}的 {charge["pricing"]["percent"]}% 计，基数待核',
+                                'source': charge['source']})
+                continue
             base = [amounts[ref] for ref in refs if ref in amounts]
             if not base:
                 continue  # none of its base charges applies to this shipment

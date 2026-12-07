@@ -363,7 +363,6 @@ def import_row_tiers(reader, block, sheet):
     cards = []
     for key, group in groups:
         tiers, per_band, specials = [], {column: [] for column in extra}, 0
-        fee_specials = {column: [] for column in extra}
         for row in group:
             if 'range' in cols:
                 band = reader.range(sheet, cols['range'], row)
@@ -374,23 +373,24 @@ def import_row_tiers(reader, block, sheet):
                 low = reader.number(sheet, cols['from'], row)
                 high = reader.number(sheet, cols['to'], row, required=False) if cols.get('to') else None
             value = reader.number(sheet, cols['price'], row, allow_special=True)
-            if isinstance(value, Special):
-                reader.note_special(sheet, f'{cols["price"]}{row}', value, '这一档运费')
-                specials += 1
-                continue  # a gap: the model refuses this band, a person quotes it
             if low is None or value is None:
                 continue
-            tiers.append({'from': low, 'to': high, block.get('price_mode', 'rate'): value,
-                          'source': source(sheet, f'{cols["price"]}{row}')})
+            cell = f'{cols["price"]}{row}'
+            if isinstance(value, Special):
+                reader.note_special(sheet, cell, value, '这一档运费')
+                specials += 1
+                tiers.append(state_tier(low, high, value, sheet, cell))
+            else:
+                tiers.append({'from': low, 'to': high, block.get('price_mode', 'rate'): value, 'source': source(sheet, cell)})
             for column, spec in extra.items():
                 fee = reader.number(sheet, column, row, required=spec.get('required', True), allow_special=True)
                 if isinstance(fee, Special):
                     reader.note_special(sheet, f'{column}{row}', fee, f'这一档{spec["name"]}')
-                    fee_specials[column].append((f'{column}{row}', fee))
+                    per_band[column].append(state_tier(low, high, fee, sheet, f'{column}{row}'))
                 elif fee is not None:
                     per_band[column].append({'from': low, 'to': high, spec.get('mode', 'amount'): fee,
                                              'source': source(sheet, f'{column}{row}')})
-        if not tiers and specials:
+        if tiers and specials == len(tiers):
             continue  # every band is 单询/拒运: listed under special, no card
         pricing = {'type': 'tiers', 'bounds': block['bounds'], 'tiers': tiers}
         first, last = first_last(cols.values())
@@ -398,14 +398,10 @@ def import_row_tiers(reader, block, sheet):
         freight = freight_charge(block, pricing, src)
         charges = row_charges(reader, sheet, block, group)
         for column, spec in extra.items():
-            src = source(sheet, cells=f'{column}{group[0]}:{column}{group[-1]}')
             if per_band[column]:
-                # A band whose fee says 单询/拒运 is a gap: the model refuses that band, it never drops the fee.
-                charges.append(tier_charge(block, spec, freight, per_band[column], src))
-            elif fee_specials[column]:
-                # Every band says 单询/拒运: the fee still applies, so it becomes a pending line and the quote is
-                # never complete. Leaving it out would make freight alone look like a complete price.
-                charges.append(pending_fee(block, spec, fee_specials[column], src))
+                # Bands written 单询 or 拒运 keep that meaning: pending or refused when the shipment falls in them.
+                charges.append(tier_charge(block, spec, freight, per_band[column],
+                                           source(sheet, cells=f'{column}{group[0]}:{column}{group[-1]}')))
         card = card_from(block, list(key), charges, freight, group[0], group[-1], sheet)
         transit = table[group[0]].get('transit')
         if transit:
@@ -414,16 +410,10 @@ def import_row_tiers(reader, block, sheet):
     return cards
 
 
-def pending_fee(block, spec, specials, src):
-    words = '、'.join(sorted({special.text for _, special in specials}))
-    cells = '、'.join(cell for cell, _ in specials)
-    charge = {k: v for k, v in spec.items() if k not in {'column', 'required', 'mode', 'rounding'}}
-    charge.setdefault('kind', 'fee')
-    charge.setdefault('currency', block['currency'])
-    charge['unit'] = 'shipment'
-    charge['pricing'] = {'type': 'manual', 'note': f'原表 {cells} 写「{words}」，{spec["name"]}金额待人工核定'}
-    charge['source'] = src
-    return charge
+def state_tier(low, high, special, sheet, cell):
+    """A band the source marks with an agreed word: manual (单询, pending) or refused (拒运, blocks the quote)."""
+    return {'from': low, 'to': high, 'state': special.outcome, 'note': f'原表 {cell} 写「{special.text}」',
+            'source': source(sheet, cell)}
 
 
 def tier_charge(block, spec, freight, tiers, src):
@@ -475,12 +465,13 @@ def import_column_tiers(reader, block, sheet):
             if isinstance(value, Special):
                 reader.note_special(sheet, f'{column}{row}', value, '这一档运费')
                 specials += 1
+                tiers.append(state_tier(low, high, value, sheet, f'{column}{row}'))
                 continue
             if value is None:
                 continue  # an empty cell is a gap: the model then refuses that band, it is never priced
             tiers.append({'from': low, 'to': high, block.get('price_mode', 'rate'): value,
                           'source': source(sheet, f'{column}{row}')})
-        if not tiers and specials:
+        if tiers and specials == len(tiers):
             continue  # the whole row is 单询/拒运: listed under special, no card
         if not tiers:
             # Every price cell of the row is empty. Nothing is guessed: no card, and the row is
@@ -552,18 +543,23 @@ def import_zone_matrix(reader, block, sheet):
         else:
             low = reader.number(sheet, cols['from'], row)
             high = reader.number(sheet, cols['to'], row, required=False) if cols.get('to') else None
-        values = {}
+        values, states = {}, {}
         for zone, column in block['zones'].items():
             value = reader.number(sheet, column, row, required=False, allow_special=True)
             if isinstance(value, Special):
                 reader.note_special(sheet, f'{column}{row}', value, f'{zone} 区这一档')
+                state = state_tier(low, high, value, sheet, f'{column}{row}')
+                states[zone] = {'state': state['state'], 'note': state['note']}
             elif value is not None:
                 values[zone] = value
-        if low is None or not values:
+        if low is None or not (values or states):
             continue
         first, last = first_last(block['zones'].values())
-        tiers.append({'from': low, 'to': high, 'mode': block.get('price_mode', 'rate'), 'values': values,
-                      'source': source(sheet, cells=f'{first}{row}:{last}{row}')})
+        tier = {'from': low, 'to': high, 'mode': block.get('price_mode', 'rate'), 'values': values,
+                'source': source(sheet, cells=f'{first}{row}:{last}{row}')}
+        if states:
+            tier['states'] = states
+        tiers.append(tier)
     pricing = {'type': 'zone_tiers', 'zone_map': block['zone_map'], 'bounds': block['bounds'], 'tiers': tiers}
     if block.get('beyond_row'):
         row = block['beyond_row']

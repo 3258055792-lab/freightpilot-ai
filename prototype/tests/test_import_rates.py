@@ -188,34 +188,78 @@ class TemplateGapTests(unittest.TestCase):
             result = self.price('HANDLE-意大利', destination_country='意大利', weight_kg=weight)
             self.assertEqual({l['name']: l['amount'] for l in result['lines']}, lines)
 
-    def test_a_band_fee_written_as_words_is_never_dropped(self):
+    def handle_with_fees(self, name, cells):
+        """The 处理费随档 card with some handling-fee cells (D3 0-2kg, D4 2-10kg, D5 10-30kg) replaced by words."""
         from openpyxl import load_workbook
         template = copy.deepcopy(self.template)
-        handle = next(b for b in template['blocks'] if b['id'] == 'HANDLE')
-        handle['special_values'] = {'单询': 'manual'}
-        cases = {'all': {'D3': '单询', 'D4': '单询', 'D5': '单询'}, 'one': {'D4': '单询'}}
-        results = {}
-        for name, cells in cases.items():
-            path = Path(self.tmp.name) / f'fee-{name}.xlsx'
-            build(path)
-            workbook = load_workbook(path)
-            for cell, value in cells.items():
-                workbook['处理费随档'][cell] = value
-            workbook.save(path)
-            book, report = import_workbook(path, template)
-            self.assertTrue(report['ok'], report)
-            book = confirm(book, ['HANDLE-意大利'], '合成样本核对人', '2026-12-06')
-            results[name] = {w: calculate(book, 'HANDLE-意大利', {'destination_country': '意大利', 'category': '普货',
-                                                                 'weight_kg': w}, DAY) for w in ('1', '5')}
-        # Every band says 单询: the fee becomes a pending line, so freight alone is never a complete quote.
-        for result in results['all'].values():
+        next(b for b in template['blocks'] if b['id'] == 'HANDLE')['special_values'] = {'单询': 'manual', '拒运': 'refused'}
+        path = Path(self.tmp.name) / f'fee-{name}.xlsx'
+        build(path)
+        workbook = load_workbook(path)
+        for cell, value in cells.items():
+            workbook['处理费随档'][cell] = value
+        workbook.save(path)
+        book, report = import_workbook(path, template)
+        self.assertTrue(report['ok'], report)
+        book = confirm(book, ['HANDLE-意大利'], '合成样本核对人', '2026-12-06')
+        return lambda weight: calculate(book, 'HANDLE-意大利', {'destination_country': '意大利', 'category': '普货',
+                                                               'weight_kg': weight}, DAY)
+
+    def test_fp04_five_acceptance_groups(self):
+        """FP-04 (Pachat #1103, #1107): numbers price, 单询 is pending, 拒运 refuses, each band on its own."""
+        # ① numeric bands price normally
+        numbers = self.handle_with_fees('numbers', {})('1')
+        self.assertEqual((numbers['complete'], numbers['totals'], numbers['blocked']), (True, {'CNY': '53.00'}, []))
+        # ② a fee written 单询 in every band: pending, never a complete total
+        for weight in ('1', '5', '20'):
+            result = self.handle_with_fees('all-manual', {'D3': '单询', 'D4': '单询', 'D5': '单询'})(weight)
             self.assertFalse(result['complete'])
+            self.assertEqual(result['blocked'], [])
             self.assertEqual([p['name'] for p in result['pending_lines']], ['处理费'])
-            self.assertIn('D3、D4、D5', result['pending_lines'][0]['note'])
-        # One band says 单询: other bands price normally, that band is refused rather than priced without the fee.
-        self.assertTrue(results['one']['1']['complete'])
-        self.assertEqual(results['one']['1']['totals'], {'CNY': '53.00'})
-        self.assertEqual({b['code'] for b in results['one']['5']['blocked']}, {'MISSING_RATE'})
+            self.assertIn('单询', result['pending_lines'][0]['note'])
+        # ③ a fee written 拒运 in every band: the quote is refused and says 拒运, it is not a pending amount
+        for weight in ('1', '5', '20'):
+            result = self.handle_with_fees('all-refused', {'D3': '拒运', 'D4': '拒运', 'D5': '拒运'})(weight)
+            self.assertEqual({b['code'] for b in result['blocked']}, {'REFUSED'})
+            self.assertIn('拒运', result['blocked'][0]['message'])
+            self.assertEqual(result['pending_lines'], [])
+        # ④ one column mixing a number, 单询 and 拒运: each band gives its own outcome
+        mixed = self.handle_with_fees('mixed', {'D4': '单询', 'D5': '拒运'})
+        first, second, third = mixed('1'), mixed('5'), mixed('20')
+        self.assertEqual((first['complete'], first['totals'], first['blocked']), (True, {'CNY': '53.00'}, []))
+        self.assertEqual((second['complete'], second['blocked'], [p['name'] for p in second['pending_lines']]),
+                         (False, [], ['处理费']))
+        self.assertIn('D4', second['pending_lines'][0]['note'])
+        self.assertEqual({b['code'] for b in third['blocked']}, {'REFUSED'})
+        self.assertIn('D5', third['blocked'][0]['message'])
+        # ⑤ is test_a_template_clause_keeps_a_card_incomplete
+
+    def test_a_percent_on_a_pending_band_is_pending_too(self):
+        book = copy.deepcopy(self.book)
+        card = next(c for c in book['cards'] if c['id'] == 'EXP-德国')
+        card['status'] = {'state': 'confirmed', 'by': '合成样本核对人', 'at': '2026-12-06'}
+        card['charges'][0]['pricing']['tiers'][1] = {'from': '5', 'to': '20', 'state': 'manual', 'note': '原表 C5 写「单询」',
+                                                     'source': {'sheet': '纵向重量段', 'cell': 'C5'}}
+        self.assertEqual(validate(book), [])
+        result = calculate(book, 'EXP-德国', {'destination_country': '德国', 'category': '普货', 'weight_kg': '12',
+                                             'volume_m3': '0.06'}, DAY)
+        self.assertFalse(result['complete'])
+        self.assertEqual([p['name'] for p in result['pending_lines']], ['运费', '燃油附加费'])
+        self.assertNotIn('燃油附加费', [l['name'] for l in result['lines']])
+        tier = card['charges'][0]['pricing']['tiers'][1]
+        tier['rate'] = '52'
+        self.assertTrue(any('不能再填 rate' in p for p in validate(book)))
+        del tier['rate']
+        tier['state'] = 'maybe'
+        self.assertTrue(any('state' in p for p in validate(book)))
+
+    def test_freight_bands_keep_their_word(self):
+        textile = self.price('AIR-美国-纺织', destination_country='美国', category='纺织', weight_kg='50', volume_m3='0.1')
+        self.assertEqual((textile['complete'], textile['blocked']), (False, []))
+        self.assertIn('原表 D7 写「单询」', textile['pending_lines'][0]['note'])
+        refused = self.price('BR', destination_country='巴西', weight_kg='5', postcode='22000-000')
+        self.assertEqual({b['code'] for b in refused['blocked']}, {'REFUSED'})
+        self.assertIn('Não atende', refused['blocked'][0]['message'])
 
     def test_a_template_clause_keeps_a_card_incomplete(self):
         template = copy.deepcopy(self.template)
@@ -241,9 +285,8 @@ class TemplateGapTests(unittest.TestCase):
         self.assertEqual(special[('首重续重-表头', 'B4')], '人工核定')
         self.assertEqual(special[('巴西分区', 'C5')], '不承运')
         textile = self.cards['AIR-美国-纺织']['charges'][0]['pricing']['tiers']
-        self.assertEqual([(t['from'], t['to'], t['rate']) for t in textile], [('21', '45', '39'), ('100', None, '30')])
-        gap = self.price('AIR-美国-纺织', destination_country='美国', category='纺织', weight_kg='50', volume_m3='0.1')
-        self.assertEqual({b['code'] for b in gap['blocked']}, {'MISSING_RATE'})  # the 单询 band is never priced
+        self.assertEqual([(t['from'], t['to'], t.get('rate') or t['state']) for t in textile],
+                         [('21', '45', '39'), ('45', '100', 'manual'), ('100', None, '30')])
 
     def test_a_row_with_every_price_empty_is_listed_not_guessed(self):
         from openpyxl import load_workbook
@@ -279,8 +322,6 @@ class TemplateGapTests(unittest.TestCase):
         self.assertEqual(self.book['zone_maps'][1]['ranges'][0], {'from': '01000000', 'to': '19999999', 'zone': 'Z1'})
         self.assertEqual(self.price('BR', destination_country='巴西', weight_kg='2', postcode='01310-100')['totals'],
                          {'BRL': '24.80'})
-        refused = self.price('BR', destination_country='巴西', weight_kg='5', postcode='22000-000')
-        self.assertEqual({b['code'] for b in refused['blocked']}, {'MISSING_RATE'})
 
     def test_number_writing_is_exact(self):
         comma = {'decimal': ',', 'thousands': '.'}
