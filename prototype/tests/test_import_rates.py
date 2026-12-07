@@ -188,6 +188,48 @@ class TemplateGapTests(unittest.TestCase):
             result = self.price('HANDLE-意大利', destination_country='意大利', weight_kg=weight)
             self.assertEqual({l['name']: l['amount'] for l in result['lines']}, lines)
 
+    def test_a_band_fee_written_as_words_is_never_dropped(self):
+        from openpyxl import load_workbook
+        template = copy.deepcopy(self.template)
+        handle = next(b for b in template['blocks'] if b['id'] == 'HANDLE')
+        handle['special_values'] = {'单询': 'manual'}
+        cases = {'all': {'D3': '单询', 'D4': '单询', 'D5': '单询'}, 'one': {'D4': '单询'}}
+        results = {}
+        for name, cells in cases.items():
+            path = Path(self.tmp.name) / f'fee-{name}.xlsx'
+            build(path)
+            workbook = load_workbook(path)
+            for cell, value in cells.items():
+                workbook['处理费随档'][cell] = value
+            workbook.save(path)
+            book, report = import_workbook(path, template)
+            self.assertTrue(report['ok'], report)
+            book = confirm(book, ['HANDLE-意大利'], '合成样本核对人', '2026-12-06')
+            results[name] = {w: calculate(book, 'HANDLE-意大利', {'destination_country': '意大利', 'category': '普货',
+                                                                 'weight_kg': w}, DAY) for w in ('1', '5')}
+        # Every band says 单询: the fee becomes a pending line, so freight alone is never a complete quote.
+        for result in results['all'].values():
+            self.assertFalse(result['complete'])
+            self.assertEqual([p['name'] for p in result['pending_lines']], ['处理费'])
+            self.assertIn('D3、D4、D5', result['pending_lines'][0]['note'])
+        # One band says 单询: other bands price normally, that band is refused rather than priced without the fee.
+        self.assertTrue(results['one']['1']['complete'])
+        self.assertEqual(results['one']['1']['totals'], {'CNY': '53.00'})
+        self.assertEqual({b['code'] for b in results['one']['5']['blocked']}, {'MISSING_RATE'})
+
+    def test_a_template_clause_keeps_a_card_incomplete(self):
+        template = copy.deepcopy(self.template)
+        handle = next(b for b in template['blocks'] if b['id'] == 'HANDLE')
+        handle['card']['charges'] = [{'id': 'size-tiers', 'name': '尺寸价档', 'kind': 'surcharge', 'currency': 'CNY',
+                                      'unit': 'shipment', 'source': {'note': '模板人工条款：原表未见尺寸价档'},
+                                      'pricing': {'type': 'manual', 'note': '尺寸价档待核，运费是否完整待核'}}]
+        book, report = import_workbook(self.good, template)
+        self.assertTrue(report['ok'], report)
+        book = confirm(book, ['HANDLE-意大利'], '合成样本核对人', '2026-12-06')
+        result = calculate(book, 'HANDLE-意大利', {'destination_country': '意大利', 'category': '普货', 'weight_kg': '5'}, DAY)
+        self.assertFalse(result['complete'])
+        self.assertEqual([p['name'] for p in result['pending_lines']], ['尺寸价档'])
+
     def test_agreed_words_are_listed_not_errors(self):
         self.assertTrue(self.report['ok'], self.report['issues'])
         self.assertNotIn('AIR-美国-敏感', self.cards)  # all 单询: no card

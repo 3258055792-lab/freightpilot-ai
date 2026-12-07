@@ -363,6 +363,7 @@ def import_row_tiers(reader, block, sheet):
     cards = []
     for key, group in groups:
         tiers, per_band, specials = [], {column: [] for column in extra}, 0
+        fee_specials = {column: [] for column in extra}
         for row in group:
             if 'range' in cols:
                 band = reader.range(sheet, cols['range'], row)
@@ -385,6 +386,7 @@ def import_row_tiers(reader, block, sheet):
                 fee = reader.number(sheet, column, row, required=spec.get('required', True), allow_special=True)
                 if isinstance(fee, Special):
                     reader.note_special(sheet, f'{column}{row}', fee, f'这一档{spec["name"]}')
+                    fee_specials[column].append((f'{column}{row}', fee))
                 elif fee is not None:
                     per_band[column].append({'from': low, 'to': high, spec.get('mode', 'amount'): fee,
                                              'source': source(sheet, f'{column}{row}')})
@@ -396,15 +398,32 @@ def import_row_tiers(reader, block, sheet):
         freight = freight_charge(block, pricing, src)
         charges = row_charges(reader, sheet, block, group)
         for column, spec in extra.items():
+            src = source(sheet, cells=f'{column}{group[0]}:{column}{group[-1]}')
             if per_band[column]:
-                charges.append(tier_charge(block, spec, freight, per_band[column],
-                                           source(sheet, cells=f'{column}{group[0]}:{column}{group[-1]}')))
+                # A band whose fee says 单询/拒运 is a gap: the model refuses that band, it never drops the fee.
+                charges.append(tier_charge(block, spec, freight, per_band[column], src))
+            elif fee_specials[column]:
+                # Every band says 单询/拒运: the fee still applies, so it becomes a pending line and the quote is
+                # never complete. Leaving it out would make freight alone look like a complete price.
+                charges.append(pending_fee(block, spec, fee_specials[column], src))
         card = card_from(block, list(key), charges, freight, group[0], group[-1], sheet)
         transit = table[group[0]].get('transit')
         if transit:
             card['transit'] = {'text': transit}
         cards.append(card)
     return cards
+
+
+def pending_fee(block, spec, specials, src):
+    words = '、'.join(sorted({special.text for _, special in specials}))
+    cells = '、'.join(cell for cell, _ in specials)
+    charge = {k: v for k, v in spec.items() if k not in {'column', 'required', 'mode', 'rounding'}}
+    charge.setdefault('kind', 'fee')
+    charge.setdefault('currency', block['currency'])
+    charge['unit'] = 'shipment'
+    charge['pricing'] = {'type': 'manual', 'note': f'原表 {cells} 写「{words}」，{spec["name"]}金额待人工核定'}
+    charge['source'] = src
+    return charge
 
 
 def tier_charge(block, spec, freight, tiers, src):
