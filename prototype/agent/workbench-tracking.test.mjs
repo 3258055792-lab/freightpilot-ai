@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import test from 'node:test';
 import {createServer} from 'node:http';
-import {mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {nbtosTestSource} from '../../frontend/workbench/tests/fixtures/nbtos-tracking-source.mjs';
@@ -22,6 +22,7 @@ async function start(t, trackingSource, trackingFile) {
   const origin = 'http://127.0.0.1:' + server.address().port;
   return {
     page: async () => (await request(origin + '/tracking.html')).text(),
+    home: () => request(origin + '/'),
     post: (path, input) => request(origin + path, {
       method: 'POST', headers: {origin, 'content-type': 'application/json'}, body: JSON.stringify(input),
     }),
@@ -214,4 +215,30 @@ test('a source fixed at startup cannot be changed from the page', async t => {
   const workbench = await start(t, demoTrackingSource, join(directory, 'tracking.json'));
   assert.doesNotMatch(await workbench.page(), /name="tracking-settings"/);
   assert.equal((await workbench.post('/tracking-settings', {mode: 'off'})).status, 404);
+});
+
+test('a damaged tracking settings file only affects the tracking page and is repaired by saving', async t => {
+  const outgoing = t.mock.method(globalThis, 'fetch', () => assert.fail('damaged settings must not reach any source'));
+  const directory = mkdtempSync(join(tmpdir(), 'fp-tracking-'));
+  t.after(() => rmSync(directory, {recursive: true, force: true}));
+  const file = join(directory, 'tracking.json');
+  const workbench = await start(t, undefined, file);
+  for (const damaged of ['{not json', JSON.stringify({mode: 'unknown'}),
+    JSON.stringify({mode: 'api', url: 'http://tracking.invalid/search', apiKey: 'demo-key'})]) {
+    writeFileSync(file, damaged);
+    const html = await workbench.page();
+    assert.match(html, /name="tracking-settings" content="enabled"/);
+    assert.doesNotMatch(html, /name="container-tracking"/);
+    assert.deepEqual(await workbench.settings(), {mode: 'off', broken: true});
+    assert.equal((await workbench.query({bill})).status, 503);
+    assert.equal((await workbench.home()).status, 200);
+  }
+  const saved = await workbench.post('/tracking-settings', {mode: 'off'});
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await workbench.settings(), {mode: 'off'});
+  writeFileSync(file, '{not json');
+  const demo = await workbench.post('/tracking-settings', {mode: 'demo'});
+  assert.deepEqual(await demo.json(), {mode: 'demo'});
+  assert.equal((await workbench.query({bill: demoTrackingSource.exampleBill})).status, 200);
+  assert.equal(outgoing.mock.callCount(), 0);
 });

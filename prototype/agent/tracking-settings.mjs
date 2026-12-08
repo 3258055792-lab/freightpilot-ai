@@ -27,14 +27,21 @@ export function trackingSettings(file = defaultTrackingFile) {
   catch (error) {if (error.code !== 'ENOENT') throw error;}
   return {mode: 'off'};
 }
-export function publicTracking({mode, url, apiKey}) {
-  return mode === 'api' ? {mode, url, hasKey: Boolean(apiKey)} : {mode};
+// Never throws: a damaged or unreadable file counts as 未接入 and is reported as broken,
+// so only the tracking page is affected and saving a new choice repairs it.
+export function readTracking(file = defaultTrackingFile) {
+  try {return trackingSettings(file);}
+  catch {return {mode: 'off', broken: true};}
+}
+export function publicTracking({mode, url, apiKey, broken}) {
+  const shown = mode === 'api' ? {mode, url, hasKey: Boolean(apiKey)} : {mode};
+  return broken ? {...shown, broken: true} : shown;
 }
 // A blank key keeps the saved one for the same address unless the form asks to clear it.
 export function formTracking({mode, url, apiKey = '', clearKey = false}, file = defaultTrackingFile) {
   const config = validateTracking({mode, url, apiKey});
   if (config.mode === 'api' && !config.apiKey && !clearKey) {
-    const previous = trackingSettings(file);
+    const previous = readTracking(file);
     if (previous.mode === 'api' && previous.url === config.url) config.apiKey = previous.apiKey;
   }
   return config;

@@ -131,6 +131,7 @@ if (document.querySelector('meta[name="tracking-settings"]')) {
     fields.url.value = saved.url || '';
     fields.apiKey.placeholder = saved.hasKey ? '已保存，留空则沿用' : '';
     showMode();
+    if (saved.broken) settingsStatus.textContent = '数据来源配置文件损坏或无法读取，已按「未接入」处理。请重新选择来源并保存。';
   }).catch(() => { settingsStatus.textContent = '读取数据来源设置失败。'; });
   document.querySelector('#tracking-probe').addEventListener('click', async () => {
     settingsStatus.textContent = '正在用测试提单号查询…';
