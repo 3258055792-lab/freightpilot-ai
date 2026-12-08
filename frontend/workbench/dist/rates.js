@@ -12,10 +12,13 @@ const returnButton = document.querySelector('#return-selected');
 const returnNote = document.querySelector('#return-note');
 const quoteForm = document.querySelector('#quote-form');
 const quoteResult = document.querySelector('#quote-result');
+const ops = document.querySelector('#ops');
+const booksSection = document.querySelector('#books-section');
 const STATE_TEXT = {pending: '待确认', confirmed: '已确认', returned: '已退回'};
 const STATE_BADGE = {pending: 'warn', confirmed: 'ok', returned: 'bad'};
 let current;
 const selected = new Set();
+const closedSheets = new Set();
 
 export function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -76,8 +79,8 @@ export function describePricing(pricing, unit) {
 }
 
 function cardDetails(card) {
-  const details = element('details', undefined, 'spaced');
-  details.append(element('summary', '查看档位和费项'));
+  const details = element('details', undefined, 'card-more');
+  details.append(element('summary', '档位和费项'));
   const facts = element('dl', undefined, 'tracking-fields');
   const fact = (name, value) => value && facts.append(element('dt', name), element('dd', value));
   fact('目的地', [card.destination?.country, card.destination?.zone_map && '分区表 ' + card.destination.zone_map].filter(Boolean).join(' · '));
@@ -105,11 +108,54 @@ function cardDetails(card) {
 function updateSelection() {
   selectedCount.textContent = '已选 ' + selected.size + ' 张';
   confirmButton.disabled = returnButton.disabled = selected.size === 0;
+  ops.classList.toggle('show', selected.size > 0);
+  for (const row of sheetsBox.querySelectorAll('.crow')) row.classList.toggle('picked', selected.has(row.dataset.id));
 }
 
 function visibleCards() {
   return current.cards.filter(c => (!sheetFilter.value || c.import?.sheet === sheetFilter.value) &&
     (!stateFilter.value || c.review.state === stateFilter.value));
+}
+
+// 一张卡里有几档写着单询、拒运，或整项要人工核定：不打开明细也能看到
+export function issues(card) {
+  const count = {manual: 0, refused: 0, review: 0};
+  for (const charge of card.charges || []) {
+    const pricing = charge.pricing || {};
+    if (pricing.type === 'manual') count.review++;
+    const states = pricing.type === 'tiers' ? (pricing.tiers || []).map(t => t.state)
+      : pricing.type === 'zone_tiers' ? (pricing.tiers || []).flatMap(t => Object.values(t.states || {}).map(x => x.state)) : [];
+    for (const state of states) if (state in count) count[state]++;
+  }
+  return [count.manual && count.manual + ' 档单询', count.refused && count.refused + ' 档拒运',
+    count.review && count.review + ' 项人工核定'].filter(Boolean);
+}
+
+function cardRow(card) {
+  const row = element('div', undefined, 'crow');
+  row.dataset.id = card.id;
+  const box = element('input');
+  box.type = 'checkbox';
+  box.checked = selected.has(card.id);
+  box.setAttribute('aria-label', '选择 ' + card.id);
+  box.addEventListener('change', () => { box.checked ? selected.add(card.id) : selected.delete(card.id); updateSelection(); });
+  const name = element('div', undefined, 'crow-name');
+  name.append(element('b', card.id), element('span', card.name, 'tiny'));
+  const flags = element('div', undefined, 'crow-flags');
+  for (const text of issues(card)) flags.append(element('span', text, text.includes('拒运') ? 'flag bad' : 'flag'));
+  if (card.import?.rows) flags.append(element('span', '原表第 ' + card.import.rows + ' 行', 'tiny reveal'));
+  const state = element('div', undefined, 'crow-state');
+  if (card.review.state !== 'pending') state.append(element('span', STATE_TEXT[card.review.state], 'badge ' + STATE_BADGE[card.review.state]));
+  const who = [card.review.by && card.review.by + ' · ' + card.review.at, card.review.note].filter(Boolean).join(' · ');
+  if (who) state.append(element('div', who, 'tiny' + (card.review.state === 'returned' ? '' : ' reveal')));
+  row.append(box, name, flags, state, cardDetails(card));
+  row.addEventListener('click', event => {
+    const hit = event.target.closest('input,button,a,details,summary,label');
+    if (hit && row.contains(hit)) return;
+    box.checked = !box.checked;
+    box.dispatchEvent(new Event('change'));
+  });
+  return row;
 }
 
 function renderSheets() {
@@ -121,31 +167,20 @@ function renderSheets() {
   }
   const sections = [];
   for (const [sheet, cards] of groups) {
-    const section = element('section', undefined, 'card card-body spaced');
-    const head = element('div', undefined, 'actions');
-    head.append(element('h2', sheet + ' · ' + cards.length + ' 张'));
+    const section = element('details', undefined, 'fold sheet');
+    section.open = !closedSheets.has(sheet);
+    section.addEventListener('toggle', () => { section.open ? closedSheets.delete(sheet) : closedSheets.add(sheet); });
+    const head = element('summary');
     const pendingIds = cards.filter(c => c.review.state !== 'confirmed').map(c => c.id);
-    const all = element('button', '选中本表未确认的 ' + pendingIds.length + ' 张', 'quiet');
+    head.append(element('h2', sheet), element('span', cards.length + ' 张' + (pendingIds.length ? ' · ' + pendingIds.length + ' 张未确认' : ' · 全部已确认'), 'fold-meta'));
+    const all = element('button', '选中本表未确认', 'quiet pick-all');
     all.type = 'button';
     all.disabled = !pendingIds.length;
-    all.addEventListener('click', () => { pendingIds.forEach(id => selected.add(id)); renderSheets(); });
+    all.addEventListener('click', event => { event.preventDefault(); pendingIds.forEach(id => selected.add(id)); renderSheets(); });
     head.append(all);
-    section.append(head);
-    const rows = cards.map(card => {
-      const box = element('input');
-      box.type = 'checkbox';
-      box.checked = selected.has(card.id);
-      box.setAttribute('aria-label', '选择 ' + card.id);
-      box.addEventListener('change', () => { box.checked ? selected.add(card.id) : selected.delete(card.id); updateSelection(); });
-      const name = element('div');
-      name.append(element('b', card.id), element('div', card.name, 'tiny'), cardDetails(card));
-      const state = element('div');
-      state.append(element('span', STATE_TEXT[card.review.state], 'badge ' + STATE_BADGE[card.review.state]));
-      if (card.review.by) state.append(element('div', card.review.by + ' · ' + card.review.at, 'tiny'));
-      if (card.review.note) state.append(element('div', card.review.note, 'tiny'));
-      return [box, name, card.import?.rows || '', state];
-    });
-    section.append(table(['选择', '运价卡', '原表行', '状态'], rows));
+    const list = element('div', undefined, 'fold-body crows');
+    list.append(...cards.map(cardRow));
+    section.append(head, list);
     sections.push(section);
   }
   if (!sections.length) sections.push(element('p', '没有符合筛选条件的运价卡。', 'empty'));
@@ -160,6 +195,13 @@ function renderBook(data) {
   document.querySelector('#book-title').textContent = '运价簿 ' + data.number + ' · ' + data.book.id;
   document.querySelector('#book-source').textContent = '原表 ' + data.book.source.file + ' · SHA-256 ' +
     data.book.source.sha256.slice(0, 16) + '… · 模板 ' + data.book.template;
+  const done = data.cards.filter(c => c.review.state === 'confirmed').length;
+  const returned = data.cards.filter(c => c.review.state === 'returned').length;
+  document.querySelector('#book-progress').style.width = (data.cards.length ? done / data.cards.length * 100 : 0) + '%';
+  document.querySelector('#book-counts').replaceChildren(element('b', done), element('span', ' / ' + data.cards.length +
+    ' 张已确认' + (returned ? ' · ' + returned + ' 张已退回' : '')));
+  booksSection.open = false;
+  document.querySelector('#books-meta').textContent = '当前：运价簿 ' + data.number;
   const sheets = [...new Set(data.cards.map(c => c.import?.sheet).filter(Boolean))];
   const keep = sheetFilter.value;
   sheetFilter.replaceChildren(element('option', '全部'), ...sheets.map(s => element('option', s)));
@@ -169,12 +211,14 @@ function renderBook(data) {
   const specials = [
     ...data.special.map(s => [s.sheet + ' ' + s.cell, s.outcome, s.text, s.what || '']),
     ...data.unpriced_rows.map(r => [r.sheet + ' ' + (r.cells || ''), r.note || '整行无价，待人工核实', '', r.key || ''])];
+  document.querySelector('#specials-meta').textContent = specials.length ? specials.length + ' 处' : '没有';
   document.querySelector('#specials').replaceChildren(specials.length
     ? table(['位置', '处理', '原文', '内容'], specials) : element('p', '没有。', 'empty'));
   const select = quoteForm.elements.card;
   const confirmed = data.cards.filter(c => c.review.state === 'confirmed');
   select.replaceChildren(...confirmed.map(c => { const o = element('option', c.id + ' · ' + c.name); o.value = c.id; return o; }));
   quoteForm.querySelector('button').disabled = !confirmed.length;
+  document.querySelector('#events-meta').textContent = data.events.length + ' 条';
   document.querySelector('#events').replaceChildren(data.events.length
     ? table(['时间', '操作', '运价卡', '核对人', '备注'], data.events.map(e =>
       [e.at, {import: '导入', confirm: '确认', return: '退回'}[e.action] || e.action, e.card_id || '整簿', e.by, e.note || '']))
@@ -207,6 +251,7 @@ async function loadBooks() {
       booksBox.replaceChildren(element('p', '本机运价库里还没有运价簿。用 python prototype/rate_store.py import 原表 模板 导入。', 'empty'));
       return;
     }
+    document.querySelector('#books-meta').textContent ||= data.books.length + ' 本';
     booksBox.replaceChildren(table(['编号', '原表', '模板', '导入时间', '待确认', '已确认', '已退回', '需人工', ''],
       data.books.map(b => {
         const open = element('button', '打开', 'link-button');
@@ -277,5 +322,6 @@ sheetFilter.addEventListener('change', renderSheets);
 stateFilter.addEventListener('change', renderSheets);
 confirmButton.addEventListener('click', () => decide('confirm'));
 returnButton.addEventListener('click', () => decide('return'));
+document.querySelector('#clear-selected').addEventListener('click', () => { selected.clear(); renderSheets(); });
 reviewer.value = localStorage.getItem('freightpilot.reviewer') || '';
 loadBooks();

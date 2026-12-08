@@ -9,57 +9,68 @@
 <body>
   <div class="shell">
   <aside class="sidebar" data-page="rates"><a href="index.html">返回工作台首页</a></aside>
-  <main class="main content">
-    <h1>运价确认</h1>
+  <main class="main content rates-page">
+    <h1 class="page-title">运价确认<span class="en">Review</span></h1>
     <p class="subtitle">导入的运价卡都是待确认。请对照原表逐张核对，确认后才能试算；不对的卡退回并写明原因，改好原表后重新导入。数据只存在本机。</p>
     <p id="rates-status" role="status" aria-live="polite"></p>
-    <section class="card card-body spaced" id="books-section">
-      <h2>运价簿</h2>
-      <div id="books"></div>
-    </section>
+
+    <details class="fold" id="books-section" open>
+      <summary><h2>运价簿</h2><span class="fold-meta" id="books-meta"></span></summary>
+      <div class="fold-body" id="books"></div>
+    </details>
+
     <section id="book" hidden>
-      <section class="card card-body spaced">
+      <div class="book-head">
         <h2 id="book-title"></h2>
         <p id="book-source" class="muted"></p>
-        <div class="filters">
-          <label>核对人<input id="reviewer" maxlength="64" autocomplete="off" placeholder="必填，记录在审计里"></label>
-          <label>工作表<select id="sheet-filter"></select></label>
-          <label>状态<select id="state-filter">
-            <option value="">全部</option><option value="pending">待确认</option>
-            <option value="confirmed">已确认</option><option value="returned">已退回</option>
-          </select></label>
-        </div>
-        <div class="actions spaced">
-          <span id="selected-count">已选 0 张</span>
-          <button type="button" id="confirm-selected" class="primary" disabled>确认所选</button>
-          <label>退回原因<input id="return-note" maxlength="500" autocomplete="off"></label>
-          <button type="button" id="return-selected" class="danger" disabled>退回所选</button>
-        </div>
-      </section>
+        <div class="progress" aria-hidden="true"><i id="book-progress"></i></div>
+        <p class="progress-text" id="book-counts"></p>
+      </div>
+      <div class="filters">
+        <label>核对人<input id="reviewer" maxlength="64" autocomplete="off" placeholder="必填，记录在审计里"></label>
+        <label>工作表<select id="sheet-filter"></select></label>
+        <label>状态<select id="state-filter">
+          <option value="">全部</option><option value="pending">待确认</option>
+          <option value="confirmed">已确认</option><option value="returned">已退回</option>
+        </select></label>
+      </div>
       <div id="sheets"></div>
-      <section class="card card-body spaced">
-        <h2>需要人工处理的格子</h2>
-        <div id="specials"></div>
-      </section>
-      <section class="card card-body spaced">
-        <h2>试算（只用已确认的卡）</h2>
-        <form id="quote-form">
-          <div class="form-grid">
-            <label>运价卡<select name="card" required></select></label>
-            <label>实重 kg<input name="weight_kg" inputmode="decimal"></label>
-            <label>体积 m³<input name="volume_m3" inputmode="decimal"></label>
-            <label>件数<input name="pieces" inputmode="numeric"></label>
-            <label>邮编<input name="postcode" maxlength="20"></label>
-            <label>报价日期<input name="date" type="date"></label>
-          </div>
-          <button type="submit" class="primary spaced">试算</button>
-        </form>
-        <div id="quote-result"></div>
-      </section>
-      <section class="card card-body spaced">
-        <h2>最近操作</h2>
-        <div id="events"></div>
-      </section>
+
+      <details class="fold" id="specials-section">
+        <summary><h2>需要人工处理的格子</h2><span class="fold-meta" id="specials-meta"></span></summary>
+        <div class="fold-body" id="specials"></div>
+      </details>
+
+      <details class="fold" id="quote-section" open>
+        <summary><h2>试算</h2><span class="fold-meta">只用已确认的卡</span></summary>
+        <div class="fold-body">
+          <form id="quote-form">
+            <div class="form-grid">
+              <label>运价卡<select name="card" required></select></label>
+              <label>实重 kg<input name="weight_kg" inputmode="decimal"></label>
+              <label>体积 m³<input name="volume_m3" inputmode="decimal"></label>
+              <label>件数<input name="pieces" inputmode="numeric"></label>
+              <label>邮编<input name="postcode" maxlength="20"></label>
+              <label>报价日期<input name="date" type="date"></label>
+            </div>
+            <button type="submit" class="primary spaced">试算</button>
+          </form>
+          <div id="quote-result"></div>
+        </div>
+      </details>
+
+      <details class="fold" id="events-section">
+        <summary><h2>最近操作</h2><span class="fold-meta" id="events-meta"></span></summary>
+        <div class="fold-body" id="events"></div>
+      </details>
+
+      <div class="ops" id="ops" role="region" aria-label="批量操作">
+        <span id="selected-count">已选 0 张</span>
+        <button type="button" id="clear-selected" class="quiet">取消选择</button>
+        <label class="ops-note">退回原因<input id="return-note" maxlength="500" autocomplete="off" placeholder="退回时必填"></label>
+        <button type="button" id="return-selected" class="danger" disabled>退回所选</button>
+        <button type="button" id="confirm-selected" class="primary" disabled>确认所选</button>
+      </div>
     </section>
   </main>
   </div>
