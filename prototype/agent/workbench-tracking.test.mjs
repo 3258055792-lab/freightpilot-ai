@@ -187,7 +187,8 @@ test('the tracking page saves a data interface and queries it with the saved key
 
   const saved = await workbench.post('/tracking-settings', {mode: 'api', url: endpoint, apiKey: 'demo-key'});
   assert.deepEqual(await saved.json(), {mode: 'api', url: endpoint, hasKey: true});
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+  // Windows has no POSIX file modes; elsewhere the key file is readable by its owner only.
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.doesNotMatch(JSON.stringify(await workbench.settings()), /demo-key/);
   // A blank key on the same address keeps the saved one.
   await workbench.post('/tracking-settings', {mode: 'api', url: endpoint, apiKey: ''});
