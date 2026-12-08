@@ -7,8 +7,9 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="topbar"><b>FreightPilot</b><a href="index.html">返回工作台首页</a></header>
-  <main class="content">
+  <div class="shell">
+  <aside class="sidebar" data-page="tracking"><a href="index.html">返回工作台首页</a></aside>
+  <main class="main content">
     <h1>箱货跟踪</h1>
     <section class="card card-body spaced">
       <h2>按提单号查询</h2>
@@ -40,6 +41,8 @@
     <p id="tracking-status" role="status" aria-live="polite"></p>
     <div id="tracking-results"></div>
   </main>
+  </div>
+  <script type="module" src="nav.js"></script>
   <script type="module" src="tracking.js"></script>
 </body>
 </html>

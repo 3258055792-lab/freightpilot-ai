@@ -7,8 +7,9 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="topbar"><b>FreightPilot</b><a href="index.html">返回工作台首页</a></header>
-  <main class="content">
+  <div class="shell">
+  <aside class="sidebar" data-page="fx"><a href="index.html">返回工作台首页</a></aside>
+  <main class="main content">
     <h1>参考汇率换算</h1>
     <p>金额仅在本页换算。原报价、应付金额和审批快照保持原值。</p>
     <form id="converter" class="card spaced card-body">
@@ -24,6 +25,8 @@
       </div>
     </form>
   </main>
+  </div>
+  <script type="module" src="nav.js"></script>
   <script type="module" src="fx.js"></script>
 </body>
 </html>

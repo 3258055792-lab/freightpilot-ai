@@ -1,0 +1,74 @@
+// 侧边栏：一级是可折叠的分组，二级是页面。所有页面共用这一份。
+// 首页（index.html）里的视图用按钮切换，其他页面用链接回到首页对应视图。
+// 「规划中」的项目只占位，不跳转。
+const GROUPS=[
+  {name:'工作台概览',icon:'home',view:'overview'},
+  {name:'询价报价',icon:'quote',items:[
+    {name:'询价与案例',view:'cases',also:['detail','export']},
+    {name:'比赛演示',view:'demo'}]},
+  {name:'运价管理',icon:'rate',items:[
+    {name:'运价确认',page:'rates'},
+    {name:'报价来源库',view:'sources'},
+    {name:'参考汇率换算',page:'fx'}]},
+  {name:'订单物流',icon:'ship',items:[
+    {name:'订单与物流',view:'orders'},
+    {name:'箱货跟踪',page:'tracking'},
+    {name:'订舱委托',soon:true}]},
+  {sep:true},
+  {name:'基础资料',icon:'base',items:[
+    {name:'客户',soon:true},
+    {name:'港口 / 航线',soon:true},
+    {name:'承运商',soon:true}]}
+];
+const ICONS={
+  home:'<path d="M2.5 7.5 8 3l5.5 4.5V13h-11z"/><path d="M6.5 13V9.5h3V13"/>',
+  quote:'<path d="M3 2.5h7l3 3V13.5H3z"/><path d="M5.5 7.5h5M5.5 10h5"/>',
+  rate:'<path d="M2.5 13.5h11"/><path d="M4 11V8M7 11V4.5M10 11V6.5M13 11V3"/>',
+  ship:'<path d="M2 10.5h12l-1.8 3H3.8z"/><path d="M4 10.5V6.5h8v4M7 6.5V3.5h2v3"/>',
+  base:'<path d="M3 2.5h3v11H3zM7.5 2.5h2.5v11H7.5zM11.5 3.5l2 .5-2 9.5-2-.5"/>'
+};
+const KEY='freightpilot-nav-open';
+const icon=k=>'<svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true">'+ICONS[k]+'</svg>';
+const chev='<svg class="nav-chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5"/></svg>';
+const isOn=(it,here)=>it.view?(here.view===it.view||(it.also||[]).includes(here.view)):it.page?here.page===it.page:false;
+
+function openGroups(){try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch{return []}}
+
+// here: {view:'cases'} 在首页里；{page:'rates'} 在独立页面里
+function link(it,here,cls){
+  const on=isOn(it,here),c=[cls,on?'active':'',it.soon?'soon':''].filter(Boolean).join(' '),attr=c?' class="'+c+'"':'';
+  const label=(it.icon?icon(it.icon):'')+'<span>'+it.name+'</span>';
+  const current=on?' aria-current="page"':'';
+  if(it.soon)return '<a'+attr+' aria-disabled="true" title="规划中，还没开放">'+label+'<em>规划中</em></a>';
+  if(it.view&&here.page===undefined)return '<button type="button" data-nav="'+it.view+'"'+attr+current+'>'+label+'</button>';
+  const href=it.view?'index.html'+(it.view==='overview'?'':'#'+it.view):it.page+'.html';
+  return '<a href="'+href+'"'+attr+current+'>'+label+'</a>';
+}
+
+export function navHTML(here){
+  const saved=openGroups();
+  return '<nav class="nav" aria-label="工作台导航">'+GROUPS.map(g=>{
+    if(g.sep)return '<div class="nav-sep"></div>';
+    if(!g.items)return link(g,here,'nav-one');
+    const hasOn=g.items.some(it=>isOn(it,here)),open=hasOn||saved.includes(g.name);
+    return '<div class="nav-group'+(open?' open':'')+(hasOn?' has-active':'')+'" data-group="'+g.name+'">'+
+      '<button type="button" class="nav-head" aria-expanded="'+open+'">'+icon(g.icon)+'<span>'+g.name+'</span>'+chev+'</button>'+
+      '<div class="nav-sub"><div>'+g.items.map(it=>link(it,here,'')).join('')+'</div></div></div>';
+  }).join('')+'</nav>';
+}
+
+export function bindNav(root=document){
+  root.querySelectorAll('.nav-group>.nav-head').forEach(b=>b.onclick=()=>{
+    const g=b.parentElement;g.classList.toggle('open');b.setAttribute('aria-expanded',g.classList.contains('open'));
+    try{localStorage.setItem(KEY,JSON.stringify([...root.querySelectorAll('.nav-group.open')].map(x=>x.dataset.group)))}catch{}
+  });
+  root.querySelectorAll('.nav a.soon').forEach(a=>a.onclick=e=>e.preventDefault());
+}
+
+export const brandHTML='<div class="brand"><div class="brand-icon">↗</div><div><strong>FreightPilot</strong><small>AGENT WORKSPACE</small></div></div>';
+export const footHTML='<div class="sidebar-foot"><span class="dot"></span>本机工作台<br>可解释 · 可追溯 · 人工可控</div>';
+
+// 独立页面（运价确认、箱货跟踪、汇率换算）：把侧边栏填进 <aside data-page>
+const aside=typeof document!=='undefined'&&document.querySelector('aside.sidebar[data-page]');
+if(aside){aside.innerHTML=brandHTML+navHTML({page:aside.dataset.page})+footHTML;bindNav(aside)}
+globalThis.FPNav={navHTML,bindNav,brandHTML,footHTML};
