@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import test from 'node:test';
+import {createServer} from 'node:http';
+import {mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {nbtosTestSource} from '../../frontend/workbench/tests/fixtures/nbtos-tracking-source.mjs';
 import {demoTrackingSource} from './tracking-demo-source.mjs';
 import {startWorkbench} from './workbench.mjs';
@@ -8,8 +12,8 @@ import {startWorkbench} from './workbench.mjs';
 const request = globalThis.fetch;
 const bill = 'DEMO-TEST-001';
 
-async function start(t, trackingSource) {
-  const server = startWorkbench({trackingSource, port: 0});
+async function start(t, trackingSource, trackingFile) {
+  const server = startWorkbench({trackingSource, trackingFile, port: 0});
   t.after(() => new Promise(resolve => {
     server.close(resolve);
     server.closeAllConnections();
@@ -18,6 +22,10 @@ async function start(t, trackingSource) {
   const origin = 'http://127.0.0.1:' + server.address().port;
   return {
     page: async () => (await request(origin + '/tracking.html')).text(),
+    post: (path, input) => request(origin + path, {
+      method: 'POST', headers: {origin, 'content-type': 'application/json'}, body: JSON.stringify(input),
+    }),
+    settings: async () => (await request(origin + '/tracking-settings')).json(),
     query: (input, signal) => request(origin + '/container-tracking', {
       signal,
       method: 'POST', headers: {origin, 'content-type': 'application/json'},
@@ -144,4 +152,65 @@ test('switching bills cancels the old source lookup while the new lookup succeed
   } finally {
     release();
   }
+});
+
+test('the tracking page saves a data interface and queries it with the saved key', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'fp-tracking-'));
+  t.after(() => rmSync(directory, {recursive: true, force: true}));
+  const file = join(directory, 'tracking.json');
+  const seen = [];
+  const api = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    seen.push({bill: url.searchParams.get('bill'), auth: req.headers.authorization});
+    if (req.headers.authorization !== 'Bearer demo-key') { res.writeHead(401); return res.end(); }
+    res.writeHead(200, {'Content-Type': 'application/json'});
+    res.end(JSON.stringify({morePages: false, orders: [{bill: url.searchParams.get('bill'), vessel: '合成接口船'}]}));
+  });
+  api.listen(0, '127.0.0.1');
+  await once(api, 'listening');
+  t.after(() => new Promise(resolve => api.close(resolve)));
+  const endpoint = 'http://127.0.0.1:' + api.address().port + '/search';
+  const workbench = await start(t, undefined, file);
+
+  assert.match(await workbench.page(), /name="tracking-settings" content="enabled"/);
+  assert.deepEqual(await workbench.settings(), {mode: 'off'});
+  assert.equal((await workbench.query({bill})).status, 503);
+
+  const external = await workbench.post('/tracking-settings', {mode: 'api', url: 'http://tracking.invalid/search'});
+  assert.equal(external.status, 400);
+  assert.match((await external.json()).error, /HTTPS/);
+
+  const wrongKey = await workbench.post('/tracking-probe', {mode: 'api', url: endpoint, apiKey: 'wrong'});
+  assert.equal(wrongKey.status, 502);
+  const probe = await workbench.post('/tracking-probe', {mode: 'api', url: endpoint, apiKey: 'demo-key'});
+  assert.deepEqual(await probe.json(), {connected: true, bill: 'FPTEST0000', orders: 1});
+
+  const saved = await workbench.post('/tracking-settings', {mode: 'api', url: endpoint, apiKey: 'demo-key'});
+  assert.deepEqual(await saved.json(), {mode: 'api', url: endpoint, hasKey: true});
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.doesNotMatch(JSON.stringify(await workbench.settings()), /demo-key/);
+  // A blank key on the same address keeps the saved one.
+  await workbench.post('/tracking-settings', {mode: 'api', url: endpoint, apiKey: ''});
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).apiKey, 'demo-key');
+
+  const html = await workbench.page();
+  assert.match(html, /name="container-tracking" content="enabled">/);
+  const response = await workbench.query({bill: bill.toLowerCase()});
+  assert.equal(response.status, 200);
+  const receipt = await response.json();
+  assert.deepEqual(receipt.orders.map(order => [order.bill, order.vessel]), [[bill, '合成接口船']]);
+  assert.deepEqual(seen.at(-1), {bill, auth: 'Bearer demo-key'});
+
+  await workbench.post('/tracking-settings', {mode: 'demo'});
+  assert.ok((await workbench.page()).includes('data-demo-bill="' + demoTrackingSource.exampleBill + '"'));
+  await workbench.post('/tracking-settings', {mode: 'off'});
+  assert.equal((await workbench.query({bill})).status, 503);
+});
+
+test('a source fixed at startup cannot be changed from the page', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'fp-tracking-'));
+  t.after(() => rmSync(directory, {recursive: true, force: true}));
+  const workbench = await start(t, demoTrackingSource, join(directory, 'tracking.json'));
+  assert.doesNotMatch(await workbench.page(), /name="tracking-settings"/);
+  assert.equal((await workbench.post('/tracking-settings', {mode: 'off'})).status, 404);
 });
