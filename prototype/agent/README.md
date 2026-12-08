@@ -17,6 +17,8 @@ node --test prototype/agent/run.test.mjs
 
 适配器实现 `searchByBill(bill, {signal})`，在查询超时或客户端取消时响应中止信号，返回 `{orders, morePages}`。`morePages` 为 `true`、`false` 或 `null`，分别表示有后续页、已知没有后续页和信息未知。每条记录必须提供提单号 `bill`。可选字段包括 `vessel`、`voyage`、`equipment`、`loadingPort`、`dischargePort`、`destination`、`milestones`（`{label, marked}` 数组）和 `containers`（`{number, type, gateIn, departure}` 数组）。适配器负责查询和转换来源格式，工作台核验提单号并只返回同号记录的展示字段。
 
+也可以不写代码，直接在「箱货跟踪」页的「数据来源」里切换：未接入（默认）、演示数据（合成，不联网）或数据接口。选数据接口时填写接口地址和可选的 API 密钥。外部地址必须是 HTTPS，本机地址可用 `http://127.0.0.1`。工作台按 `GET 接口地址?bill=提单号` 查询，有密钥时带 `Authorization: Bearer 密钥` 头，不跟随重定向；接口直接返回上面的 `{orders, morePages}` 格式。「测试连接」只发送合成提单号 `FPTEST0000` 并核对返回格式。设置保存在用户目录 `.freightpilot/tracking.json`（权限 600），页面只显示是否已保存密钥，不回显密钥。查询时提单号会发送到所填地址；接入哪家外部服务、能否外发提单号，由负责人决定。启动时通过 `startWorkbench({trackingSource})` 或 `npm run workbench:tracking-demo` 固定来源时，页面不提供这项设置。
+
 合成回环测试通过 `node --test prototype/agent/workbench-tracking.test.mjs` 运行。网站测试适配器显式接收合成传输函数。
 
 ## 边界

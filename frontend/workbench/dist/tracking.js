@@ -106,3 +106,49 @@ form.addEventListener('submit', async event => {
     }
   }
 });
+
+const settingsForm = document.querySelector('#tracking-settings');
+if (document.querySelector('meta[name="tracking-settings"]')) {
+  const fields = settingsForm.elements;
+  const settingsStatus = document.querySelector('#settings-status');
+  const showMode = () => {
+    for (const node of settingsForm.querySelectorAll('[data-api]')) node.hidden = fields.mode.value !== 'api';
+  };
+  const values = () => ({mode: fields.mode.value, url: fields.url.value.trim(), apiKey: fields.apiKey.value,
+    clearKey: fields.clearKey.checked});
+  const send = async (path, body) => {
+    const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body), cache: 'no-store'});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || '请求失败，请重试。');
+    return result;
+  };
+  fields.mode.addEventListener('change', showMode);
+  settingsForm.hidden = false;
+  showMode();
+  fetch('/tracking-settings', {cache: 'no-store'}).then(response => response.json()).then(saved => {
+    fields.mode.value = saved.mode || 'off';
+    fields.url.value = saved.url || '';
+    fields.apiKey.placeholder = saved.hasKey ? '已保存，留空则沿用' : '';
+    showMode();
+  }).catch(() => { settingsStatus.textContent = '读取数据来源设置失败。'; });
+  document.querySelector('#tracking-probe').addEventListener('click', async () => {
+    settingsStatus.textContent = '正在用测试提单号查询…';
+    try {
+      const result = await send('/tracking-probe', values());
+      settingsStatus.textContent = '连接成功，返回格式有效（测试提单号 ' + result.bill + '，匹配 ' + result.orders + ' 条）。';
+    } catch (error) {
+      settingsStatus.textContent = '测试未通过：' + error.message;
+    }
+  });
+  settingsForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    try {
+      await send('/tracking-settings', values());
+      settingsStatus.textContent = '已保存，正在刷新本页…';
+      location.reload();
+    } catch (error) {
+      settingsStatus.textContent = '保存失败：' + error.message;
+    }
+  });
+}

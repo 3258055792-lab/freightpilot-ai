@@ -5,6 +5,7 @@ import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {projectPython} from '../harness/freight-plugin.mjs';
 import {demoTrackingSource} from './tracking-demo-source.mjs';
+import {defaultTrackingFile,trackingSettings,publicTracking,formTracking,saveTracking,sourceFor,probeTracking} from './tracking-settings.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {createHash,randomUUID} from 'node:crypto';
@@ -81,12 +82,22 @@ async function payload(req,origin,limit=40000) {
   for await (const chunk of req) {size+=chunk.length;if(size>limit)throw Error('请求过长');chunks.push(chunk);}
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-async function handleRequest(req,res,{origin,trackingSource,jobs,rateDb}) {
+async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,rateDb}) {
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
     const url=new URL(req.url,origin);
     const path=url.pathname;
+    // A source passed at startup wins; otherwise the one saved on the tracking page is read per request.
+    const trackingSource=fixedSource ?? (trackingFile ? sourceFor(trackingSettings(trackingFile)) : undefined);
+    const editableTracking=!fixedSource && Boolean(trackingFile);
+    if(path==='/tracking-settings' || path==='/tracking-probe'){
+      if(!editableTracking)return json(404,{error:'本次启动未开放数据来源设置'});
+      if(path==='/tracking-settings' && req.method==='GET')return json(200,publicTracking(trackingSettings(trackingFile)));
+      if(path==='/tracking-settings' && req.method==='POST')return json(200,saveTracking(await payload(req,origin),trackingFile));
+      if(path==='/tracking-probe' && req.method==='POST')return json(200,await probeTracking(formTracking(await payload(req,origin),trackingFile)));
+      return json(405,{error:'请求无效'});
+    }
     if(path==='/container-tracking' && req.method==='POST'){
       const {bill}=await payload(req,origin);
       if(!trackingSource)return json(503,{error:'箱货跟踪尚未接入数据来源。'});
@@ -179,18 +190,19 @@ async function handleRequest(req,res,{origin,trackingSource,jobs,rateDb}) {
       const example=trackingSource===demoTrackingSource ? ' data-demo-bill="'+demoTrackingSource.exampleBill+'"' : '';
       body=body.replace('</head>','<meta name="container-tracking" content="enabled"'+example+'></head>');
     }
+    if(file==='tracking.html' && editableTracking)body=body.replace('</head>','<meta name="tracking-settings" content="enabled"></head>');
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
   }catch(error){if(!res.destroyed)json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}
 }
 
-export function startWorkbench({trackingSource, rateDb, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
+export function startWorkbench({trackingSource, trackingFile, rateDb, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
   if (trackingSource != null && typeof trackingSource.searchByBill !== 'function') {
     throw TypeError('箱货跟踪来源配置无效。');
   }
   const jobs=new Map();
   let origin;
-  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,jobs,rateDb}));
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,rateDb}));
   return server.listen(port,'127.0.0.1',()=>{
     origin='http://127.0.0.1:'+server.address().port;
   });
@@ -198,6 +210,6 @@ export function startWorkbench({trackingSource, rateDb, port=Number(process.env.
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const trackingSource=process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
-  const server=startWorkbench({trackingSource});
+  const server=startWorkbench({trackingSource,trackingFile:defaultTrackingFile});
   server.once('listening',()=>console.log('工作台 http://127.0.0.1:'+server.address().port));
 }

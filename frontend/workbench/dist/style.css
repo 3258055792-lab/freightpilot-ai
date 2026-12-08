@@ -183,6 +183,11 @@ pre{font-size:12px;white-space:pre-wrap;word-break:break-word;color:var(--text);
 .tracking-stages{display:flex;flex-wrap:wrap;gap:.5rem;padding:0;list-style:none}
 .tracking-scroll{overflow:auto}
 #tracking-results summary{cursor:pointer;font-weight:500;overflow-wrap:anywhere}
+#tracking-settings [hidden]{display:none}
+#tracking-settings .actions{justify-content:flex-start}
+#tracking-settings h2{margin-bottom:12px}
+#tracking-settings .check{display:flex;align-items:center;gap:8px}
+#tracking-settings .check input{width:auto;margin:0}
 
 /* Responsive */
 @media(min-width:1500px){.content{padding-top:48px}.hero{padding:36px 40px}.stat{padding:24px}}
