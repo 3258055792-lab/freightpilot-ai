@@ -5,7 +5,7 @@ import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {projectPython} from '../harness/freight-plugin.mjs';
 import {demoTrackingSource} from './tracking-demo-source.mjs';
-import {defaultTrackingFile,trackingSettings,publicTracking,formTracking,saveTracking,sourceFor,probeTracking} from './tracking-settings.mjs';
+import {defaultTrackingFile,readTracking,publicTracking,formTracking,saveTracking,sourceFor,probeTracking} from './tracking-settings.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {createHash,randomUUID} from 'node:crypto';
@@ -88,18 +88,20 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
     const url=new URL(req.url,origin);
     const path=url.pathname;
-    // A source passed at startup wins; otherwise the one saved on the tracking page is read per request.
-    const trackingSource=fixedSource ?? (trackingFile ? sourceFor(trackingSettings(trackingFile)) : undefined);
+    // A source passed at startup wins; otherwise the one saved on the tracking page is read,
+    // only by the tracking routes, so a damaged settings file cannot take down other pages.
+    const currentTracking=()=>fixedSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
     const editableTracking=!fixedSource && Boolean(trackingFile);
     if(path==='/tracking-settings' || path==='/tracking-probe'){
       if(!editableTracking)return json(404,{error:'本次启动未开放数据来源设置'});
-      if(path==='/tracking-settings' && req.method==='GET')return json(200,publicTracking(trackingSettings(trackingFile)));
+      if(path==='/tracking-settings' && req.method==='GET')return json(200,publicTracking(readTracking(trackingFile)));
       if(path==='/tracking-settings' && req.method==='POST')return json(200,saveTracking(await payload(req,origin),trackingFile));
       if(path==='/tracking-probe' && req.method==='POST')return json(200,await probeTracking(formTracking(await payload(req,origin),trackingFile)));
       return json(405,{error:'请求无效'});
     }
     if(path==='/container-tracking' && req.method==='POST'){
       const {bill}=await payload(req,origin);
+      const trackingSource=currentTracking();
       if(!trackingSource)return json(503,{error:'箱货跟踪尚未接入数据来源。'});
       if(res.destroyed)return;
       const client=new AbortController();
@@ -186,7 +188,8 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     const file=path==='/'?'index.html':path.slice(1);
     if(req.method!=='GET'||!files.has(file))return json(404,{error:'不存在'});
     let body=await readFile(new URL('../../frontend/workbench/dist/'+file,import.meta.url),'utf8');
-    if(file==='tracking.html' && trackingSource) {
+    const trackingSource=file==='tracking.html' ? currentTracking() : undefined;
+    if(trackingSource) {
       const example=trackingSource===demoTrackingSource ? ' data-demo-bill="'+demoTrackingSource.exampleBill+'"' : '';
       body=body.replace('</head>','<meta name="container-tracking" content="enabled"'+example+'></head>');
     }
