@@ -1,4 +1,5 @@
 // Rate review page (P4-5a). Every value from the rate store is written with textContent: books hold real quote data.
+import {reviewPlan} from './rates-review.js';
 const status = document.querySelector('#rates-status');
 const booksBox = document.querySelector('#books');
 const bookSection = document.querySelector('#book');
@@ -105,8 +106,15 @@ function cardDetails(card) {
   return details;
 }
 
+// 当前页面上看得见的卡：符合筛选，并且所在工作表没有收起
+function shownIds() {
+  return new Set(visibleCards().filter(c => !closedSheets.has(c.import?.sheet || '未注明工作表')).map(c => c.id));
+}
+
 function updateSelection() {
-  selectedCount.textContent = '已选 ' + selected.size + ' 张';
+  const shown = shownIds();
+  const hidden = [...selected].filter(id => !shown.has(id)).length;
+  selectedCount.textContent = '已选 ' + selected.size + ' 张' + (hidden ? ' · 其中 ' + hidden + ' 张未显示' : '');
   confirmButton.disabled = returnButton.disabled = selected.size === 0;
   ops.classList.toggle('show', selected.size > 0);
   for (const row of sheetsBox.querySelectorAll('.crow')) row.classList.toggle('picked', selected.has(row.dataset.id));
@@ -169,7 +177,7 @@ function renderSheets() {
   for (const [sheet, cards] of groups) {
     const section = element('details', undefined, 'fold sheet');
     section.open = !closedSheets.has(sheet);
-    section.addEventListener('toggle', () => { section.open ? closedSheets.delete(sheet) : closedSheets.add(sheet); });
+    section.addEventListener('toggle', () => { section.open ? closedSheets.delete(sheet) : closedSheets.add(sheet); updateSelection(); });
     const head = element('summary');
     const pendingIds = cards.filter(c => c.review.state !== 'confirmed').map(c => c.id);
     head.append(element('h2', sheet), element('span', cards.length + ' 张' + (pendingIds.length ? ' · ' + pendingIds.length + ' 张未确认' : ' · 全部已确认'), 'fold-meta'));
@@ -270,9 +278,10 @@ async function decide(action) {
   if (!by) { status.textContent = '请先填写核对人。'; reviewer.focus(); return; }
   const note = returnNote.value.trim();
   if (action === 'return' && !note) { status.textContent = '退回要写明原因。'; returnNote.focus(); return; }
-  const ids = [...selected];
+  const plan = reviewPlan({action, cards: current.cards, selected, shown: shownIds(), by});
+  const ids = plan.ids;
   const verb = action === 'confirm' ? '确认' : '退回';
-  if (!window.confirm(verb + ' ' + ids.length + ' 张运价卡，核对人 ' + by + '。' + (action === 'confirm' ? '确认后这些卡可以用于试算。' : ''))) return;
+  if (!ids.length || !window.confirm(plan.text)) return;
   confirmButton.disabled = returnButton.disabled = true;
   try {
     const result = await call('/rate-books/' + current.number + '/reviews', {action, cards: ids, by, note: note || undefined});

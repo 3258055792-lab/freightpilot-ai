@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {projectPython} from '../harness/freight-plugin.mjs';
 import {startWorkbench} from './workbench.mjs';
+import {reviewPlan} from '../../frontend/workbench/dist/rates-review.js';
 
 const python = process.env.FREIGHT_PYTHON || (existsSync(projectPython) ? projectPython : (process.platform === 'win32' ? 'python' : 'python3'));
 const prototype = fileURLToPath(new URL('..', import.meta.url));
@@ -64,4 +65,23 @@ test('rate routes refuse other origins, bad methods and attempts to override the
   const other = await workbench.post('/rate-books/1/reviews', {action: 'confirm', cards: ['EXP-德国'], by: '甲', book: 99, op: 'list'});
   assert.equal(other.status, 200);  // the path decides the book and the operation, not the body
   assert.equal((await (await workbench.get('/rate-books/999')).json()).error, '没有这个运价簿');
+});
+
+test('batch confirm writes only the cards the dialog lists, including one hidden by a filter', async t => {
+  const workbench = await start(t);
+  const number = (await (await workbench.get('/rate-books')).json()).books[0].number;
+  const before = (await (await workbench.get('/rate-books/' + number)).json()).cards;
+  const [a, b, c] = before.filter(card => card.review.state === 'pending');
+  const selected = new Set([a.id, b.id]);
+  const plan = reviewPlan({action: 'confirm', cards: before, selected, shown: new Set([a.id, c.id]), by: '核对人甲'});
+  assert.deepEqual(plan.ids, [a.id, b.id]);
+  assert.equal(plan.hidden, 1);
+  assert.ok(plan.text.includes(b.id) && !plan.text.includes(c.id));
+  const review = await workbench.post('/rate-books/' + number + '/reviews', {action: 'confirm', cards: plan.ids, by: '核对人甲'});
+  assert.equal((await review.json()).changed, 2);
+  const after = new Map((await (await workbench.get('/rate-books/' + number)).json()).cards.map(card => [card.id, card]));
+  assert.equal(after.get(a.id).review.state, 'confirmed');
+  assert.equal(after.get(b.id).review.state, 'confirmed');
+  assert.deepEqual(after.get(c.id).review, c.review);
+  for (const card of before) if (!selected.has(card.id)) assert.deepEqual(after.get(card.id).review, card.review);
 });
