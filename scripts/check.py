@@ -17,5 +17,6 @@ node_tests = [
     'prototype/agent/run.test.mjs',
     'prototype/agent/workbench-tracking.test.mjs',
     'prototype/agent/workbench-rates.test.mjs',
+    'prototype/agent/rate-inquiry.test.mjs',
 ]
 subprocess.run([node, '--test', *node_tests], cwd=root, env=env, check=True)

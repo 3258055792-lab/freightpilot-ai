@@ -1,5 +1,4 @@
 import {lookupContainers,TrackingSourceError} from './container-tracking.mjs';
-import {estimateReceipt} from './estimate-receipt.mjs';
 import {settings,publicSettings,formSettings,saveSettings,probe} from './model-settings.mjs';
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
@@ -12,7 +11,8 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {lookupSop} from './sop.mjs';
 import {caseIntake} from './case-intake.mjs';
-import {runAgent,toolRegistry} from './run.mjs';
+import {rateStore} from './rate-store-client.mjs';
+import {runRateInquiry,rateQuoteReceipt} from './rate-inquiry.mjs';
 
 const systemPython=process.platform==='win32'?'python':'python3';
 const draftPython=process.env.FREIGHT_PYTHON || (existsSync(projectPython)?projectPython:systemPython);
@@ -25,23 +25,12 @@ files.set('fx.js', 'text/javascript');
 files.set('rates.html', 'text/html');
 files.set('rates.js', 'text/javascript');
 files.set('nav.js', 'text/javascript');
-function rateStore(request,rateDb) {
-  // The local rate store answers one JSON request on stdin; real prices never leave this machine.
-  const args=[fileURLToPath(new URL('../rate_store.py',import.meta.url)),'api'];
-  if(rateDb)args.push('--db',rateDb);
-  return new Promise((resolve,reject)=>{
-    const child=execFile(draftPython,args,{timeout:30000,maxBuffer:64*1024*1024,env:{...process.env,PYTHONUTF8:'1'}},
-      (err,out)=>err?reject(Error('本机运价库暂不可用')):resolve(JSON.parse(out)));
-    child.stdin.on('error',()=>{});
-    child.stdin.end(JSON.stringify(request));
-  });
-}
 function snapshot(job) {
   const {id,status,detail}=job;
   return {id,status,detail};
 }
-async function processInquiry(job,prompt,jobs) {
-  const registry=toolRegistry({request:({reason,signal})=>new Promise(resolve=>{
+async function processInquiry(job,prompt,jobs,rateDb) {
+  const approval={request:({reason,signal})=>new Promise(resolve=>{
     job.status='review';
     job.detail=reason;
     const finish=decision=>{
@@ -55,21 +44,19 @@ async function processInquiry(job,prompt,jobs) {
     job.decide=finish;
     if(signal.aborted) expire();
     else signal.addEventListener('abort',expire,{once:true});
-  })});
+  })};
   try {
-    const r=await runAgent({prompt,customerInquiry:true,registry});
-    const receipt=estimateReceipt(r.estimate);
+    const r=await runRateInquiry({prompt,rateDb,approval});
+    const receipt=r.status==='quoted'?rateQuoteReceipt(r.quote):null;
     if(receipt) {
-      job.detail=receipt;
-      job.status='done';
+      job.status=receipt.ok?'done':'not_calculated';
+      job.detail=receipt.ok?receipt.text:'本次未试算。\n'+receipt.text;
     } else if(r.status==='not_calculated') {
       job.status='not_calculated';
       job.detail=r.reason;
     } else {
-      job.status=r.status==='error'?'error':'not_calculated';
-      job.detail=r.status==='blocked' && r.reason
-        ? '本次未试算。'+r.reason
-        : inquiryRetryMessage;
+      job.status='error';
+      job.detail=r.reason||inquiryRetryMessage;
     }
   } catch {
     job.status='error';
@@ -172,7 +159,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
       const job={id:randomUUID(),prompt,status:'running',detail:'本地模型正在读取客户询价'};
-      jobs.set(job.id,job);void processInquiry(job,prompt,jobs);return json(202,snapshot(job));
+      jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
       const job=jobs.get(path.slice('/inquiries/'.length));
