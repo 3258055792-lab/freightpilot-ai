@@ -1,5 +1,5 @@
 // Rate review page (P4-5a). Every value from the rate store is written with textContent: books hold real quote data.
-import {reviewPlan} from './rates-review.js';
+import {reviewPlan, reviewList, sameIds} from './rates-review.js';
 const status = document.querySelector('#rates-status');
 const booksBox = document.querySelector('#books');
 const bookSection = document.querySelector('#book');
@@ -15,6 +15,7 @@ const quoteForm = document.querySelector('#quote-form');
 const quoteResult = document.querySelector('#quote-result');
 const ops = document.querySelector('#ops');
 const booksSection = document.querySelector('#books-section');
+const reviewDialog = document.querySelector('#review-dialog');
 const STATE_TEXT = {pending: '待确认', confirmed: '已确认', returned: '已退回'};
 const STATE_BADGE = {pending: 'warn', confirmed: 'ok', returned: 'bad'};
 let current;
@@ -273,15 +274,34 @@ async function loadBooks() {
   }
 }
 
+// 页面内确认框：列出全部卡号；点确认后返回框里实际列出的卡号，取消返回 null
+function askReview(plan) {
+  document.querySelector('#review-title').textContent = plan.title;
+  const warning = document.querySelector('#review-warning');
+  warning.textContent = plan.warning;
+  warning.hidden = !plan.warning;
+  document.querySelector('#review-body').replaceChildren(reviewList(document, plan));
+  document.querySelector('#review-footer').textContent = plan.footer;
+  document.querySelector('#review-ok').textContent = plan.verb + '这 ' + plan.ids.length + ' 张';
+  document.querySelector('#review-ok').className = plan.action === 'confirm' ? 'primary' : 'danger';
+  reviewDialog.returnValue = '';
+  reviewDialog.showModal();
+  reviewDialog.querySelector('.review-list').scrollTop = 0;
+  return new Promise(resolve => reviewDialog.addEventListener('close', () => resolve(reviewDialog.returnValue === 'ok'
+    ? [...reviewDialog.querySelectorAll('#review-body li[data-id]')].map(li => li.dataset.id) : null), {once: true}));
+}
+
 async function decide(action) {
   const by = reviewer.value.trim();
   if (!by) { status.textContent = '请先填写核对人。'; reviewer.focus(); return; }
   const note = returnNote.value.trim();
   if (action === 'return' && !note) { status.textContent = '退回要写明原因。'; returnNote.focus(); return; }
   const plan = reviewPlan({action, cards: current.cards, selected, shown: shownIds(), by});
-  const ids = plan.ids;
-  const verb = action === 'confirm' ? '确认' : '退回';
-  if (!ids.length || !window.confirm(plan.text)) return;
+  const verb = plan.verb;
+  if (!plan.ids.length) return;
+  const ids = await askReview(plan);
+  if (!ids) return;
+  if (!sameIds(ids, plan.ids)) { status.textContent = '确认框列出的卡号和已选不一致，没有提交。请刷新后重试。'; return; }
   confirmButton.disabled = returnButton.disabled = true;
   try {
     const result = await call('/rate-books/' + current.number + '/reviews', {action, cards: ids, by, note: note || undefined});

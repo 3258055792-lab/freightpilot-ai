@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {projectPython} from '../harness/freight-plugin.mjs';
 import {startWorkbench} from './workbench.mjs';
-import {reviewPlan} from '../../frontend/workbench/dist/rates-review.js';
+import {reviewPlan, sameIds} from '../../frontend/workbench/dist/rates-review.js';
 
 const python = process.env.FREIGHT_PYTHON || (existsSync(projectPython) ? projectPython : (process.platform === 'win32' ? 'python' : 'python3'));
 const prototype = fileURLToPath(new URL('..', import.meta.url));
@@ -76,7 +76,9 @@ test('batch confirm writes only the cards the dialog lists, including one hidden
   const plan = reviewPlan({action: 'confirm', cards: before, selected, shown: new Set([a.id, c.id]), by: '核对人甲'});
   assert.deepEqual(plan.ids, [a.id, b.id]);
   assert.equal(plan.hidden, 1);
-  assert.ok(plan.text.includes(b.id) && !plan.text.includes(c.id));
+  const listed = plan.groups.flatMap(group => group.items.map(item => item.id));
+  assert.ok(sameIds(listed, plan.ids) && !listed.includes(c.id));
+  assert.deepEqual(plan.groups.flatMap(group => group.items).filter(item => item.hidden).map(item => item.id), [b.id]);
   const review = await workbench.post('/rate-books/' + number + '/reviews', {action: 'confirm', cards: plan.ids, by: '核对人甲'});
   assert.equal((await review.json()).changed, 2);
   const after = new Map((await (await workbench.get('/rate-books/' + number)).json()).cards.map(card => [card.id, card]));

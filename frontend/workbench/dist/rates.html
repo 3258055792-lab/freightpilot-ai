@@ -71,6 +71,18 @@
         <button type="button" id="return-selected" class="danger" disabled>退回所选</button>
         <button type="button" id="confirm-selected" class="primary" disabled>确认所选</button>
       </div>
+      <dialog id="review-dialog" class="review-dialog" aria-labelledby="review-title">
+        <form method="dialog">
+          <h2 id="review-title"></h2>
+          <p id="review-warning" class="notice" hidden></p>
+          <div id="review-body"></div>
+          <p id="review-footer" class="tiny"></p>
+          <div class="dialog-ops">
+            <button value="cancel" class="quiet">取消</button>
+            <button value="ok" id="review-ok" class="primary"></button>
+          </div>
+        </form>
+      </dialog>
     </section>
   </main>
   </div>
