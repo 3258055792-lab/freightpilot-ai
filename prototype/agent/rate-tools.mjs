@@ -43,6 +43,9 @@ const quoteTool = {
   },
 };
 
+const cardKey = card => card.book + ':' + card.card;
+const cardLabel = card => `${card.name}（运价簿 ${card.book}${card.transit ? ' · 时效 ' + card.transit : ''}${card.needs_postcode ? ' · 需邮编' : ''}）`;
+
 function unknownKeys(args, definition) {
   return Object.keys(args).some(key => !Object.hasOwn(definition.parameters.properties, key));
 }
@@ -74,9 +77,13 @@ export function rateToolRegistry({approval, rateDb} = {}) {
       // Re-resolve the card from the store: the model may only price a card that is confirmed
       // for this destination and goods category right now.
       const {cards} = await store({op: 'match', destination_country: args.destination_country, category: args.category}, rateDb, exec.signal);
-      const card = cards.find(c => c.book === args.book && c.card === args.card);
-      if (!card) return JSON.stringify(blocked('这张卡不是该目的国、该货类的已确认运价卡。'));
-      if (card.needs_postcode && !args.postcode) return JSON.stringify(blocked('这张卡按邮编分区计价，需要客户提供收件邮编。'));
+      const proposed = cards.find(c => c.book === args.book && c.card === args.card);
+      if (!proposed) return JSON.stringify(blocked('这张卡不是该目的国、该货类的已确认运价卡。'));
+      if (proposed.needs_postcode && !args.postcode) return JSON.stringify(blocked('这张卡按邮编分区计价，需要客户提供收件邮编。'));
+      // Every other confirmed card for the same destination, category and mode is shown to the
+      // operator, who may pick one of them instead. Names and transit only, never prices.
+      const choices = [proposed, ...cards.filter(c => c !== proposed && c.mode === proposed.mode)];
+      const others = choices.slice(1);
       if (!approval || typeof approval.request !== 'function' || !exec.signal || exec.signal.aborted) {
         return JSON.stringify(blocked('当前没有可用的操作员确认通道，停止试算。'));
       }
@@ -88,24 +95,31 @@ export function rateToolRegistry({approval, rateDb} = {}) {
           toolName: quoteTool.name, callId: exec.callId, signal: exec.signal,
           reason: [
             '请核对本次试算：',
-            `运价卡：${card.name}（运价簿 ${card.book} · ${card.file}）`,
-            `线路：${card.country} · ${card.mode_label}${card.transit ? ' · 时效 ' + card.transit : ''}`,
+            `运价卡：${proposed.name}（运价簿 ${proposed.book} · ${proposed.file}）`,
+            `线路：${proposed.country} · ${proposed.mode_label}${proposed.transit ? ' · 时效 ' + proposed.transit : ''}`,
             `货类：${args.category}`,
             `总重量：${args.weight_kg} kg`,
             ...(shipment.volume_m3 ? [`总体积：${shipment.volume_m3} m³`] : []),
             ...(shipment.pieces ? [`件数：${shipment.pieces}`] : []),
             ...(shipment.postcode ? [`邮编：${shipment.postcode}`] : []),
+            ...(others.length ? ['', `同一线路、货类还有 ${others.length} 张已确认的运价卡：`, ...others.map(c => '- ' + cardLabel(c))] : []),
             '',
-            '确认后按这张卡计算。',
+            others.length ? '可以在下方改选其中一张，确认后按所选的卡计算。' : '确认后按这张卡计算。',
           ].join('\n'),
+          choices: choices.map(c => ({key: cardKey(c), label: cardLabel(c)})),
         });
       } catch {
         if (!exec.signal.aborted) return JSON.stringify(blocked('操作员确认通道不可用，停止试算。'));
       }
       if (exec.signal.aborted && exec.signal.reason?.name === 'TimeoutError') return JSON.stringify(blocked('等待操作员确认已超时，本次未试算。'));
-      if (outcome !== 'allowed-once' || exec.signal.aborted) return JSON.stringify(blocked('操作员没有确认，本次未试算。'));
+      const decision = typeof outcome === 'object' && outcome ? outcome.outcome : outcome;
+      if (decision !== 'allowed-once' || exec.signal.aborted) return JSON.stringify(blocked('操作员没有确认，本次未试算。'));
+      const chosenKey = typeof outcome === 'object' && outcome.choice ? outcome.choice : cardKey(proposed);
+      const card = choices.find(c => cardKey(c) === chosenKey);
+      if (!card) return JSON.stringify(blocked('操作员选的运价卡不在候选里，本次未试算。'));
+      if (card.needs_postcode && !shipment.postcode) return JSON.stringify(blocked('所选的卡按邮编分区计价，需要客户提供收件邮编。'));
       const result = await store({op: 'quote', book: card.book, card: card.card, shipment}, rateDb);
-      return JSON.stringify({status: 'quoted', card, shipment, result});
+      return JSON.stringify({status: 'quoted', card, chosen_by_operator: card !== proposed, shipment, result});
     },
   });
   return registry;

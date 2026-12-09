@@ -26,16 +26,18 @@ files.set('rates.html', 'text/html');
 files.set('rates.js', 'text/javascript');
 files.set('nav.js', 'text/javascript');
 function snapshot(job) {
-  const {id,status,detail}=job;
-  return {id,status,detail};
+  const {id,status,detail,choices}=job;
+  return status==='review'&&choices?.length>1?{id,status,detail,choices}:{id,status,detail};
 }
 async function processInquiry(job,prompt,jobs,rateDb) {
-  const approval={request:({reason,signal})=>new Promise(resolve=>{
+  const approval={request:({reason,signal,choices})=>new Promise(resolve=>{
     job.status='review';
     job.detail=reason;
+    job.choices=Array.isArray(choices)?choices:[];
     const finish=decision=>{
       signal.removeEventListener('abort',expire);
       delete job.decide;
+      delete job.choices;
       job.status='running';
       job.detail='正在处理决定';
       resolve(decision);
@@ -165,9 +167,10 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       const job=jobs.get(path.slice('/inquiries/'.length));
       if(!job)return json(404,{error:'询价不存在或已过期'});
       if(req.method==='POST'){
-        const {decision}=await payload(req,origin);
+        const {decision,card}=await payload(req,origin);
         if(!job.decide||!['approve','reject'].includes(decision))return json(409,{error:'当前无法确认'});
-        job.decide(decision==='approve'?'allowed-once':'denied');
+        if(card!==undefined&&(decision!=='approve'||!job.choices?.some(c=>c.key===card)))return json(409,{error:'所选运价卡不在候选里'});
+        job.decide(decision==='approve'?(card?{outcome:'allowed-once',choice:card}:'allowed-once'):'denied');
       }else if(req.method!=='GET')return json(405,{error:'请求无效'});
       const result=snapshot(job);
       if(req.method==='GET' && url.searchParams.get('include')==='prompt')result.prompt=job.prompt;

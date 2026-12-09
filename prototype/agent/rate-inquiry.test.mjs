@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {writeFileSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {storePython, rateStore} from './rate-store-client.mjs';
@@ -124,4 +125,51 @@ test('a card whose tiers do not cover the shipment reports why instead of a tota
   assert.equal(receipt.ok, false);
   assert.match(receipt.text, /不能试算：\n- 运费：计费量 12 kg 不在任何档位内/);
   assert.doesNotMatch(receipt.text, /合计/);
+});
+
+// Two books imported from the same synthetic workbook: the same card is confirmed in both,
+// so two confirmed cards fit the same destination, category and mode.
+async function twoBooks(t) {
+  const {rateDb, ready} = store(t, []);
+  await ready;
+  const second = join(rateDb, '..', 'template-2.json');
+  writeFileSync(second, JSON.stringify({...JSON.parse(readFileSync(template, 'utf8')), id: 'SYN-TPL-2'}));
+  const xlsx = join(rateDb, '..', 'synthetic-quotes.xlsx');
+  execFileSync(storePython, ['rate_store.py', 'import', xlsx, second, '--db', rateDb], {cwd: prototype, env: {...process.env, PYTHONUTF8: '1'}, stdio: 'ignore'});
+  for (const book of [1, 2]) await rateStore({op: 'review', book, action: 'confirm', cards: ['AIR-美国-带电'], by: '合成核对人'}, rateDb);
+  return rateDb;
+}
+
+test('other fitting cards are listed for the operator, who may price one of them instead', async t => {
+  const rateDb = await twoBooks(t);
+  const calls = [];
+  const pick = choice => ({request(input) { calls.push(input); return Promise.resolve({outcome: 'allowed-once', choice}); }});
+  const result = await runRateInquiry({prompt: inquiry, rateDb, approval: pick('2:AIR-美国-带电'), baseUrl, fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+  assert.deepEqual(calls[0].choices.map(c => c.key), ['1:AIR-美国-带电', '2:AIR-美国-带电']);
+  assert.match(calls[0].reason, /同一线路、货类还有 1 张已确认的运价卡：\n- AIR 美国 带电（运价簿 2 · 时效 4-6 天）/);
+  assert.match(calls[0].reason, /可以在下方改选其中一张/);
+  assert.doesNotMatch(calls[0].reason, /CNY|\d+\.\d\d /);
+  assert.equal(result.status, 'quoted');
+  assert.equal(result.quote.card.book, 2);
+  assert.equal(result.quote.chosen_by_operator, true);
+  assert.match(rateQuoteReceipt(result.quote).text, /^运价卡：AIR 美国 带电（运价簿 2 · synthetic-quotes\.xlsx） · 操作员改选/);
+
+  // A key that was never offered prices nothing
+  const bad = await runRateInquiry({prompt: inquiry, rateDb, approval: pick('3:AIR-美国-带电'), baseUrl, fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+  assert.equal(bad.status, 'not_calculated');
+  assert.match(bad.reason, /不在候选里/);
+
+  // Plain approval keeps the model's card
+  const kept = await runRateInquiry({prompt: inquiry, rateDb, approval: approve('allowed-once'), baseUrl, fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+  assert.equal(kept.quote.card.book, 1);
+  assert.equal(kept.quote.chosen_by_operator, false);
+});
+
+test('a single fitting card offers no choice', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = approve('allowed-once');
+  await runRateInquiry({prompt: inquiry, rateDb, approval, baseUrl, fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+  assert.equal(approval.calls[0].choices.length, 1);
+  assert.match(approval.calls[0].reason, /确认后按这张卡计算。$/);
 });

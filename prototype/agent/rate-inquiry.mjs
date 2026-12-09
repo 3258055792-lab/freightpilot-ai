@@ -21,7 +21,7 @@ function systemPrompt(routes) {
     '步骤：',
     '1. 从原文找出目的国、运输方式、货类、整票总毛重（kg），以及原文写明的总体积（m³）、件数、收件邮编。',
     '2. 目的国和货类必须能对应上面的线路；运输方式没写明时可以不填。调用 rate_cards_find 查找运价卡。',
-    '3. 只有一张合适的卡时，调用 rate_quote。多张卡都合适时，选时效最短的一张，并在下一轮说明还有哪些卡。卡片需要邮编而原文没有时，不要调用 rate_quote。',
+    '3. 选一张卡调用 rate_quote。多张卡都合适时，选时效最短的一张；其他候选卡会列给操作员，由操作员决定。卡片需要邮编而原文没有时，不要调用 rate_quote。',
     '4. 缺少目的国、货类或总重量，或者目的国、货类不在上面的线路里时，不要调用工具，用一两句中文说明需要客户补充什么。',
     '禁止自己计算或编造金额；金额只能来自 rate_quote 的结果。不要声称已经下单或正式报价。',
   ].join('\n');
@@ -109,7 +109,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, fetchI
 export function rateQuoteReceipt(quote) {
   const {card, result} = quote ?? {};
   if (!card || !result) return null;
-  const head = `运价卡：${card.name}（运价簿 ${card.book} · ${card.file}）\n线路：${card.country} · ${card.mode_label}${card.transit ? ' · 时效 ' + card.transit : ''}`;
+  const head = `运价卡：${card.name}（运价簿 ${card.book} · ${card.file}）${quote.chosen_by_operator ? ' · 操作员改选' : ''}\n线路：${card.country} · ${card.mode_label}${card.transit ? ' · 时效 ' + card.transit : ''}`;
   if (result.status !== 'ok') {
     return {ok: false, text: head + '\n不能试算：\n' + (result.blocked || []).map(b => '- ' + b.message).join('\n')};
   }
