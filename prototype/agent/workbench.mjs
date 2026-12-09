@@ -24,6 +24,7 @@ files.set('fx.html', 'text/html');
 files.set('fx.js', 'text/javascript');
 files.set('rates.html', 'text/html');
 files.set('rates.js', 'text/javascript');
+files.set('rates-review.js', 'text/javascript');
 files.set('nav.js', 'text/javascript');
 function snapshot(job) {
   const {id,status,detail,choices}=job;
