@@ -145,6 +145,7 @@ textarea{resize:vertical;min-height:120px;line-height:1.75}
 .spaced{margin-top:20px}
 .filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}
 .filters>*{width:auto;min-width:130px;flex:1}
+.filters>#pick-book{flex:0 0 auto;min-width:0;align-self:flex-end;padding:11px 16px}
 .status-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:24px}
 .status-box{border:1px solid var(--line);padding:13px 14px;background:var(--surface);border-radius:9px}
 .status-box .tiny{margin-bottom:8px}
@@ -283,6 +284,20 @@ details.sha code{display:block;margin-top:4px;font-size:11px;overflow-wrap:anywh
 .ops button{white-space:nowrap}
 @media(max-width:720px){.crow{grid-template-columns:22px 1fr;}.crow-flags,.crow-state,.card-more,.card-more[open]{grid-column:2;grid-row:auto}.card-more>summary{opacity:1}.crow-state{text-align:left}.ops{flex-wrap:wrap;left:16px;right:16px;transform:translateY(140%)}.ops.show{transform:none}.ops-note input{width:100%}.page-title{font-size:26px}}
 @media (prefers-reduced-motion:reduce){.ops,.progress i,.reveal{transition:none}}
+.review-dialog{border:1px solid var(--line);border-radius:14px;padding:26px 28px 22px;width:min(560px,calc(100vw - 48px));max-height:calc(100vh - 80px);background:var(--surface);color:var(--text);box-shadow:0 24px 60px rgba(31,30,27,.18);overflow:hidden}
+.review-dialog::backdrop{background:rgba(31,30,27,.32)}
+.review-dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 130px)}
+#review-body{display:flex;flex-direction:column;min-height:0;flex:0 1 auto}
+.review-dialog h2{font-size:20px;margin:0 0 14px}
+.review-dialog .notice{margin-bottom:14px}
+.review-list{overflow:auto;min-height:0;border:1px solid var(--line-soft);border-radius:8px;padding:4px 16px;flex:0 1 auto}
+.review-list h3{font-family:inherit;font-size:13px;font-weight:700;margin:12px 0 6px;color:var(--ink)}
+.review-list ul{list-style:none;margin:0 0 8px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 14px}
+.review-list li{font-size:13px;line-height:1.9;color:var(--ink);display:flex;align-items:center;gap:6px}
+.review-list li.hidden-card{color:#7d5818}
+.review-list .badge{font-size:11px;padding:0 7px}
+.review-dialog .tiny{margin:12px 0 0}
+.dialog-ops{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 
 /* ===== 与登录页同一画风：白天（默认）/ 黑夜两套 =====
    方角、等宽小标签、凸起的按钮、内凹的输入框、带陶土色角标的卡片、淡网格底。
@@ -440,3 +455,7 @@ a.stat:hover .stat-label span{color:var(--clay);transform:translateX(3px)}
 .book-meter{height:4px;background:var(--well);box-shadow:var(--press)}
 .book-meter i{display:block;height:100%;background:var(--green)}
 .book-row .tiny{white-space:nowrap;text-align:right}
+/* 批量确认框跟随主题 */
+.review-dialog{border-radius:var(--radius);box-shadow:var(--shadow)}
+.review-list{border-radius:var(--radius);background:var(--well)}
+.review-list li.hidden-card{color:var(--amber-ink)}

@@ -236,6 +236,51 @@ def quote(connection, number, payload):
         raise StoreError(400, f'货物信息有误：{error}')
 
 
+MODES = {'express': '快递', 'air': '空运', 'sea': '海运', 'truck': '卡派', 'rail': '铁路', 'other': '其他'}
+
+
+def confirmed_cards(connection):
+    """Every confirmed card across all books, newest book first, without prices."""
+    for row in connection.execute('SELECT * FROM books ORDER BY id DESC'):
+        reviews = states(connection, row['id'])
+        for card in json.loads(row['book_json'])['cards']:
+            if reviews[card['id']]['state'] != 'confirmed':
+                continue
+            yield {'book': row['id'], 'file': row['file'], 'card': card['id'], 'name': card.get('name'),
+                   'country': card['destination']['country'], 'mode': card.get('mode'),
+                   'mode_label': MODES.get(card.get('mode'), card.get('mode')),
+                   'categories': card.get('categories') or [], 'transit': (card.get('transit') or {}).get('text'),
+                   'validity': card.get('validity') or {}, 'needs_postcode': bool(card['destination'].get('zone_map'))}
+
+
+def routes(connection):
+    """Which destination / mode pairs the confirmed cards cover, with their goods categories."""
+    seen = {}
+    for card in confirmed_cards(connection):
+        key = (card['country'], card['mode'])
+        entry = seen.setdefault(key, {'country': card['country'], 'mode': card['mode'], 'mode_label': card['mode_label'],
+                                      'categories': [], 'cards': 0})
+        entry['cards'] += 1
+        for category in card['categories']:
+            if category not in entry['categories']:
+                entry['categories'].append(category)
+    return {'routes': list(seen.values())}
+
+
+def match(connection, payload):
+    """Confirmed cards for one destination, optionally narrowed by mode and goods category."""
+    country = text(payload.get('destination_country'), '目的国', 40)
+    mode = payload.get('mode') or None
+    category = payload.get('category') or None
+    if mode is not None and mode not in MODES:
+        raise StoreError(400, 'mode 应为 ' + ' / '.join(MODES))
+    if category is not None:
+        category = text(category, '货类', 40)
+    cards = [c for c in confirmed_cards(connection) if c['country'] == country
+             and (mode is None or c['mode'] == mode) and (category is None or category in c['categories'])]
+    return {'cards': cards}
+
+
 def handle(request, path=None):
     """One JSON request from the workbench server → (status, body)."""
     try:
@@ -246,6 +291,10 @@ def handle(request, path=None):
         try:
             if op == 'list':
                 return 200, {'books': list_books(connection), 'database': str(db_path(path))}
+            if op == 'routes':
+                return 200, routes(connection)
+            if op == 'match':
+                return 200, match(connection, request)
             number = request.get('book')
             if not isinstance(number, int) or isinstance(number, bool):
                 raise StoreError(400, 'book 应为运价簿编号')

@@ -13,7 +13,7 @@ function response(status,body){
 
 function node(){
   const children=new Map();
-  return {style:{},showModal(){this.open=true;},querySelector(selector){
+  return {style:{},dataset:{},children:[],replaceChildren(...nodes){this.children=nodes;this.value=nodes[0]?.value;},showModal(){this.open=true;},querySelector(selector){
     if(!children.has(selector))children.set(selector,node());
     return children.get(selector);
   }};
@@ -32,7 +32,7 @@ function workbench(saved=new Map()){
     document,
     sessionStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     async fetch(path,options){
-      requests.push({path,method:options?.method??'GET'});
+      requests.push({path,method:options?.method??'GET',body:options?.body?JSON.parse(options.body):undefined});
       assert.ok(responses.length,'unexpected request '+path);
       return responses.shift()();
     },
@@ -138,7 +138,7 @@ test('reopening the panel after a tab reload reads the original job without rese
   assert.equal(after.button('yes').hidden,false);
   await after.button('no').onclick();
   assert.equal(after.button('send').disabled,false);
-  assert.deepEqual(after.requests,[{path:'/inquiries/first?include=prompt',method:'GET'},{path:'/inquiries/first',method:'POST'}]);
+  assert.deepEqual(after.requests,[{path:'/inquiries/first?include=prompt',method:'GET',body:undefined},{path:'/inquiries/first',method:'POST',body:{decision:'reject'}}]);
   assert.equal(saved.size,0);
   const again=workbench(saved);
   await again.open();
@@ -156,4 +156,44 @@ test('a restored job that expired during a reload can be cleared for the next in
   assert.equal(reopened.button('send').disabled,false);
   assert.equal(reopened.button('yes').hidden,true);
   assert.equal(saved.size,0);
+});
+
+test('several fitting cards: the operator picks one and only that key is sent',async()=>{
+  const wb=workbench();
+  await wb.open();
+  const choices=[{key:'9:A',label:'卡 A（运价簿 9 · 时效 3-5 天）'},{key:'9:B',label:'卡 B（运价簿 9 · 时效 5-7 天）'}];
+  wb.el('textarea').value='询价';
+  wb.responses.push(()=>response(202,{...pending,choices}));
+  await wb.button('send').onclick();
+  assert.equal(wb.button('choice-label').hidden,false);
+  assert.deepEqual(wb.button('choice').children.map(o=>[o.value,o.textContent]),[['9:A',choices[0].label],['9:B',choices[1].label]]);
+  // A poll with the same choices keeps the operator's pick
+  wb.button('choice').value='9:B';
+  wb.responses.push(()=>response(200,{...pending,choices}));
+  await wb.poll();
+  assert.equal(wb.button('choice').value,'9:B');
+  wb.responses.push(()=>response(200,done));
+  await wb.button('yes').onclick();
+  assert.deepEqual(wb.requests.at(-1).body,{decision:'approve',card:'9:B'});
+  assert.equal(wb.button('choice-label').hidden,true);
+});
+
+test('one card or a rejection sends no card key',async()=>{
+  const wb=workbench();
+  await wb.open();
+  wb.el('textarea').value='询价';
+  wb.responses.push(()=>response(202,pending));
+  await wb.button('send').onclick();
+  assert.equal(wb.button('choice-label').hidden,true);
+  wb.responses.push(()=>response(200,done));
+  await wb.button('yes').onclick();
+  assert.deepEqual(wb.requests.at(-1).body,{decision:'approve'});
+  const other=workbench();
+  await other.open();
+  other.el('textarea').value='询价';
+  other.responses.push(()=>response(202,{...pending,choices:[{key:'1:A',label:'A'},{key:'1:B',label:'B'}]}));
+  await other.button('send').onclick();
+  other.responses.push(()=>response(200,done));
+  await other.button('no').onclick();
+  assert.deepEqual(other.requests.at(-1).body,{decision:'reject'});
 });
