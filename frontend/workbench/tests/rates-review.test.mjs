@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {reviewPlan, reviewList, sameIds, submitReview} from '../dist/rates-review.js';
+import {reviewPlan, reviewList, sameIds, submitReview, pendingInView} from '../dist/rates-review.js';
 
 // 最小的假 document：只够 reviewList 建节点、按 data-id 读回条目
 function fakeDocument() {
@@ -118,4 +118,15 @@ test('取消或名单对不上时不提交', async () => {
     assert.deepEqual(await run, {sent: false, reason});
     assert.equal(posts.length, 0);
   }
+});
+
+test('全选待确认：只选待确认，不选已确认和已退回；111 张全部进确认框', () => {
+  const cards = synth(111).map((c, i) => ({...c, review: {state: i % 37 === 0 ? 'confirmed' : i % 41 === 0 ? 'returned' : 'pending'}}));
+  const ids = pendingInView(cards);
+  assert.equal(ids.length, 111 - 3 - 2);
+  assert(ids.every(id => cards.find(c => c.id === id).review.state === 'pending'));
+  const p = plan(cards, ids, ids);
+  assert.equal(p.title, '确认 106 张运价卡');
+  assert.deepEqual(listed(reviewList(fakeDocument(), p)).sort(), [...ids].sort());
+  assert.deepEqual(pendingInView([]), []);
 });

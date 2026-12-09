@@ -145,6 +145,7 @@ textarea{resize:vertical;min-height:120px;line-height:1.75}
 .spaced{margin-top:20px}
 .filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}
 .filters>*{width:auto;min-width:130px;flex:1}
+.filters>#pick-book{flex:0 0 auto;min-width:0;align-self:flex-end;padding:11px 16px}
 .status-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:24px}
 .status-box{border:1px solid var(--line);padding:13px 14px;background:var(--surface);border-radius:9px}
 .status-box .tiny{margin-bottom:8px}
