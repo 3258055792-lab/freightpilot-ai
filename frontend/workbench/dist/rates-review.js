@@ -71,3 +71,8 @@ export async function submitReview({plan, state, ask, post}) {
   if (now.loading || now.number !== plan.book.number || now.sha !== plan.book.sha) return {sent: false, reason: 'book-changed'};
   return {sent: true, result: await post(plan.book.number, listed)};
 }
+
+// 「全选待确认」：当前筛选下所有工作表里状态为待确认的卡（已退回的不选，要逐张重新看过）
+export function pendingInView(cards) {
+  return cards.filter(card => card.review.state === 'pending').map(card => card.id);
+}

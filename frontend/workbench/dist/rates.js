@@ -1,5 +1,5 @@
 // Rate review page (P4-5a). Every value from the rate store is written with textContent: books hold real quote data.
-import {reviewPlan, reviewList, submitReview} from './rates-review.js';
+import {reviewPlan, reviewList, submitReview, pendingInView} from './rates-review.js';
 const status = document.querySelector('#rates-status');
 const booksBox = document.querySelector('#books');
 const bookSection = document.querySelector('#book');
@@ -16,6 +16,7 @@ const quoteResult = document.querySelector('#quote-result');
 const ops = document.querySelector('#ops');
 const booksSection = document.querySelector('#books-section');
 const reviewDialog = document.querySelector('#review-dialog');
+const pickBook = document.querySelector('#pick-book');
 const STATE_TEXT = {pending: '待确认', confirmed: '已确认', returned: '已退回'};
 const STATE_BADGE = {pending: 'warn', confirmed: 'ok', returned: 'bad'};
 let current;
@@ -170,6 +171,9 @@ function cardRow(card) {
 }
 
 function renderSheets() {
+  const pending = pendingInView(visibleCards());
+  pickBook.textContent = pending.length ? '全选待确认（' + pending.length + ' 张）' : '全选待确认';
+  pickBook.disabled = !pending.length;
   const groups = new Map();
   for (const card of visibleCards()) {
     const sheet = card.import?.sheet || '未注明工作表';
@@ -377,5 +381,6 @@ stateFilter.addEventListener('change', renderSheets);
 confirmButton.addEventListener('click', () => decide('confirm'));
 returnButton.addEventListener('click', () => decide('return'));
 document.querySelector('#clear-selected').addEventListener('click', () => { selected.clear(); renderSheets(); });
+pickBook.addEventListener('click', () => { pendingInView(visibleCards()).forEach(id => selected.add(id)); renderSheets(); });
 reviewer.value = localStorage.getItem('freightpilot.reviewer') || '';
 loadBooks();
