@@ -1,4 +1,5 @@
 // Rate review page (P4-5a). Every value from the rate store is written with textContent: books hold real quote data.
+import {reviewPlan, reviewList, submitReview} from './rates-review.js';
 const status = document.querySelector('#rates-status');
 const booksBox = document.querySelector('#books');
 const bookSection = document.querySelector('#book');
@@ -14,9 +15,12 @@ const quoteForm = document.querySelector('#quote-form');
 const quoteResult = document.querySelector('#quote-result');
 const ops = document.querySelector('#ops');
 const booksSection = document.querySelector('#books-section');
+const reviewDialog = document.querySelector('#review-dialog');
 const STATE_TEXT = {pending: '待确认', confirmed: '已确认', returned: '已退回'};
 const STATE_BADGE = {pending: 'warn', confirmed: 'ok', returned: 'bad'};
 let current;
+let loadingBook = 0;  // 正在读取运价簿时为请求序号，读取期间不允许确认或退回
+let bookRequests = 0;
 const selected = new Set();
 const closedSheets = new Set();
 
@@ -105,9 +109,16 @@ function cardDetails(card) {
   return details;
 }
 
+// 当前页面上看得见的卡：符合筛选，并且所在工作表没有收起
+function shownIds() {
+  return new Set(visibleCards().filter(c => !closedSheets.has(c.import?.sheet || '未注明工作表')).map(c => c.id));
+}
+
 function updateSelection() {
-  selectedCount.textContent = '已选 ' + selected.size + ' 张';
-  confirmButton.disabled = returnButton.disabled = selected.size === 0;
+  const shown = shownIds();
+  const hidden = [...selected].filter(id => !shown.has(id)).length;
+  selectedCount.textContent = '已选 ' + selected.size + ' 张' + (hidden ? ' · 其中 ' + hidden + ' 张未显示' : '');
+  confirmButton.disabled = returnButton.disabled = selected.size === 0 || Boolean(loadingBook);
   ops.classList.toggle('show', selected.size > 0);
   for (const row of sheetsBox.querySelectorAll('.crow')) row.classList.toggle('picked', selected.has(row.dataset.id));
 }
@@ -169,7 +180,7 @@ function renderSheets() {
   for (const [sheet, cards] of groups) {
     const section = element('details', undefined, 'fold sheet');
     section.open = !closedSheets.has(sheet);
-    section.addEventListener('toggle', () => { section.open ? closedSheets.delete(sheet) : closedSheets.add(sheet); });
+    section.addEventListener('toggle', () => { section.open ? closedSheets.delete(sheet) : closedSheets.add(sheet); updateSelection(); });
     const head = element('summary');
     const pendingIds = cards.filter(c => c.review.state !== 'confirmed').map(c => c.id);
     head.append(element('h2', sheet), element('span', cards.length + ' 张' + (pendingIds.length ? ' · ' + pendingIds.length + ' 张未确认' : ' · 全部已确认'), 'fold-meta'));
@@ -234,13 +245,24 @@ async function call(path, body) {
 }
 
 async function openBook(number) {
+  const request = ++bookRequests;
+  loadingBook = request;
+  confirmButton.disabled = returnButton.disabled = true;
+  if (reviewDialog.open) reviewDialog.close();  // 确认框里的名单属于旧的运价簿，直接作废
   status.textContent = '正在读取运价簿…';
   try {
+    const data = await call('/rate-books/' + number);
+    if (request !== bookRequests) return;  // 之后又点了别的运价簿，这次的结果不用
     if (current?.number !== number) selected.clear();
-    renderBook(await call('/rate-books/' + number));
+    renderBook(data);
     status.textContent = '';
   } catch (error) {
-    status.textContent = error.message;
+    if (request === bookRequests) status.textContent = error.message;
+  } finally {
+    if (loadingBook === request) {
+      loadingBook = 0;
+      if (current) updateSelection();
+    }
   }
 }
 
@@ -265,21 +287,53 @@ async function loadBooks() {
   }
 }
 
+// 页面内确认框：列出全部卡号；点确认后返回框里实际列出的卡号，取消返回 null
+function askReview(plan) {
+  document.querySelector('#review-title').textContent = plan.title;
+  const warning = document.querySelector('#review-warning');
+  warning.textContent = plan.warning;
+  warning.hidden = !plan.warning;
+  document.querySelector('#review-body').replaceChildren(reviewList(document, plan));
+  document.querySelector('#review-footer').textContent = plan.footer;
+  document.querySelector('#review-ok').textContent = plan.verb + '这 ' + plan.ids.length + ' 张';
+  document.querySelector('#review-ok').className = plan.action === 'confirm' ? 'primary' : 'danger';
+  reviewDialog.returnValue = '';
+  reviewDialog.showModal();
+  reviewDialog.querySelector('.review-list').scrollTop = 0;
+  return new Promise(resolve => reviewDialog.addEventListener('close', () => resolve(reviewDialog.returnValue === 'ok'
+    ? [...reviewDialog.querySelectorAll('#review-body li[data-id]')].map(li => li.dataset.id) : null), {once: true}));
+}
+
 async function decide(action) {
   const by = reviewer.value.trim();
   if (!by) { status.textContent = '请先填写核对人。'; reviewer.focus(); return; }
   const note = returnNote.value.trim();
   if (action === 'return' && !note) { status.textContent = '退回要写明原因。'; returnNote.focus(); return; }
-  const ids = [...selected];
-  const verb = action === 'confirm' ? '确认' : '退回';
-  if (!window.confirm(verb + ' ' + ids.length + ' 张运价卡，核对人 ' + by + '。' + (action === 'confirm' ? '确认后这些卡可以用于试算。' : ''))) return;
-  confirmButton.disabled = returnButton.disabled = true;
+  if (loadingBook) { status.textContent = '运价簿正在读取，读完再确认或退回。'; return; }
+  const book = {number: current.number, id: current.book.id, sha: current.book.source.sha256};
+  const plan = reviewPlan({action, cards: current.cards, selected, shown: shownIds(), by, book});
+  const verb = plan.verb;
+  if (!plan.ids.length) return;
   try {
-    const result = await call('/rate-books/' + current.number + '/reviews', {action, cards: ids, by, note: note || undefined});
+    const outcome = await submitReview({
+      plan, ask: askReview,
+      state: () => ({number: current?.number, sha: current?.book.source.sha256, loading: Boolean(loadingBook)}),
+      post: (number, ids) => {
+        confirmButton.disabled = returnButton.disabled = true;
+        return call('/rate-books/' + number + '/reviews', {action, cards: ids, by, note: note || undefined});
+      },
+    });
+    if (!outcome.sent) {
+      if (outcome.reason === 'mismatch') status.textContent = '确认框列出的卡号和已选不一致，没有提交。请刷新后重试。';
+      if (outcome.reason === 'book-changed') status.textContent = '确认期间运价簿换了，没有提交。请在当前运价簿上重新勾选。';
+      if (outcome.reason === 'loading') status.textContent = '运价簿正在读取，读完再确认或退回。';
+      return;
+    }
+    const result = outcome.result;
     localStorage.setItem('freightpilot.reviewer', by);
     selected.clear();
     if (action === 'return') returnNote.value = '';
-    await openBook(current.number);
+    await openBook(plan.book.number);
     await loadBooks();
     status.textContent = '已' + verb + ' ' + result.changed + ' 张。';
   } catch (error) {
