@@ -1,5 +1,5 @@
 const panel=document.createElement('dialog');
-panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><button data-send>开始模拟询价</button> <button data-yes hidden>确认本次试算</button> <button data-no hidden>拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-close>关闭</button>';
+panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><label data-choice-label hidden style="display:block;margin-bottom:12px">按这张运价卡计算<select data-choice style="width:100%"></select></label><button data-send>开始模拟询价</button> <button data-yes hidden>确认本次试算</button> <button data-no hidden>拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-close>关闭</button>';
 panel.style.cssText='width:min(600px,90vw);border:1px solid #ddd;border-radius:12px;padding:24px';
 document.body.append(panel);
 const field=panel.querySelector('textarea'),output=panel.querySelector('pre');
@@ -41,10 +41,23 @@ function display(job){
   jobId=busy?job.id:null;
   field.disabled=busy;button('send').disabled=busy;
   button('yes').hidden=button('no').hidden=job.status!=='review';
+  showChoices(job.status==='review'?job.choices:null);
   button('refresh').hidden=true;
   output.textContent=job.detail;
   clearTimeout(timer);
   if(busy)timer=setTimeout(()=>refresh(job.id),800);
+}
+// Several confirmed cards fit: the operator picks which one is priced. Labels come from the
+// local rate store; textContent only.
+function showChoices(choices){
+  const select=button('choice');
+  const list=Array.isArray(choices)&&choices.length>1?choices:[];
+  const keys=list.map(c=>c.key).join('\n');
+  if(select.dataset.keys!==keys){
+    select.replaceChildren(...list.map(c=>{const option=document.createElement('option');option.value=c.key;option.textContent=c.label;return option;}));
+    select.dataset.keys=keys;
+  }
+  button('choice-label').hidden=!list.length;
 }
 let generation=0;
 async function refresh(id){
@@ -65,6 +78,7 @@ async function refresh(id){
       return;
     }
     button('yes').hidden=button('no').hidden=true;
+    showChoices(null);
     button('refresh').hidden=false;
     output.textContent='暂时无法读取本次询价状态。请检查工作台连接并重新读取状态。';
   }
@@ -81,8 +95,10 @@ for(const [name,decision] of [['yes','approve'],['no','reject']]){
     const previous=++generation;
     clearTimeout(timer);
     button('yes').hidden=button('no').hidden=true;
+    const card=decision==='approve'&&!button('choice-label').hidden?button('choice').value:undefined;
+    showChoices(null);
     try{
-      const job=await api('/inquiries/'+id,{decision});
+      const job=await api('/inquiries/'+id,card?{decision,card}:{decision});
       if(previous===generation)display(job);
     }catch{
       if(previous===generation)await refresh(id);

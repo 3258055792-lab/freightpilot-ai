@@ -111,5 +111,28 @@ class RateStoreTests(unittest.TestCase):
         self.assertEqual(len(body['books']), 1)
 
 
+    def test_routes_and_match_list_only_confirmed_cards_without_prices(self):
+        status, body = self.api(op='routes')
+        self.assertEqual((status, body), (200, {'routes': []}))
+        self.api(op='review', book=self.number, action='confirm', cards=['AIR-美国-普货', 'AIR-美国-带电', 'EXP-德国'], by='核对人甲')
+        _, body = self.api(op='routes')
+        by_route = {(r['country'], r['mode']): r for r in body['routes']}
+        self.assertEqual(set(by_route), {('美国', 'air'), ('德国', 'express')})
+        self.assertEqual((by_route[('美国', 'air')]['categories'], by_route[('美国', 'air')]['cards']), (['普货', '带电'], 2))
+        _, body = self.api(op='match', destination_country='美国', mode='air', category='带电')
+        self.assertEqual([c['card'] for c in body['cards']], ['AIR-美国-带电'])
+        card = body['cards'][0]
+        self.assertEqual((card['book'], card['mode_label'], card['needs_postcode']), (self.number, '空运', False))
+        self.assertNotIn('charges', card)
+        self.assertNotIn('price', json.dumps(body))
+        _, body = self.api(op='match', destination_country='美国')
+        self.assertEqual({c['card'] for c in body['cards']}, {'AIR-美国-普货', 'AIR-美国-带电'})
+        _, body = self.api(op='match', destination_country='美国', category='纺织')
+        self.assertEqual(body['cards'], [])  # the textile card is still pending
+        status, body = self.api(op='match', destination_country='美国', mode='boat')
+        self.assertEqual(status, 400)
+        status, body = self.api(op='match', destination_country='')
+        self.assertEqual(status, 400)
+
 if __name__ == '__main__':
     unittest.main()
