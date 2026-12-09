@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {reviewPlan, reviewList, sameIds} from '../dist/rates-review.js';
+import {reviewPlan, reviewList, sameIds, submitReview} from '../dist/rates-review.js';
 
 // 最小的假 document：只够 reviewList 建节点、按 data-id 读回条目
 function fakeDocument() {
@@ -59,4 +59,63 @@ test('框里列出的和计划差一张、多一张或顺序不同都算不一�
   assert.ok(!sameIds(['A', 'B'], ids));
   assert.ok(!sameIds(['A', 'B', 'C', 'D'], ids));
   assert.ok(!sameIds(['A', 'C', 'B'], ids));
+});
+
+// 两本合成运价簿，卡号完全相同：后台不能靠卡号分辨，只能靠前端锁住簿编号和原表 SHA
+const bookA = {number: 1, id: 'SYN-A', sha: 'a'.repeat(64)};
+const bookB = {number: 2, id: 'SYN-B', sha: 'b'.repeat(64)};
+function scenario({switchTo, loadingAtStart = false, loadingAtClose = false, answer = 'listed'} = {}) {
+  const cards = synth(41);
+  const p = reviewPlan({action: 'confirm', cards, selected: new Set(cards.map(c => c.id)), shown: new Set(), by: '核对人甲', book: bookA});
+  let page = {number: bookA.number, sha: bookA.sha, loading: loadingAtStart};
+  const posts = [];
+  let asked = 0;
+  const run = submitReview({
+    plan: p,
+    state: () => page,
+    ask: async plan => {
+      asked++;
+      // 确认框开着的时候，之前点的「打开」读完了，页面换成了另一本
+      if (switchTo) page = {number: switchTo.number, sha: switchTo.sha, loading: false};
+      if (loadingAtClose) page = {...page, loading: true};
+      if (answer === 'cancel') return null;
+      const ids = listed(reviewList(fakeDocument(), plan));
+      return answer === 'short' ? ids.slice(1) : ids;
+    },
+    post: async (number, ids) => { posts.push({number, ids}); return {changed: ids.length}; },
+  });
+  return {p, posts, run, asked: () => asked};
+}
+
+test('稳定时只向锁住的运价簿 A 提交一次，名单与确认框一致', async () => {
+  const {p, posts, run} = scenario();
+  assert.deepEqual(p.book, bookA);
+  assert.deepEqual(await run, {sent: true, result: {changed: 41}});
+  assert.deepEqual(posts, [{number: 1, ids: p.ids}]);
+});
+
+test('确认框打开期间切到另一本运价簿：0 次提交，两本都不改', async () => {
+  for (const other of [bookB, {...bookA, sha: 'c'.repeat(64)}]) {  // 另一本，或同编号但原表换了
+    const {posts, run} = scenario({switchTo: other});
+    assert.deepEqual(await run, {sent: false, reason: 'book-changed'});
+    assert.equal(posts.length, 0);
+  }
+});
+
+test('运价簿读取中不开确认框；关框时又开始读取也不提交', async () => {
+  let s = scenario({loadingAtStart: true});
+  assert.deepEqual(await s.run, {sent: false, reason: 'loading'});
+  assert.equal(s.asked(), 0);
+  assert.equal(s.posts.length, 0);
+  s = scenario({loadingAtClose: true});
+  assert.deepEqual(await s.run, {sent: false, reason: 'book-changed'});
+  assert.equal(s.posts.length, 0);
+});
+
+test('取消或名单对不上时不提交', async () => {
+  for (const [answer, reason] of [['cancel', 'cancelled'], ['short', 'mismatch']]) {
+    const {posts, run} = scenario({answer});
+    assert.deepEqual(await run, {sent: false, reason});
+    assert.equal(posts.length, 0);
+  }
 });
