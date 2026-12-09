@@ -4,8 +4,7 @@
 const GROUPS=[
   {name:'工作台概览',icon:'home',view:'overview'},
   {name:'询价报价',icon:'quote',items:[
-    {name:'询价与案例',view:'cases',also:['detail','export']},
-    {name:'比赛演示',view:'demo'}]},
+    {name:'询价与案例',view:'cases',also:['detail','export']}]},
   {name:'运价管理',icon:'rate',items:[
     {name:'运价确认',page:'rates'},
     {name:'报价来源库',view:'sources'},

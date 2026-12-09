@@ -342,7 +342,7 @@ test('offline export keeps a pending local snapshot private and archives the las
  const ui=page(store,()=>{if(!online)throw Error('offline');return c.serverDraft;});
  await ui.action('export');
  assert.match(ui.toast(),/显示浏览器锁定记录/);assert.equal(ui.requests.length,1);
- assert.deepEqual([...ui.run('reportTypes(current())')],['正式报价说明','流程复盘','参赛展示材料','后端草稿归档（只读）']);
+ assert.deepEqual([...ui.run('reportTypes(current())')],['正式报价说明','流程复盘','后端草稿归档（只读）']);
  assert.equal(ui.run('draftSummary(current()).pending'),true);
  ui.run("$('#report-type').value='正式报价说明';navigator.clipboard={writeText:text=>globalThis.copied=text}");
  await ui.action('copy-report');assert.equal(ui.requests.length,1);
@@ -515,19 +515,3 @@ test('only a generated browser quote can register a customer order when the same
  assert.match(reload.html(),/1,260\.00/);assert.doesNotMatch(reload.html(),/2460\.00/);
 });
 
-test('competition steps and demo copies target a demo after a normal case was selected',async()=>{
- const demo=core.newCase('合成演示案例'),ordinary=core.newCase('合成普通案例');
- demo.demo=true;
- const state={...backup([ordinary,demo]),demoLoaded:true};
- const ui=page({value:JSON.stringify(state)});
- for(const [step,view] of [[0,'detail'],[6,'orders']]){
-  ui.run('active=state.cases[0].id; demoStep='+step);
-  await ui.action('demo-operate');
-  assert.equal(ui.run('current().id'),demo.id);
-  assert.equal(ui.run('view'),view);
- }
- ui.run('active=state.cases[0].id');
- await ui.action('demo-clone');
- assert.equal(ui.run('current().parentId'),demo.id);
- assert.deepEqual(ui.state().cases.find(c=>c.id===ordinary.id),ordinary);
-});

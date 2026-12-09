@@ -127,7 +127,7 @@ if (document.querySelector('meta[name="tracking-settings"]')) {
   settingsForm.hidden = false;
   showMode();
   fetch('/tracking-settings', {cache: 'no-store'}).then(response => response.json()).then(saved => {
-    fields.mode.value = saved.mode || 'off';
+    fields.mode.value = saved.mode === 'api' ? 'api' : 'off';
     fields.url.value = saved.url || '';
     fields.apiKey.placeholder = saved.hasKey ? '已保存，留空则沿用' : '';
     showMode();
