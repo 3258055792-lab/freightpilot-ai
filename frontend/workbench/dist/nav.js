@@ -11,13 +11,7 @@ const GROUPS=[
     {name:'参考汇率换算',page:'fx'}]},
   {name:'订单物流',icon:'ship',items:[
     {name:'订单与物流',view:'orders'},
-    {name:'箱货跟踪',page:'tracking'},
-    {name:'订舱委托',soon:true}]},
-  {sep:true},
-  {name:'基础资料',icon:'base',items:[
-    {name:'客户',soon:true},
-    {name:'港口 / 航线',soon:true},
-    {name:'承运商',soon:true}]}
+    {name:'箱货跟踪',page:'tracking'}]}
 ];
 const ICONS={
   home:'<path d="M2.5 7.5 8 3l5.5 4.5V13h-11z"/><path d="M6.5 13V9.5h3V13"/>',

@@ -1,5 +1,5 @@
 const panel=document.createElement('dialog');
-panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><button data-send>开始模拟询价</button> <button data-yes hidden>确认本次试算</button> <button data-no hidden>拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-close>关闭</button>';
+panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><button data-send>开始询价</button> <button data-yes hidden>确认本次试算</button> <button data-no hidden>拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-close>关闭</button>';
 panel.style.cssText='width:min(600px,90vw);border:1px solid #ddd;border-radius:12px;padding:24px';
 document.body.append(panel);
 const field=panel.querySelector('textarea'),output=panel.querySelector('pre');
