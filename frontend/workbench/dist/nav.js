@@ -66,7 +66,7 @@ export function bindNav(root=document){
 }
 
 export const brandHTML='<div class="brand"><div class="brand-icon">↗</div><div><strong>FreightPilot</strong><small>AGENT WORKSPACE</small></div></div>';
-export const footHTML='<div class="sidebar-foot"><span class="dot"></span>本机工作台<br>可解释 · 可追溯 · 人工可控</div>';
+export const footHTML='';
 
 // 独立页面（运价确认、箱货跟踪、汇率换算）：把侧边栏填进 <aside data-page>
 const aside=typeof document!=='undefined'&&document.querySelector('aside.sidebar[data-page]');
