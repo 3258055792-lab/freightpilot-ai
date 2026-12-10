@@ -4,8 +4,7 @@
 const GROUPS=[
   {name:'工作台概览',icon:'home',view:'overview'},
   {name:'询价报价',icon:'quote',items:[
-    {name:'询价与案例',view:'cases',also:['detail','export']},
-    {name:'比赛演示',view:'demo'}]},
+    {name:'询价与案例',view:'cases',also:['detail','export']}]},
   {name:'运价管理',icon:'rate',items:[
     {name:'运价确认',page:'rates'},
     {name:'报价来源库',view:'sources'},
@@ -66,7 +65,7 @@ export function bindNav(root=document){
 }
 
 export const brandHTML='<div class="brand"><div class="brand-icon">↗</div><div><strong>FreightPilot</strong><small>AGENT WORKSPACE</small></div></div>';
-export const footHTML='<div class="sidebar-foot"><span class="dot"></span>本机工作台<br>可解释 · 可追溯 · 人工可控</div>';
+export const footHTML='';
 
 // 独立页面（运价确认、箱货跟踪、汇率换算）：把侧边栏填进 <aside data-page>
 const aside=typeof document!=='undefined'&&document.querySelector('aside.sidebar[data-page]');

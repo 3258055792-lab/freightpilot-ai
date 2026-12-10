@@ -24,14 +24,13 @@
       <div class="form-grid">
         <label>来源<select name="mode">
           <option value="off">未接入</option>
-          <option value="demo">演示数据（合成，不联网）</option>
           <option value="api">数据接口</option>
         </select></label>
         <label data-api>接口地址<input name="url" type="url" placeholder="https://tracking.example.com/api/search" autocomplete="off" spellcheck="false"></label>
         <label data-api>API 密钥（可留空）<input name="apiKey" type="password" autocomplete="off"></label>
       </div>
       <label data-api class="check spaced"><input name="clearKey" type="checkbox"> 清除已保存的密钥</label>
-      <p class="tiny" data-api>工作台按 GET 接口地址?bill=提单号 查询，有密钥时带 Authorization: Bearer 头，接口返回 {orders, morePages}，格式见 prototype/agent/README.md「箱货跟踪来源」。查询时提单号会发送到该地址；接入哪家外部服务、能否外发提单号，由负责人决定。密钥只保存在本机用户目录 .freightpilot/tracking.json。</p>
+      <p class="tiny" data-api>按提单号向该接口查询。</p>
       <div class="actions spaced">
         <button type="button" id="tracking-probe">测试连接</button>
         <button type="submit" class="primary">保存设置</button>
