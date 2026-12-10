@@ -58,7 +58,8 @@ export function describeWatch(watch, now = Date.now()) {
   // 每个加密点在航线上的累计长度，用来把航线分成「已走」和「未走」
   const along = [0];
   for (let i = 1; i < dense.length; i++) along.push(along[i - 1] + angle(dense[i - 1], dense[i]));
-  return {watch, route, progress, dense, along, at: pointAt(route, progress * route.length), phase: Math.random()};
+  // progress 为 null：缺开船或到港时间，不估算位置，只画航线
+  return {watch, route, progress, dense, along, at: progress === null ? null : pointAt(route, progress * route.length), phase: Math.random()};
 }
 
 const savedView = {lon: 115, lat: 22, vLon: 0, vLat: 0, zoom: 1, fly: null, lastInput: 0, flown: false, intro: null};
@@ -85,6 +86,8 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
   // 首页会整页重绘：视角存在模块里，重绘后地球停在原来的角度
   const view = savedView;
   view.fly = null; view.vLon = view.vLat = 0;
+  let dirty = true;
+  const touch = () => { dirty = true; };
   let items = [], selected = null, hover = null, colors = readColors(), W = 0, H = 0, R = 0, dpr = 1, drag = null, raf = 0, last = 0, timer = 0;
 
   function readColors() {
@@ -93,7 +96,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     return {night, clay: v('--clay') || '#c6613f', red: v('--red') || '#a8443b', ink: v('--ink') || '#1f1e1b', muted: v('--muted') || '#77756d',
       line: v('--line') || '#e6e3d9', paper: v('--paper') || '#faf9f5', surface: v('--surface') || '#fff'};
   }
-  const themeWatch = new MutationObserver(() => { colors = readColors(); });
+  const themeWatch = new MutationObserver(() => { colors = readColors(); dirty = true; });
   themeWatch.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
 
   function resize() {
@@ -102,6 +105,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     W = Math.max(280, box.width); H = Math.max(300, box.height);
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    dirty = true;
   }
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
   ro?.observe(stage);
@@ -168,7 +172,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       if (!inFront) continue;
       const depth = Math.max(0, Math.min(1, z));
       let dl = Math.abs(d.lon - sweep); if (dl > 180) dl = 360 - dl;
-      const lit = dl < 10 ? (1 - dl / 10) : 0;
+      const lit = !calm && dl < 10 ? (1 - dl / 10) : 0;
       const twinkle = calm ? 1 : .72 + .28 * Math.sin(time * .0028 + d.phase * 5);
       if (d.land) {
         let a = .2 + .7 * depth * twinkle;
@@ -197,21 +201,21 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     if (k < 1) { orbit(time, true); return; }
     china(time, cnColor, glow);
     // 航线
-    const dash = (time / 60) % 20;
+    const dash = calm ? 0 : (time / 60) % 20;
     for (const it of items) {
       if (!it.route) continue;
       const alert = it.watch.alerts > 0, base = alert ? c.red : c.clay, picked = it === selected || it === hover;
-      const split = it.progress * it.route.length;
+      const split = (it.progress ?? 0) * it.route.length;
       const done = [], todo = [];
       for (let i = 0; i < it.dense.length; i++) (it.along[i] <= split ? done : todo).push(it.dense[i]);
-      if (done.length) todo.unshift(it.at), done.push(it.at);
+      if (done.length && it.at) todo.unshift(it.at), done.push(it.at);
       ctx.setLineDash([]);
       ctx.globalCompositeOperation = glow; ctx.lineWidth = picked ? 9 : 6; ctx.strokeStyle = hexA(base, c.night ? .18 : .1); line(done);
       ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = picked ? 3 : 2; ctx.strokeStyle = hexA(base, .95); line(done);
       ctx.setLineDash([5, 5]); ctx.lineDashOffset = -dash; ctx.lineWidth = picked ? 2 : 1.4; ctx.strokeStyle = hexA(base, picked ? .85 : .55); line(todo);
       ctx.setLineDash([]);
       // 光点从起运港沿已走航段流向货箱
-      if (!calm && it.progress > 0) {
+      if (!calm && it.progress > 0 && it.at) {
         const img = sprite(alert ? c.red : (c.night ? '#ff9a66' : c.clay));
         ctx.globalCompositeOperation = glow;
         for (let n = 0; n < 3; n++) {
@@ -237,7 +241,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     const pulse = reduceMotion() ? .5 : (time / 1600) % 1;
     const placed = [];
     for (const it of items) {
-      if (!it.route) continue;
+      if (!it.route || !it.at) { it.screen = null; continue; }
       const [x, y, z] = project(it.at[0], it.at[1]);
       it.screen = z > 0 ? [x, y] : null;
       if (z <= 0) continue;
@@ -275,7 +279,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       if ((z > 0) !== front) continue;
       if (!front && Math.hypot(x - cx, y - cy) < R) continue;
       const s2 = 3 + o.s * 5;
-      ctx.globalAlpha = (c.night ? .35 : .25) * (.4 + .6 * o.s) * (.6 + .4 * Math.sin(time * .002 + o.a * 9));
+      ctx.globalAlpha = (c.night ? .35 : .25) * (.4 + .6 * o.s) * (reduceMotion() ? .8 : .6 + .4 * Math.sin(time * .002 + o.a * 9));
       ctx.drawImage(img, x - s2 / 2, y - s2 / 2, s2, s2);
     }
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
@@ -325,7 +329,9 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       // 一段时间没操作、也没选中货箱时，慢慢自转
       if (!selected && !hover && time - view.lastInput > 4000 && !reduceMotion()) view.lon += dt * .004;
     }
-    draw(time);
+    // 系统开了「减少动态效果」：静止时不重绘，只在拖动、惯性旋转、飞向货箱和数据、主题、尺寸变化时画
+    const moving = drag || view.fly || Math.abs(view.vLon) + Math.abs(view.vLat) > 1e-3;
+    if (!reduceMotion() || dirty || moving) { dirty = false; draw(time); }
     raf = requestAnimationFrame(frame);
   }
   const clampLat = v => Math.max(-60, Math.min(70, v));
@@ -343,6 +349,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
   }
   function local(e) { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }
 
+  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointerleave', 'dblclick']) canvas.addEventListener(type, touch);
   canvas.addEventListener('pointerdown', e => {
     drag = {x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY};
     view.fly = null; view.lastInput = performance.now();
@@ -377,7 +384,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     selected = it;
     for (const li of list.children) li.classList.toggle('active', li.dataset.id === it?.watch.id);
     showTip(it);
-    if (it?.route) flyTo(it.at[0], it.at[1]);
+    if (it?.route) { const p = it.at || it.route.points[0]; flyTo(p[0], p[1]); }
   }
 
   function showTip(it) {
@@ -394,7 +401,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     const dl = el('dl');
     for (const [k, v] of rows) dl.append(el('dt', '', k), el('dd', '', v));
     tip.append(dl);
-    if (it.route) tip.append(el('div', 'globe-progress', `航程约 ${Math.round(it.progress * 100)}%`));
+    if (it.route) tip.append(el('div', 'globe-progress', it.progress === null ? '位置待核：缺开船或预计到港时间，地球上没有画货箱点' : `航程约 ${Math.round(it.progress * 100)}%`));
     const a = el('a', 'link-button', '打开监控详情 →'); a.href = 'tracking.html';
     tip.append(a);
     tip.hidden = false;
@@ -409,8 +416,8 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       const top = el('div', 'globe-row');
       top.append(el('strong', '', w.bill), el('span', 'badge' + (w.alerts ? ' bad' : ''), w.alerts ? `突发 ${w.alerts}` : (w.stageLabel || '待查询')));
       const route = [w.loadingPort, w.dischargePort].map(portName).filter(Boolean).join(' → ') || '港口待查询';
-      li.append(top, el('div', 'tiny', it.route ? route : route + ' · 港口未识别，没画到地球上'));
-      if (it.route) {
+      li.append(top, el('div', 'tiny', !it.route ? route + ' · 港口未识别，没画到地球上' : it.progress === null ? route + ' · 位置待核' : route));
+      if (it.route && it.progress !== null) {
         const bar = el('div', 'globe-bar'), fill = el('i');
         fill.style.width = Math.round(it.progress * 100) + '%';
         bar.append(fill); li.append(bar);
@@ -439,11 +446,12 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       hint.replaceChildren(el('span', '', '还没有在途货箱。'), Object.assign(el('a', '', '去箱货跟踪开始监控 →'), {href: 'tracking.html'}));
     }
     renderList();
+    dirty = true;
     if (selected) showTip(selected);
     if (!view.flown && items.some(it => it.route)) {   // 第一次加载时转到第一票货箱附近
       view.flown = true;
-      const first = items.find(it => it.route);
-      flyTo(first.at[0], first.at[1]);
+      const first = items.find(it => it.route), p = first.at || first.route.points[0];
+      flyTo(p[0], p[1]);
     }
   }
 

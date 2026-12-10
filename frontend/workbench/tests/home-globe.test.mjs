@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findPort, seaRoute, shipmentRoute, pointAt, progressOf, angle, land, D} from '../dist/globe-geo.js';
+import {findPort, seaRoute, shipmentRoute, pointAt, progressOf, angle, land, slerp, NODES, CANALS, D} from '../dist/globe-geo.js';
 
 test('port names are recognised in Chinese, English and with demo suffixes', () => {
   assert.equal(findPort('宁波北仑码头（演示）').name, '宁波');
@@ -49,8 +49,12 @@ test('the box sits at the origin before sailing, at the destination after arriva
   // 还没到中转港时，不会按时间比例跑过中转港
   const early = progressOf({...watch, stage: 'DEPARTED', atd: new Date(now - 30 * day).toISOString(), eta: new Date(now + day).toISOString()}, route, now);
   assert.ok(early < route.marks[1] / route.length);
-  // 没有船期时放在中间，不报错
-  assert.equal(progressOf({loadingPort: '上海', dischargePort: '洛杉矶', stage: 'DEPARTED'}, shipmentRoute({loadingPort: '上海', dischargePort: '洛杉矶'}), now), 0.5);
+  // 缺开船或到港时间：不估算位置（FP-04 #1350 ②）
+  const plain = {loadingPort: '上海', dischargePort: '洛杉矶'};
+  assert.equal(progressOf({...plain, stage: 'DEPARTED'}, shipmentRoute(plain), now), null);
+  assert.equal(progressOf({...plain, stage: 'DEPARTED', atd: sailing.atd}, shipmentRoute(plain), now), null);
+  // 但已到中转港时，没有船期也能定在中转港
+  assert.equal(progressOf({...watch, stage: 'TS_ARRIVED'}, route, now), route.marks[1] / route.length);
 });
 
 test('the hand-drawn coastline puts well-known places on the right side of the shore', () => {
@@ -82,4 +86,62 @@ test('the China outline covers its cities, Taiwan, Hainan and the claimed border
   for (const [name, [lon, lat]] of Object.entries(inside)) assert.equal(inChina(lon, lat), true, name);
   for (const [name, [lon, lat]] of Object.entries(outside)) assert.equal(inChina(lon, lat), false, name);
   assert.equal(CHINA_SEA_DASHES.length, 10, 'ten sea dashes');
+});
+
+test('with two transshipments the box sits at the one it has reached and stays between the right ports (FP-04 #1350 ①)', () => {
+  const now = Date.parse('2026-12-10T00:00:00Z'), day = 86400000, iso = t => new Date(t).toISOString();
+  const base = {loadingPort: '上海', dischargePort: '鹿特丹', atd: iso(now - 20 * day), eta: iso(now + 10 * day)};
+  const route = shipmentRoute({...base, transshipments: [{port: '新加坡'}, {port: '科伦坡'}]});
+  assert.equal(route.tsMarks.length, 2);
+  const sg = route.tsMarks[0] / route.length, cmb = route.tsMarks[1] / route.length;
+  // 新加坡已开、科伦坡已到未开：在科伦坡
+  const atColombo = {...base, stage: 'TS_ARRIVED', transshipments: [{port: '新加坡', ata: iso(now - 15 * day), atd: iso(now - 14 * day)}, {port: '科伦坡', ata: iso(now - day)}]};
+  assert.equal(progressOf(atColombo, route, now), cmb);
+  // 新加坡已开、科伦坡还没到：在两港之间
+  const between = {...base, stage: 'TS_DEPARTED', transshipments: [{port: '新加坡', ata: iso(now - 15 * day), atd: iso(now - 14 * day)}, {port: '科伦坡'}]};
+  const f = progressOf(between, route, now);
+  assert.ok(f > sg && f < cmb, `${f} between ${sg} and ${cmb}`);
+  // 认不出的中转港不参与定位，停在那里时位置待核
+  const unknown = shipmentRoute({...base, transshipments: [{port: '火星港'}, {port: '科伦坡'}]});
+  assert.deepEqual(unknown.tsMarks.map(m => m === null), [true, false]);
+  assert.equal(progressOf({...base, stage: 'TS_ARRIVED', transshipments: [{port: '火星港', ata: iso(now)}, {port: '科伦坡'}]}, unknown, now), null);
+});
+
+// FP-04 #1354：只查航道节点不够，按画线用的大圆插值整段抽点，除运河段和港口附近 1° 以内，每个点都要在海上
+const PAIRS = [['上海', '鹿特丹'], ['上海', '汉堡'], ['宁波', '费利克斯托'], ['深圳', '纽约'], ['青岛', '桑托斯'], ['宁波', '悉尼'], ['釜山', '洛杉矶'], ['天津', '德班'],
+  ['高雄', '布里斯班'], ['上海', '杰贝阿里'], ['盐田', '吉达'], ['厦门', '那瓦舍瓦'], ['青岛', '卡亚俄'], ['上海', '休斯顿'], ['新加坡', '墨尔本'], ['香港', '热那亚'],
+  ['大连', '温哥华'], ['广州', '拉各斯'], ['上海', '格但斯克'], ['宁波', '圣安东尼奥']];
+test('whole drawn routes stay at sea except through canals and right at the ports', () => {
+  const canal = (p, q) => [...CANALS].some(pair => { const [a, b] = pair.split('-'); return angle(p, NODES[a]) < 1e-6 && angle(q, NODES[b]) < 1e-6; });
+  for (const [a, b] of PAIRS) {
+    const A = findPort(a), B = findPort(b);
+    assert.ok(A && B, `${a} / ${b} known`);
+    const pts = seaRoute(A, B);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      if (canal(pts[i], pts[i + 1])) continue;
+      const n = Math.ceil(angle(pts[i], pts[i + 1]) / (.25 * D));
+      for (let k = 0; k <= n; k++) {
+        const p = slerp(pts[i], pts[i + 1], k / n);
+        if (angle(p, [A.lon, A.lat]) < D || angle(p, [B.lon, B.lat]) < D) continue;
+        assert.equal(land(p[0], p[1]), false, `${a} → ${b} crosses land at ${p.map(v => v.toFixed(1))}`);
+      }
+    }
+  }
+});
+
+
+test('coastal ports are on land and highlighted, the water next to them is sea and not highlighted (FP-04 #1357)', async () => {
+  const {inChina} = await import('../dist/globe-geo.js');
+  const pairs = [
+    ['香港中环', [114.158, 22.282], '维多利亚港', [114.17, 22.295]], ['舟山定海', [122.107, 30.02], '舟山港外', [122.6, 30.1]],
+    ['青岛', [120.38, 36.07], '青岛外海', [120.6, 35.9]], ['厦门', [118.09, 24.48], '厦门外海', [118.3, 24.3]],
+    ['深圳盐田', [114.27, 22.58], '香港以南', [114.4, 22.2]], ['天津港', [117.75, 38.98], '渤海', [118.6, 38.8]],
+    ['大连', [121.65, 38.92], '大连外海', [121.9, 38.7]], ['宁波北仑', [121.85, 29.9], '宁波外海', [122.2, 29.7]],
+  ];
+  for (const [onShore, [a, b], offShore, [c, d]] of pairs) {
+    assert.equal(land(a, b), true, `${onShore} is land`);
+    assert.equal(inChina(a, b), true, `${onShore} is highlighted`);
+    assert.equal(land(c, d), false, `${offShore} is sea`);
+    assert.equal(inChina(c, d), false, `${offShore} is not highlighted`);
+  }
 });

@@ -47,24 +47,35 @@ export function findPort(text) {
 }
 
 // 海上航道节点和连线
-const NODES = {
-  ECS: [124, 30], YEL: [123, 36], KR: [129, 33.5], JP: [139, 33], NP1: [165, 40], NP2: [-165, 44], USW: [-126, 36], NWP: [-128, 48],
-  TWN: [119.5, 23.5], SCS: [114, 14], SG: [104.3, 1.2], MAL: [97, 6], BOB: [88, 8], SL: [80.5, 5], ARS: [63, 14], HOR: [57, 25.5],
-  BAM: [43.4, 12.4], RED: [38.5, 20], SUEZ: [32.5, 30.5], MEDE: [27, 34], MEDC: [15, 36.5], MEDW: [3, 38], GIB: [-6, 36], FIN: [-10, 43],
-  ENG: [-2, 49.8], NS: [3.5, 53], BAL: [12, 56], CAN: [-17, 28], WAF: [-20, 10], GUI: [2, 3], SAT: [-28, -12], BRS: [-42, -26], PLA: [-54, -36],
-  CAPE: [19, -36.5], MOZ: [38, -24], MDG: [52, -15], EAF: [45, -3], ATL: [-40, 40], USE: [-72, 36], FLO: [-79, 26], GOM: [-90, 25],
-  CAR: [-75, 15], PAN: [-79.7, 9], PACE: [-95, 10], MEXW: [-108, 18], PERU: [-80, -8], CHL: [-74, -30],
-  MAK: [118, -3], JAV: [110, -5], TIM: [125, -11], TOR: [142, -10.5], COR: [155, -22], AUSE: [152, -36], AUSS: [138, -38], AUSW: [113, -30],
-  TAS: [165, -38], PHL: [127.5, 10],
+export const NODES = {
+  ECS: [124, 30], YEL: [123, 36], SDE: [123, 37.6], BOH: [121.3, 38.6], BOW: [119.3, 38.6], KR: [129, 33.5], KYU: [130.5, 30.3], JP: [139, 33], NP1: [165, 40], NP2: [-165, 44], USW: [-126, 36], NWP: [-128, 48], JDF: [-124.9, 48.45],
+  TWN: [119.5, 23.5], HKS: [114.5, 21.6], SCS: [114, 14], SG: [104.3, 1.2], SGW: [103, 1.2], MLC: [101.2, 2.3], MLN: [98.5, 4.5], MAL: [96.5, 6], BOB: [88, 8], SL: [80.5, 5],
+  ARS: [63, 14], OMN: [61, 22.5], GOO: [58.5, 24.8], HOR: [56.5, 26.2], GULF: [53, 26.5],
+  BAM: [43.4, 12.4], RED: [38.5, 20], SUEZ: [32.8, 29.8], GSZ: [34.2, 27.6], PSD: [32.5, 31.6], MEDE: [27, 34], MEDC: [15, 36.5], MEDW: [3, 38], ALB: [-2, 36.2], GIB: [-6, 36],
+  CSV: [-9.8, 36.6], PTW: [-10.3, 39.5], FIN: [-10, 43], USH: [-6, 48.4], ENG: [-2, 49.8], DOV: [1.5, 51], NS: [3.5, 53], SKA: [8.8, 57.9], KAT: [11.3, 57.7],
+  BAL: [12, 56], BAW: [14.5, 54.8], BAE: [19.5, 55.8], GOT: [20.5, 58], GOF: [24, 59.7], CAN: [-17, 28], WAF: [-20, 10], LIB: [-12, 4], GUI: [2, 3], SAT: [-28, -12], BRS: [-42, -26], PLA: [-54, -36],
+  CAPE: [19, -36.5], AGU: [26, -35], DUR: [32, -30.5], MOZ: [38, -24], MCH: [41, -17], NMC: [44, -11], MDN: [50, -10.5], MDS: [45, -30], MDE: [55, -20],
+  EAF: [45, -3], SOM: [52, 3], GUA: [52.5, 12.3], ATL: [-40, 40], USE: [-72, 36], FLO: [-79, 26], FKS: [-82, 24.2], GOM: [-90, 25],
+  BAH: [-75, 25], TRK: [-70.5, 21.3], MONA: [-67.6, 18.5], CAR: [-75, 15], CLN: [-79.9, 9.8], PAN: [-79.7, 9], PAC: [-80, 7], PACE: [-95, 10], MEXW: [-108, 18],
+  GYE: [-81.5, -1], PERU: [-81.5, -9], CHL: [-74, -30], TRI: [-60, 12.5], BRN: [-47, 3], NEB: [-33, -5],
+  MAK: [118.3, -4.5], FLS: [120, -7.5], JAV: [109, -5.2], SUN: [105.4, -6.2], JVS: [104.2, -8], TIM: [125, -11], TOR: [142, -10.5], CYK: [144, -10.2],
+  COR: [155, -22], AUSE: [152, -36], BAS: [148.5, -39.6], BSW: [143, -39.5], PPH: [144.62, -39.05], AUSS: [138, -38], GAB: [128, -36], CLE: [115, -36], AUSW: [113, -30],
+  TAS: [165, -38], PHL: [127.5, 10], BIS: [150, -2], SOL: [155, -8],
 };
-const EDGES = 'ECS-YEL YEL-KR ECS-KR KR-JP ECS-JP JP-NP1 NP1-NP2 NP2-USW NP2-NWP NWP-USW ECS-TWN TWN-SCS SCS-SG SG-MAL MAL-BOB BOB-SL SL-ARS ARS-HOR ' +
-  'ARS-BAM BAM-RED RED-SUEZ SUEZ-MEDE MEDE-MEDC MEDC-MEDW MEDW-GIB GIB-FIN FIN-ENG ENG-NS NS-BAL GIB-CAN CAN-WAF WAF-GUI GUI-SAT WAF-SAT SAT-BRS BRS-PLA ' +
-  'GUI-CAPE SAT-CAPE CAPE-MOZ MOZ-MDG MDG-SL MDG-EAF EAF-BAM EAF-ARS FIN-ATL ATL-USE USE-FLO FLO-GOM FLO-CAR GOM-CAR CAR-PAN PAN-PACE PACE-MEXW MEXW-USW ' +
-  'PAN-PERU PERU-CHL CAR-SAT CAN-ATL USE-ENG SG-JAV JAV-TIM PHL-MAK MAK-TIM TIM-TOR TOR-COR COR-AUSE AUSE-AUSS AUSS-AUSW AUSW-JAV AUSE-TAS ' +
-  'JAV-AUSW TWN-PHL JP-PHL COR-TAS PHL-TOR';
+// 带 * 的是运河段（巴拿马、苏伊士），航线可以穿过陆地
+const EDGES = 'YEL-SDE SDE-BOH BOH-BOW BAL-BAW BAW-BAE BAE-GOT GOT-GOF NWP-JDF BSW-PPH BAS-PPH ECS-YEL YEL-KR ECS-KR KR-KYU ECS-KYU KYU-JP JP-NP1 NP1-NP2 NP2-USW NP2-NWP NWP-USW ECS-TWN TWN-HKS HKS-SCS TWN-SCS SCS-SG SG-SGW SGW-MLC MLC-MLN MLN-MAL ' +
+  'MAL-BOB BOB-SL SL-ARS ARS-OMN OMN-GOO GOO-HOR HOR-GULF ARS-BAM BAM-RED RED-GSZ GSZ-SUEZ SUEZ-PSD* PSD-MEDE MEDE-MEDC MEDC-MEDW MEDW-ALB ALB-GIB ' +
+  'GIB-CSV CSV-PTW PTW-FIN FIN-USH USH-ENG ENG-DOV DOV-NS NS-SKA SKA-KAT KAT-BAL GIB-CAN CAN-WAF WAF-LIB LIB-GUI GUI-SAT WAF-SAT SAT-BRS BRS-PLA ' +
+  'GUI-CAPE SAT-CAPE CAPE-AGU AGU-DUR DUR-MOZ MOZ-MCH MCH-NMC NMC-EAF NMC-MDN MDN-SL CAPE-MDS MDS-MDE MDE-SL MDE-MDN EAF-SOM SOM-GUA GUA-BAM EAF-ARS ' +
+  'FIN-ATL ATL-USE USE-FLO FLO-FKS FKS-GOM GOM-CAR FLO-BAH BAH-TRK TRK-MONA MONA-CAR CAR-CLN CLN-PAN* PAN-PAC* PAC-PACE PACE-MEXW MEXW-USW ' +
+  'PAC-GYE GYE-PERU PERU-CHL CAR-TRI TRI-BRN BRN-NEB NEB-SAT CAN-ATL USE-USH SG-JAV JAV-SUN SUN-JVS JVS-AUSW JAV-TIM MAK-FLS FLS-TIM TIM-TOR TOR-CYK ' +
+  'CYK-COR COR-AUSE AUSE-BAS BAS-BSW BSW-AUSS AUSS-GAB GAB-CLE CLE-AUSW AUSE-TAS TWN-PHL JP-PHL COR-TAS PHL-BIS BIS-SOL SOL-COR JAV-MAK';
+export const CANALS = new Set();
 const ADJ = {};
-for (const pair of EDGES.split(/\s+/).filter(Boolean)) {
+for (const raw of EDGES.split(/\s+/).filter(Boolean)) {
+  const pair = raw.replace('*', '');
   const [a, b] = pair.split('-');
+  if (raw.endsWith('*')) CANALS.add(pair).add(`${b}-${a}`);
   (ADJ[a] ||= []).push(b); (ADJ[b] ||= []).push(a);
 }
 
@@ -80,41 +91,61 @@ function nearest(point) {
   for (const [key, at] of Object.entries(NODES)) { const d = angle(point, at); if (d < dist) { dist = d; best = key; } }
   return best;
 }
-function shortest(from, to) {   // Dijkstra，节点不多，直接线性找最小
-  const dist = {[from]: 0}, prev = {}, done = new Set();
+
+// 两港之间的海上航线（经纬度点列）。近海港口直接相连，远的走航道节点。
+export function seaRoute(a, b) {
+  const A = [a.lon, a.lat], B = [b.lon, b.lat];
+  // 港口直连：一条不碰陆地的大圆线就直接用
+  if (angle(A, B) < 30 * D && clear(A, B, true, true)) return [A, B];
+  // 港口接入航道：只连那些从港口出发一路在海上的节点（港口本身在岸边，离港 1° 以内不算）
+  const reach = P => {
+    const list = Object.keys(NODES).filter(k => angle(P, NODES[k]) < 25 * D && clear(P, NODES[k], true, false));
+    return list.length ? list : [nearest(P)];
+  };
+  const fromA = reach(A), toB = new Set(reach(B));
+  const dist = {}, prev = {}, done = new Set();
+  for (const k of fromA) dist[k] = angle(A, NODES[k]);
+  let best = null, bestCost = Infinity;
   while (true) {
     let u = null;
     for (const k in dist) if (!done.has(k) && (u === null || dist[k] < dist[u])) u = k;
-    if (u === null || u === to) break;
+    if (u === null || dist[u] >= bestCost) break;
     done.add(u);
+    if (toB.has(u)) { const c = dist[u] + angle(NODES[u], B); if (c < bestCost) { bestCost = c; best = u; } }
     for (const v of ADJ[u] || []) {
       const d = dist[u] + angle(NODES[u], NODES[v]);
       if (dist[v] === undefined || d < dist[v]) { dist[v] = d; prev[v] = u; }
     }
   }
-  if (dist[to] === undefined) return [];
-  const path = [to];
-  while (path[0] !== from) path.unshift(prev[path[0]]);
-  return path;
+  if (best === null) return [A, B];
+  const path = [best];
+  while (prev[path[0]] !== undefined) path.unshift(prev[path[0]]);
+  return [A, ...path.map(k => NODES[k]), B];
 }
 
-// 两港之间的海上航线（经纬度点列）。近海港口直接相连，远的走航道节点。
-export function seaRoute(a, b) {
-  const A = [a.lon, a.lat], B = [b.lon, b.lat];
-  if (angle(A, B) < 6 * D) return [A, B];
-  const na = nearest(A), nb = nearest(B);
-  const mid = na === nb ? [na] : shortest(na, nb);
-  const pts = [A, ...mid.map(k => NODES[k]), B];
-  // 去掉让航线绕回头的第一个 / 最后一个节点（港口本身已经在节点前面）
-  const tidy = pts.filter((p, i) => i === 0 || i === pts.length - 1 || angle(pts[i - 1], p) > 0.2 * D);
-  return tidy;
+// 两点之间的大圆线是否都在海上。港口在岸边，手绘海岸线又粗，港口那一端 1° 以内不查
+const CLEAR = new Map();
+function clear(P, Q, portP, portQ) {
+  const key = P.join() + '|' + Q.join() + portP + portQ;
+  if (CLEAR.has(key)) return CLEAR.get(key);
+  const n = Math.max(2, Math.ceil(angle(P, Q) / (.25 * D)));
+  let ok = true;
+  for (let k = 1; k < n && ok; k++) {
+    const p = slerp(P, Q, k / n);
+    if ((portP && angle(p, P) < D) || (portQ && angle(p, Q) < D)) continue;
+    if (land(p[0], p[1])) ok = false;
+  }
+  CLEAR.set(key, ok);
+  return ok;
 }
 
-// 整票航线：起运港 → 中转港… → 卸货港。返回 {points, legs:[{from,to,start,end}], length}；start/end 是航线上的长度位置
+// 整票航线：起运港 → 中转港… → 卸货港。返回 {points, stops, marks, tsMarks, length}：
+// marks 是每个港口在航线上的长度位置；tsMarks 和 watch.transshipments 一一对应，认不出的中转港是 null
 export function shipmentRoute(watch) {
-  const stops = [findPort(watch.loadingPort), ...(watch.transshipments || []).map(t => findPort(t.port)), findPort(watch.dischargePort)];
-  if (!stops[0] || !stops[stops.length - 1]) return null;
-  const known = stops.filter(Boolean);
+  const ts = (watch.transshipments || []).map(t => findPort(t.port));
+  const first = findPort(watch.loadingPort), last = findPort(watch.dischargePort);
+  if (!first || !last) return null;
+  const known = [first, ...ts.filter(Boolean), last];
   const points = [];
   const marks = [0];
   let length = 0;
@@ -126,7 +157,9 @@ export function shipmentRoute(watch) {
     }
     marks.push(length);
   }
-  return {points, stops: known, marks, length};
+  let k = 0;
+  const tsMarks = ts.map(p => (p ? marks[++k] : null));
+  return {points, stops: known, marks, tsMarks, length};
 }
 
 // 沿航线走到 s（0..length）处的经纬度
@@ -152,19 +185,30 @@ export function slerp(a, b, t) {
 const ORDER = ['EMPTY_PICKUP', 'GATE_IN', 'CUSTOMS_RELEASE', 'LOADED', 'DEPARTED', 'TS_ARRIVED', 'TS_DEPARTED', 'ARRIVED', 'DISCHARGED', 'AVAILABLE', 'PICKED_UP', 'EMPTY_RETURN'];
 const at = code => ORDER.indexOf(code);
 
-// 货箱现在走到航线上的哪里（0..1）。没开船在起运港；到港后在卸货港；
-// 中转到港还没二程开船，停在中转港；航行中按 实际开船 → 预计到港 的时间比例估算。
+// 货箱现在走到航线上的哪里（0..1）；定不了位置时返回 null（界面上标「位置待核」）。
+// 没开船在起运港；到港后在卸货港；停在某个中转港（已到、还没开）就画在那个港；
+// 航行中按 实际开船 → 预计到港 的时间比例估算，但不越过下一个还没到的中转港，也不退回最后一个已开的中转港之前。
+// 缺开船或到港时间时不估算。
 export function progressOf(watch, route, now = Date.now()) {
   const stage = at(watch.stage);
   if (stage < at('DEPARTED')) return 0;
   if (stage >= at('ARRIVED')) return 1;
-  const tsMark = route.marks.length > 2 ? route.marks[1] / route.length : null;
-  if (tsMark !== null && stage === at('TS_ARRIVED')) return tsMark;
+  const ts = (watch.transshipments || []).map((t, i) => ({ata: t.ata, atd: t.atd, mark: route.tsMarks?.[i] ?? null}));
+  // 二程已开、但中转记录没写开船时间：把第一个没开的中转港当作已开
+  if (stage >= at('TS_DEPARTED') && ts.length && !ts.some(t => t.atd)) ts[0] = {...ts[0], ata: ts[0].ata || 'x', atd: 'x'};
+  let here = null;
+  for (const t of ts) if (t.ata && !t.atd) here = t;
+  if (!here && stage === at('TS_ARRIVED')) here = ts.find(t => !t.atd) || null;
+  if (here) return here.mark === null ? null : here.mark / route.length;
+  let lo = 0, hi = 1;
+  for (const t of ts) {
+    if (t.mark === null) continue;
+    if (t.atd) lo = Math.max(lo, t.mark / route.length); else hi = Math.min(hi, t.mark / route.length);
+  }
   const start = Date.parse(watch.atd), end = Date.parse(watch.eta);
-  let f = Number.isFinite(start) && Number.isFinite(end) && end > start ? (now - start) / (end - start) : 0.5;
-  f = Math.max(0.03, Math.min(0.97, f));
-  if (tsMark !== null) f = stage >= at('TS_DEPARTED') ? Math.max(f, tsMark + 0.02) : Math.min(f, tsMark - 0.02);
-  return Math.max(0, Math.min(1, f));
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  const f = Math.max(.03, Math.min(.97, (now - start) / (end - start)));
+  return Math.max(lo + .02, Math.min(hi - .02, f));
 }
 
 // 陆地判断：落在手绘海岸线多边形里、又不在黑海 / 里海里；南纬 68° 以南算南极洲
