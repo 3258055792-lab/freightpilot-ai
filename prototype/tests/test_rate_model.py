@@ -44,6 +44,26 @@ class RateModelTests(unittest.TestCase):
                 r = self.calc('L1-EXPRESS-DE', destination_country='德国', category='普货', weight_kg=weight, volume_m3=volume)
                 self.assertEqual((r['chargeable_weight_kg'], self.amounts(r)['freight']), (chargeable, freight))
 
+    def test_volumetric_weight_on_a_whole_kilogram_is_not_rounded_up(self):
+        # Pachat #1280: 1000000/6000 rounded first gave 0.18 m³ → 30.000…06 kg, billed as 30.5 kg.
+        cases = [('0.06', '10.0'), ('0.18', '30.0'), ('0.21', '35.0'), ('0.3', '50.0'), ('0.27', '45.0')]
+        for volume, kg in cases:
+            with self.subTest(volume=volume):
+                r = self.calc('L1-EXPRESS-DE', destination_country='德国', category='普货', weight_kg='1', volume_m3=volume)
+                freight = next(line for line in r['lines'] if line['charge'] == 'freight')
+                self.assertIn(f'：{kg} kg ×', freight['detail'])
+        for divisor, volume, kg in (('6000', '0.18', '30'), ('6000', '0.3', '50'), ('5000', '0.2', '40'),
+                                    ('7000', '0.21', '30'), ('3000', '0.09', '30'), ('6000', '0.24', '40')):
+            with self.subTest(divisor=divisor, volume=volume):
+                book = copy.deepcopy(self.book)
+                card = next(c for c in book['cards'] if c['id'] == 'L1-EXPRESS-DE')
+                card['volumetric'] = {'divisor_cm3_per_kg': divisor}
+                r = self.calc('L1-EXPRESS-DE', book=book, destination_country='德国', category='普货',
+                              weight_kg='1', volume_m3=volume)
+                self.assertEqual(r['chargeable_weight_kg'], f'{kg}.00')
+                freight = next(line for line in r['lines'] if line['charge'] == 'freight')
+                self.assertIn(f'：{kg}.0 kg ×', freight['detail'])
+
     def test_conditional_and_optional_fees(self):
         heavy = self.calc('L1-EXPRESS-DE', destination_country='德国', category='普货', weight_kg='35', volume_m3='0.1')
         self.assertEqual(self.amounts(heavy)['heavy'], '80.00')
