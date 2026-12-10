@@ -12,8 +12,8 @@
   "dist/nav.js": "6d84c05f5c1af1d6f4635d6ee1780a3d8f80eff3939e292bae7ba3d878ecea91",
   "dist/rates.html": "0a278e9b8d471c6792f39fbf2576652bbf9c070390f09aedf40a8bb8fff80f4d",
   "dist/rates.js": "9ec2c02a9f1e5fadf36d999726a66f211d885847f9f6d92db2b5a43dac29810e",
-  "dist/style.css": "9c73aca581d9a4aa9ef2e545d19b1912f4735ca8cb803cce4d5a030d725b933e",
-  "dist/tracking.html": "7008746d6fa59b73d4e2d8a1cef70794686a24a68f4dc9a853b33b0ad67b8bd7",
+  "dist/style.css": "055caa364692229c5e7d3bad5d1120eafd4199280d909a4c3568782f34651ed3",
+  "dist/tracking.html": "14401666e9ff3fc36128c46d05e5e06e660c05818d8db784a0769e523d8a5b8b",
   "dist/tracking.js": "a2692fd421077a4851e116884665bd6270904ec1e64240a0942d00abde5f789b",
   "fixtures.json": "ad532c634b7952215941dba1ddb5af78d291d0ab923ff805544fa5f49d950023",
   "package.json": "9ae21b0d630d74f81b99f5c39b38c1a534aa34aa24f2d296195f1cafb1606b2f",
@@ -26,5 +26,7 @@
   "tests/workflow.test.mjs": "1d253adb7469f6c081ba98c1c30e6b19157bbd2d6f551f3603150ef245c9721d",
   "dist/rates-review.js": "5e5bb41ebd172e0a10af8622543a2310942b7a4c90f9e88cb54f2fdb20f11de4",
   "tests/rates-review.test.mjs": "fd3f9301c89b95fad5160a6276529063817a636cdb5c523d0d522305ab9a5dc7",
-  "dist/login.html": "abc69ccc9f48900fce20fa4ab14f504452c19f56bb7e0ba03e9a5e88c3e84467"
+  "dist/login.html": "abc69ccc9f48900fce20fa4ab14f504452c19f56bb7e0ba03e9a5e88c3e84467",
+  "dist/tracking-watch.js": "97efc6ca9db7324b3730ccee8e6f289c6ea582cb95c9d1df0101dc5c750307b0",
+  "tests/tracking-watch.test.mjs": "befb9caf679a031bac5306ef1fa9459fa83202213f5dea34d1d17f352522b4f1"
 }

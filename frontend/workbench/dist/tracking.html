@@ -40,9 +40,36 @@
     </form>
     <p id="tracking-status" role="status" aria-live="polite"></p>
     <div id="tracking-results"></div>
+    <section id="watch-panel" class="card card-body spaced" hidden>
+      <h2>货箱监控</h2>
+      <p class="tiny">确认货箱已经发出后开始监控。工作台会定时查询，每到一个节点、出现截关临近、甩柜、改箱、查验、船期变动等突发情况，都会在下面的「汇报」里主动告诉你。</p>
+      <p id="watch-demo" class="tiny" hidden></p>
+      <form id="watch-form" class="form-grid">
+        <label>提单号<input name="bill" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+        <label>客户（可选）<input name="customer" maxlength="60" autocomplete="off"></label>
+        <label>截关时间（可选，数据源没给时用）<input name="cutoff" type="datetime-local"></label>
+        <label>备注（可选）<input name="note" maxlength="200" autocomplete="off"></label>
+        <div class="actions full">
+          <button type="submit" class="primary">确认已发出，开始监控</button>
+          <button type="button" id="watch-check">立即检查</button>
+          <button type="button" id="notify-on" hidden>开启桌面通知</button>
+        </div>
+      </form>
+      <p id="watch-status" role="status" aria-live="polite"></p>
+      <div id="watch-list" class="watch-list"></div>
+    </section>
+    <section id="report-panel" class="card card-body spaced" hidden>
+      <div class="report-bar">
+        <h2>汇报 <small id="report-unread"></small></h2>
+        <label class="check"><input type="checkbox" id="only-alerts"> 只看突发情况</label>
+        <button type="button" id="reports-read">全部标为已读</button>
+      </div>
+      <ol id="report-list" class="report-list"></ol>
+    </section>
   </main>
   </div>
   <script type="module" src="nav.js"></script>
   <script type="module" src="tracking.js"></script>
+  <script type="module" src="tracking-watch.js"></script>
 </body>
 </html>

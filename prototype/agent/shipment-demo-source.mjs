@@ -1,0 +1,90 @@
+// 合成的「会动」的提单，用来演示货箱监控：每过一段时间推进一步。数据全部虚构，不联网。
+//   DEMO-WATCH-001  正常推进：提空箱 → … → 还空箱，中途到港时间推迟、到港后免费期临近
+//   DEMO-WATCH-002  截关临近还没进港 → 船开了箱子没装上（甩柜）→ 换到下一班船
+//   DEMO-WATCH-003  客户改箱（箱号变了）→ 海关查验 → 放行后正常开船
+// 步长默认 20 秒，可用 FREIGHT_DEMO_STEP_SECONDS 调整。从第一次查询这个提单号开始计时。
+import {demoTrackingSource} from './tracking-demo-source.mjs';
+
+const H = 3600 * 1000;
+const iso = t => new Date(t).toISOString();
+const ev = (code, t, place) => ({code, at: iso(t), place});
+
+function normal(step, t0, now) {
+  const boxes = ['FPDU1000001', 'FPDU1000002'];
+  const codes = [['EMPTY_PICKUP', '宁波堆场（演示）'], ['GATE_IN', '宁波北仑码头（演示）'], ['CUSTOMS_RELEASE', '宁波海关（演示）'],
+    ['LOADED', '宁波北仑码头（演示）'], null, ['TS_ARRIVED', '新加坡（演示）'], ['TS_DEPARTED', '新加坡（演示）'], null,
+    ['DISCHARGED', '鹿特丹（演示）'], ['AVAILABLE', '鹿特丹（演示）'], ['PICKED_UP', '鹿特丹（演示）'], ['EMPTY_RETURN', '鹿特丹堆场（演示）']];
+  const containers = boxes.map(number => ({number, type: '40HQ', events: []}));
+  for (let i = 0; i <= Math.min(step, codes.length - 1); i++) {
+    if (!codes[i]) continue;
+    for (const box of containers) box.events.push(ev(codes[i][0], now - (step - i) * 60000, codes[i][1]));
+  }
+  const delayed = step >= 6;
+  return {
+    bill: 'DEMO-WATCH-001', carrier: '演示船司', vessel: '合成演示一号', voyage: 'W001',
+    loadingPort: '宁波（演示）', dischargePort: '鹿特丹（演示）', equipment: '2 × 40HQ',
+    cutoff: iso(t0 + 30 * H), etd: iso(t0 + 2 * 24 * H), eta: iso(t0 + (delayed ? 32 : 30) * 24 * H),
+    ...(step >= 4 ? {atd: iso(now - (step - 4) * 60000)} : {}),
+    ...(step >= 7 ? {ata: iso(now - (step - 7) * 60000), lastFreeDay: iso(t0 + 36 * H)} : {}),
+    ...(step >= 10 ? {emptyReturnBy: iso(t0 + 5 * 24 * H)} : {}),
+    transshipments: [{port: '新加坡（演示）', ...(step >= 5 ? {ata: iso(now)} : {}), ...(step >= 6 ? {atd: iso(now)} : {})}],
+    containers,
+  };
+}
+
+function rolled(step, t0, now) {
+  const box = {number: 'FPDU2000001', type: '40GP', events: [ev('EMPTY_PICKUP', t0, '上海洋山堆场（演示）')]};
+  if (step >= 1) box.events.push(ev('GATE_IN', now, '上海洋山码头（演示）'));
+  if (step >= 4) box.events.push(ev('LOADED', now, '上海洋山码头（演示）'));
+  const nextVoyage = step >= 3;
+  return {
+    bill: 'DEMO-WATCH-002', carrier: '演示船司', vessel: nextVoyage ? '合成演示三号' : '合成演示二号', voyage: nextVoyage ? 'E118' : 'E117',
+    loadingPort: '上海（演示）', dischargePort: '洛杉矶（演示）', equipment: '1 × 40GP',
+    cutoff: iso(t0 + (nextVoyage ? 5 * 24 : 20) * H), etd: iso(t0 + (nextVoyage ? 7 * 24 : 26) * H), eta: iso(t0 + (nextVoyage ? 21 : 15) * 24 * H),
+    ...(step === 2 ? {atd: iso(now)} : {}), ...(step >= 5 ? {atd: iso(now)} : {}),
+    containers: [box],
+  };
+}
+
+function swapped(step, t0, now) {
+  const number = step >= 1 ? 'FPDU3000002' : 'FPDU3000001';
+  const box = {number, type: '20GP', events: [ev('EMPTY_PICKUP', t0, '深圳盐田堆场（演示）')]};
+  if (step >= 2) box.events.push(ev('GATE_IN', now, '深圳盐田码头（演示）'));
+  if (step >= 4) box.events.push(ev('CUSTOMS_RELEASE', now, '深圳海关（演示）'));
+  if (step >= 5) box.events.push(ev('LOADED', now, '深圳盐田码头（演示）'));
+  return {
+    bill: 'DEMO-WATCH-003', carrier: '演示船司', vessel: '合成演示四号', voyage: 'S021',
+    loadingPort: '深圳（演示）', dischargePort: '汉堡（演示）', equipment: '1 × 20GP',
+    cutoff: iso(t0 + 3 * 24 * H), etd: iso(t0 + 4 * 24 * H), eta: iso(t0 + 32 * 24 * H),
+    ...(step >= 6 ? {atd: iso(now)} : {}),
+    holds: step >= 3 ? [{type: '海关查验', at: iso(t0 + 60000), note: '演示：抽中查验', cleared: step >= 4}] : [],
+    containers: [box],
+  };
+}
+
+const scenarios = {'DEMO-WATCH-001': [normal, 11], 'DEMO-WATCH-002': [rolled, 5], 'DEMO-WATCH-003': [swapped, 6]};
+export const demoWatchBills = Object.keys(scenarios);
+
+export function shipmentDemoSource({stepSeconds = Number(process.env.FREIGHT_DEMO_STEP_SECONDS) || 20, clock = () => Date.now()} = {}) {
+  const started = new Map();
+  return {
+    exampleBill: demoTrackingSource.exampleBill,
+    watchBills: demoWatchBills,
+    async searchByBill(bill, options) {
+      const scenario = scenarios[bill];
+      if (!scenario) return demoTrackingSource.searchByBill(bill, options);
+      const now = clock();
+      if (!started.has(bill)) started.set(bill, now);
+      const t0 = started.get(bill);
+      const step = Math.min(scenario[1], Math.floor((now - t0) / (stepSeconds * 1000)));
+      const order = scenario[0](step, t0, now);
+      // 旧版查询页仍按里程碑和进港 / 离港显示
+      order.milestones = [];
+      for (const box of order.containers) {
+        box.gateIn = box.events.find(e => e.code === 'GATE_IN')?.at || '';
+        box.departure = order.atd && box.events.some(e => e.code === 'LOADED') ? order.atd : '';
+      }
+      return {orders: [order], morePages: false};
+    },
+  };
+}

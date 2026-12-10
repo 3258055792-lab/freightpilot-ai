@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {mkdtempSync, rmSync, statSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import test from 'node:test';
+import {checkWatch, exceptionReports, newWatch, readWatchStore, snapshotOf} from './shipment-watch.mjs';
+import {shipmentDemoSource} from './shipment-demo-source.mjs';
+import {startWorkbench} from './workbench.mjs';
+
+const H = 3600 * 1000;
+const now = Date.parse('2026-12-10T08:00:00Z');
+const iso = t => new Date(t).toISOString();
+const box = (number, ...codes) => ({number, type: '40HQ', events: codes.map(code => ({code, at: iso(now - H), place: '港口'}))});
+const order = extra => ({bill: 'TESTBILL01', vessel: '甲船', voyage: 'V1', loadingPort: '宁波', dischargePort: '鹿特丹',
+  etd: iso(now + 48 * H), eta: iso(now + 30 * 24 * H), containers: [box('BOX0000001', 'EMPTY_PICKUP')], ...extra});
+const kinds = list => list.map(r => r.key.split(':')[0]);
+
+test('cutoff: warn inside 24 hours, critical once passed, silent after gate-in', () => {
+  assert.deepEqual(kinds(exceptionReports(null, snapshotOf(order({cutoff: iso(now + 10 * H)})), now)), ['cutoff-near']);
+  const missed = exceptionReports(null, snapshotOf(order({cutoff: iso(now - 2 * H)})), now);
+  assert.equal(missed[0].level, 'critical');
+  assert.match(missed[0].title, /已过截关/);
+  assert.match(missed[0].customerDraft, /TESTBILL01/);
+  assert.deepEqual(exceptionReports(null, snapshotOf(order({cutoff: iso(now + 10 * H), containers: [box('BOX0000001', 'EMPTY_PICKUP', 'GATE_IN')]})), now), []);
+  // 操作员手填的截关时间在数据源没给时生效
+  assert.deepEqual(kinds(exceptionReports(null, snapshotOf(order()), now, {cutoff: iso(now + 3 * H)})), ['cutoff-near']);
+});
+
+test('rolled: vessel departed while a gated-in box was not loaded', () => {
+  const cur = snapshotOf(order({atd: iso(now - H), containers: [box('BOX0000001', 'GATE_IN'), box('BOX0000002', 'GATE_IN', 'LOADED')]}));
+  const list = exceptionReports(snapshotOf(order()), cur, now);
+  const rolled = list.find(r => r.key.startsWith('rolled'));
+  assert.equal(rolled.level, 'critical');
+  assert.match(rolled.detail, /BOX0000001/);
+  assert.doesNotMatch(rolled.detail, /BOX0000002/);
+});
+
+test('vessel change is one critical report that already covers the new dates', () => {
+  const prev = snapshotOf(order());
+  const cur = snapshotOf(order({vessel: '乙船', voyage: 'V2', etd: iso(now + 9 * 24 * H), eta: iso(now + 40 * 24 * H)}));
+  const list = exceptionReports(prev, cur, now);
+  assert.deepEqual(kinds(list), ['vessel-change']);
+  assert.match(list[0].title, /甲船 \/ V1 → 乙船 \/ V2/);
+});
+
+test('schedule, cutoff, container, port and transshipment changes', () => {
+  const prev = snapshotOf(order({cutoff: iso(now + 72 * H), transshipments: [{port: '新加坡'}]}));
+  const cur = snapshotOf(order({cutoff: iso(now + 48 * H), eta: iso(now + 34 * 24 * H), dischargePort: '安特卫普',
+    transshipments: [{port: '巴生'}], containers: [box('BOX0000009', 'EMPTY_PICKUP')]}));
+  const list = exceptionReports(prev, cur, now);
+  assert.deepEqual(kinds(list).sort(), ['boxes', 'cutoff-change', 'eta', 'pod', 'ts']);
+  assert.equal(list.find(r => r.key.startsWith('cutoff-change')).level, 'critical', 'an earlier cutoff is critical');
+  assert.equal(list.find(r => r.key.startsWith('eta')).level, 'critical', '4 days late is critical');
+  assert.match(list.find(r => r.key.startsWith('boxes')).detail, /不再出现：BOX0000001。新增：BOX0000009/);
+  // 小于 12 小时的船期抖动不报
+  assert.deepEqual(exceptionReports(prev, snapshotOf(order({cutoff: iso(now + 72 * H), transshipments: [{port: '新加坡'}], eta: iso(now + 30 * 24 * H + 3 * H)})), now), []);
+});
+
+test('holds, transshipment dwell, free time and empty return', () => {
+  const hold = exceptionReports(null, snapshotOf(order({holds: [{type: '海关查验', at: iso(now)}, {type: '船司扣货', at: iso(now), cleared: true}]})), now);
+  assert.deepEqual(hold.map(r => r.title), ['TESTBILL01 海关查验']);
+  const stuck = exceptionReports(null, snapshotOf(order({transshipments: [{port: '新加坡', ata: iso(now - 6 * 24 * H)}]})), now);
+  assert.deepEqual(kinds(stuck), ['ts-stuck']);
+  const arrived = [box('BOX0000001', 'GATE_IN', 'LOADED', 'DEPARTED', 'ARRIVED', 'DISCHARGED')];
+  assert.equal(exceptionReports(null, snapshotOf(order({containers: arrived, lastFreeDay: iso(now + 30 * H)})), now)[0].level, 'warn');
+  assert.equal(exceptionReports(null, snapshotOf(order({containers: arrived, lastFreeDay: iso(now - H)})), now)[0].level, 'critical');
+  assert.deepEqual(exceptionReports(null, snapshotOf(order({containers: arrived, lastFreeDay: iso(now + 5 * 24 * H)})), now), []);
+  const picked = [box('BOX0000001', 'ARRIVED', 'PICKED_UP')];
+  assert.deepEqual(kinds(exceptionReports(null, snapshotOf(order({containers: picked, emptyReturnBy: iso(now + 10 * H)})), now)), ['return']);
+});
+
+test('checkWatch reports each milestone once, keeps alerts deduplicated and closes when boxes are returned', async () => {
+  let clock = now;
+  const source = shipmentDemoSource({stepSeconds: 20, clock: () => clock});
+  const store = {watches: [], reports: []};
+  const watch = newWatch({bill: 'demo-watch-001'}, clock);
+  store.watches.push(watch);
+  for (let i = 0; i < 16; i++) { await checkWatch(store, watch, source, clock); clock += 20000; }
+  const titles = store.reports.map(r => r.title.replace('DEMO-WATCH-001 ', ''));
+  assert.deepEqual(titles.filter(t => !/推迟|免费/.test(t)), ['开始监控', '进港', '海关放行', '装船', '开船', '中转到港', '中转开船',
+    '到港', '卸货', '可提箱', '提货', '还空箱', '全部完成']);
+  assert.equal(titles.filter(t => /免费用箱期/.test(t)).length, 1);
+  assert.equal(titles.filter(t => /预计到港推迟/.test(t)).length, 1);
+  assert.equal(watch.status, 'done');
+  assert.match(store.reports.find(r => r.title.endsWith('开船')).customerDraft, /已开船/);
+});
+
+test('rolled and swapped demo bills raise their exceptions once each', async () => {
+  for (const [bill, expected] of [['DEMO-WATCH-002', ['cutoff-near', 'rolled', 'cutoff-change', 'vessel-change']], ['DEMO-WATCH-003', ['boxes', 'hold']]]) {
+    let clock = now;
+    const source = shipmentDemoSource({stepSeconds: 20, clock: () => clock});
+    const store = {watches: [], reports: []};
+    const watch = newWatch({bill}, clock);
+    store.watches.push(watch);
+    for (let i = 0; i < 10; i++) { await checkWatch(store, watch, source, clock); clock += 20000; }
+    assert.deepEqual(store.reports.filter(r => r.kind === 'exception').map(r => r.key.split(':')[0]), expected, bill);
+  }
+});
+
+test('source failures and a vanished bill are reported, not thrown', async () => {
+  const store = {watches: [], reports: []};
+  const watch = newWatch({bill: 'TESTBILL01'}, now);
+  store.watches.push(watch);
+  const broken = {async searchByBill() { throw Error('down'); }};
+  for (let i = 0; i < 4; i++) await checkWatch(store, watch, broken, now + i);
+  assert.deepEqual(store.reports.map(r => r.key.split(':')[0]), ['source-fail']);
+  await checkWatch(store, watch, {async searchByBill() { return {orders: [], morePages: false}; }}, now + 10);
+  assert.equal(store.reports.at(-1).key.split(':')[0], 'missing');
+  assert.throws(() => newWatch({bill: 'x'}), /完整提单号/);
+  assert.throws(() => newWatch({bill: 'TESTBILL01', cutoff: 'not a date'}), /截关时间/);
+});
+
+async function start(t, options = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-watch-'));
+  const watchFile = join(dir, 'shipment-watch.json');
+  const server = startWorkbench({port: 0, watchFile, watchSeconds: 0, ...options});
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); rmSync(dir, {recursive: true, force: true}); }));
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const post = (path, body) => fetch(origin + path, {method: 'POST', headers: {origin, 'content-type': 'application/json'}, body: JSON.stringify(body || {})});
+  return {watchFile, origin, post, get: path => fetch(origin + path)};
+}
+
+test('watch routes start, check, read and stop a watch, and keep the file private', async t => {
+  let clock = now;
+  const w = await start(t, {trackingSource: shipmentDemoSource({stepSeconds: 20, clock: () => clock})});
+  const page = await (await w.get('/tracking.html')).text();
+  assert.match(page, /<meta name="shipment-watch" content="enabled">/);
+  assert.match(page, /data-watch-bills="DEMO-WATCH-001 DEMO-WATCH-002 DEMO-WATCH-003"/);
+  const created = await w.post('/watches', {bill: 'DEMO-WATCH-002', customer: '客户甲', cutoff: ''});
+  assert.equal(created.status, 201);
+  const view = await created.json();
+  assert.equal(view.watches[0].customer, '客户甲');
+  assert.deepEqual(view.reports.map(r => r.key.split(':')[0]).sort(), ['cutoff-near', 'start']);
+  assert.equal((await w.post('/watches', {bill: 'DEMO-WATCH-002'})).status, 400, 'no second active watch for the same bill');
+  clock += 25000;
+  const checked = await (await w.post('/watches/check')).json();
+  assert.equal(checked.reports[0].title, 'DEMO-WATCH-002 进港');
+  assert.equal(checked.unread, 3);
+  const read = await (await w.post('/reports/read', {ids: [checked.reports[0].id]})).json();
+  assert.equal(read.unread, 2);
+  assert.equal((await (await w.post('/reports/read', {all: true})).json()).unread, 0);
+  const stopped = await (await w.post('/watches/' + view.watches[0].id + '/stop')).json();
+  assert.equal(stopped.watches[0].status, 'stopped');
+  assert.equal(readWatchStore(w.watchFile).watches[0].status, 'stopped');
+  if (process.platform !== 'win32') assert.equal(statSync(w.watchFile).mode & 0o777, 0o600);
+});
+
+test('without a tracking source monitoring cannot start; without a watch file the routes are closed', async t => {
+  const w = await start(t);
+  assert.equal((await w.post('/watches', {bill: 'TESTBILL01'})).status, 503);
+  assert.equal((await (await w.get('/watches')).json()).enabled, false);
+  const closed = startWorkbench({port: 0});
+  t.after(() => new Promise(resolve => closed.close(resolve)));
+  await once(closed, 'listening');
+  assert.equal((await fetch('http://127.0.0.1:' + closed.address().port + '/watches')).status, 404);
+});

@@ -1,0 +1,355 @@
+// 货箱监控：操作员确认货箱已发出后开始监控，后台定时查数据源。
+// 每次查到的结果整理成「快照」，和上一次比：新到的节点写一条汇报，突发情况按规则预警，
+// 每条预警带操作员建议和一份给客户的说明草稿（只给人看，不自动发出）。
+// 监控记录存在本机 JSON 文件，默认 ~/FreightPilot-private/workbench/shipment-watch.json。
+import {randomUUID} from 'node:crypto';
+import {mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {dirname, join} from 'node:path';
+
+export const defaultWatchFile = join(homedir(), 'FreightPilot-private', 'workbench', 'shipment-watch.json');
+
+// 节点顺序。数据源的箱动态 code 用这些名字；shipment 级的 atd/ata 也会换算成开船 / 到港。
+export const STAGES = [
+  ['EMPTY_PICKUP', '提空箱'], ['GATE_IN', '进港'], ['CUSTOMS_RELEASE', '海关放行'], ['LOADED', '装船'],
+  ['DEPARTED', '开船'], ['TS_ARRIVED', '中转到港'], ['TS_DEPARTED', '中转开船'], ['ARRIVED', '到港'],
+  ['DISCHARGED', '卸货'], ['AVAILABLE', '可提箱'], ['PICKED_UP', '提货'], ['EMPTY_RETURN', '还空箱'],
+];
+const STAGE_INDEX = Object.fromEntries(STAGES.map(([code], i) => [code, i]));
+export const stageLabel = code => STAGES[STAGE_INDEX[code]]?.[1] || code;
+const HOUR = 3600 * 1000;
+const DAY = 24 * HOUR;
+
+const text = value => typeof value === 'string' || typeof value === 'number' ? String(value).trim().slice(0, 200) : '';
+const time = value => {
+  const s = text(value);
+  if (!s) return '';
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? new Date(t).toISOString() : '';
+};
+const ms = iso => (iso ? Date.parse(iso) : NaN);
+export function fmt(iso) {
+  if (!iso) return '未提供';
+  const d = new Date(iso);
+  const p = n => String(n).padStart(2, '0');
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+const hoursText = h => (Math.abs(h) >= 48 ? Math.round(Math.abs(h) / 24) + ' 天' : Math.round(Math.abs(h)) + ' 小时');
+
+// 数据源返回的一条提单记录 → 快照。字段都可缺，缺的就不参与判断。
+export function snapshotOf(order) {
+  const containers = (Array.isArray(order?.containers) ? order.containers : []).filter(Boolean).map(box => {
+    const events = (Array.isArray(box.events) ? box.events : [])
+      .filter(e => STAGE_INDEX[text(e?.code)] !== undefined)
+      .map(e => ({code: text(e.code), at: time(e.at), place: text(e.place)}));
+    // 旧格式只有 gateIn / departure 文本
+    if (text(box.gateIn) && !events.some(e => e.code === 'GATE_IN')) events.push({code: 'GATE_IN', at: time(box.gateIn), place: ''});
+    if (text(box.departure) && !events.some(e => e.code === 'DEPARTED')) events.push({code: 'DEPARTED', at: time(box.departure), place: ''});
+    return {number: text(box.number).toUpperCase(), type: text(box.type), events};
+  }).filter(box => box.number);
+  const shipment = {
+    bill: text(order?.bill).toUpperCase(), carrier: text(order?.carrier),
+    vessel: text(order?.vessel), voyage: text(order?.voyage),
+    loadingPort: text(order?.loadingPort), dischargePort: text(order?.dischargePort), destination: text(order?.destination),
+    cutoff: time(order?.cutoff), etd: time(order?.etd), atd: time(order?.atd), eta: time(order?.eta), ata: time(order?.ata),
+    lastFreeDay: time(order?.lastFreeDay), emptyReturnBy: time(order?.emptyReturnBy),
+    transshipments: (Array.isArray(order?.transshipments) ? order.transshipments : []).map(t => ({port: text(t?.port), ata: time(t?.ata), atd: time(t?.atd)})).filter(t => t.port),
+    holds: (Array.isArray(order?.holds) ? order.holds : []).map(h => ({type: text(h?.type), at: time(h?.at), note: text(h?.note), cleared: h?.cleared === true})).filter(h => h.type),
+    containers,
+  };
+  // 船级的开船 / 到港时间补到每个箱子上（已装船的箱子才算开船）
+  for (const box of containers) {
+    const has = code => box.events.some(e => e.code === code);
+    if (shipment.atd && has('LOADED') && !has('DEPARTED')) box.events.push({code: 'DEPARTED', at: shipment.atd, place: shipment.loadingPort});
+    if (shipment.ata && has('DEPARTED') && !has('ARRIVED')) box.events.push({code: 'ARRIVED', at: shipment.ata, place: shipment.dischargePort});
+    box.events.sort((a, b) => STAGE_INDEX[a.code] - STAGE_INDEX[b.code]);
+    box.stage = box.events.length ? box.events[box.events.length - 1].code : '';
+  }
+  return shipment;
+}
+
+const has = (box, code) => box.events.some(e => e.code === code);
+// 整票进度按最慢的箱子算
+export function shipmentStage(snap) {
+  if (!snap?.containers.length) return '';
+  let low = Infinity;
+  for (const box of snap.containers) low = Math.min(low, box.stage ? STAGE_INDEX[box.stage] : -1);
+  return low >= 0 ? STAGES[low][0] : '';
+}
+
+// ---------- 汇报文字 ----------
+function report(level, kind, key, title, detail, actions = [], customerDraft = '') {
+  return {level, kind, key, title, detail, actions, customerDraft};
+}
+const boxList = boxes => boxes.map(b => b.number).join('、');
+const shipLine = s => [s.vessel, s.voyage].filter(Boolean).join(' / ') || '船名航次未提供';
+
+// 新到的节点：同一节点、同一次查询到的箱子合成一条
+function milestoneReports(prev, cur) {
+  const out = [];
+  const before = new Map((prev?.containers || []).map(b => [b.number, new Set(b.events.map(e => e.code))]));
+  const fresh = new Map();
+  for (const box of cur.containers) {
+    const seen = before.get(box.number);
+    if (!seen) continue; // 新出现的箱子由改箱规则处理
+    for (const e of box.events) if (!seen.has(e.code)) {
+      if (!fresh.has(e.code)) fresh.set(e.code, []);
+      fresh.get(e.code).push({box, e});
+    }
+  }
+  for (const [code, list] of [...fresh].sort((a, b) => STAGE_INDEX[a[0]] - STAGE_INDEX[b[0]])) {
+    const label = stageLabel(code);
+    const first = list[0].e;
+    const where = first.place ? '，地点 ' + first.place : '';
+    const at = first.at ? '，时间 ' + fmt(first.at) : '';
+    const total = cur.containers.length;
+    const done = cur.containers.filter(b => has(b, code)).length;
+    const progress = total > 1 ? `（${done}/${total} 个箱子已${label}）` : '';
+    let detail = `${boxList(list.map(x => x.box))} 已${label}${where}${at}${progress}。`;
+    if (code === 'DEPARTED') detail += ` 船名航次 ${shipLine(cur)}，预计到港 ${fmt(cur.eta)}。`;
+    if (code === 'ARRIVED') detail += cur.lastFreeDay ? ` 免费用箱期到 ${fmt(cur.lastFreeDay)}。` : ' 请留意目的港免费用箱期。';
+    if (code === 'AVAILABLE') detail += ' 可以安排提货。';
+    const draft = ['DEPARTED', 'ARRIVED', 'AVAILABLE'].includes(code)
+      ? `您好，提单 ${cur.bill} 的货物${code === 'DEPARTED' ? '已开船（' + shipLine(cur) + '），预计 ' + fmt(cur.eta) + ' 到港' : code === 'ARRIVED' ? '已到达 ' + (cur.dischargePort || '目的港') : '已可提箱，请安排提货'}。我们会继续跟进，有变化第一时间通知您。`
+      : '';
+    out.push(report('info', 'milestone', 'stage:' + code + ':' + boxList(list.map(x => x.box)), `${cur.bill} ${label}`, detail, [], draft));
+  }
+  return out;
+}
+
+// 突发情况。prev 可为空（第一次查询）；now 为毫秒时间；watch 里有操作员手填的截关时间
+export function exceptionReports(prev, cur, now, watch = {}) {
+  const out = [];
+  const cutoff = cur.cutoff || watch.cutoff || '';
+  const notIn = cur.containers.filter(b => !has(b, 'GATE_IN') && !has(b, 'LOADED'));
+  // 1. 截关临近 / 已过截关还没进港
+  if (cutoff && notIn.length) {
+    const left = (ms(cutoff) - now) / HOUR;
+    if (left < 0) {
+      out.push(report('critical', 'exception', 'cutoff-missed:' + cutoff, `${cur.bill} 已过截关，${notIn.length} 个箱子还没进港`,
+        `截关时间 ${fmt(cutoff)} 已过 ${hoursText(left)}，${boxList(notIn)} 仍未进港，大概率赶不上本船（${shipLine(cur)}）。`,
+        ['马上联系车队确认箱子位置和预计进港时间', '联系船司或订舱代理申请晚进港（加载），问清费用', '如果确定赶不上，和客户确认改配下一班船，并重新核对费用'],
+        `您好，提单 ${cur.bill} 的货柜未能在截关时间 ${fmt(cutoff)} 前进港，可能赶不上原定船期。我们正在和船公司协调晚进港，若无法加载将为您改配最近一班船，具体方案和费用确认后马上告知您。`));
+    } else if (left <= 24) {
+      out.push(report('warn', 'exception', 'cutoff-near:' + cutoff, `${cur.bill} 距截关 ${hoursText(left)}，还有 ${notIn.length} 个箱子没进港`,
+        `截关时间 ${fmt(cutoff)}，${boxList(notIn)} 还没有进港记录。`,
+        ['联系车队确认箱子在路上，预计几点进港', '确认报关资料已提交，避免卡在放行', '赶不上就尽早和船司沟通加载或改船'],
+        `您好，提单 ${cur.bill} 的截关时间是 ${fmt(cutoff)}，目前货柜尚未进港，我们正在催促车队，请您这边确认装货已完成。`));
+    }
+  }
+  if (prev) {
+    // 2. 截关时间变动
+    if (prev.cutoff && cur.cutoff && prev.cutoff !== cur.cutoff) {
+      const shift = (ms(cur.cutoff) - ms(prev.cutoff)) / HOUR;
+      out.push(report(shift < 0 ? 'critical' : 'info', 'exception', 'cutoff-change:' + cur.cutoff,
+        `${cur.bill} 截关时间${shift < 0 ? '提前' : '推迟'}了 ${hoursText(shift)}`,
+        `截关时间由 ${fmt(prev.cutoff)} 改为 ${fmt(cur.cutoff)}。`,
+        shift < 0 ? ['马上通知车队和报关行按新的截关时间安排', '核对还没进港的箱子能否赶上'] : ['通知车队新的截关时间'],
+        `您好，船公司通知提单 ${cur.bill} 的截关时间调整为 ${fmt(cur.cutoff)}${shift < 0 ? '（提前），请尽快完成装货' : ''}。`));
+    }
+    // 3. 换船 / 换航次（甩柜的典型表现）
+    const vesselChanged = Boolean(prev.vessel && (prev.vessel !== cur.vessel || prev.voyage !== cur.voyage) && (cur.vessel || cur.voyage));
+    if (vesselChanged) {
+      out.push(report('critical', 'exception', 'vessel-change:' + cur.vessel + '/' + cur.voyage, `${cur.bill} 换船：${shipLine(prev)} → ${shipLine(cur)}`,
+        `船名航次由 ${shipLine(prev)} 改为 ${shipLine(cur)}，新的预计开船 ${fmt(cur.etd)}，预计到港 ${fmt(cur.eta)}。常见原因是船司甩柜（舱位超订、超重、放行晚）或船期调整。`,
+        ['向船司确认换船原因（甩柜还是船期调整）', '核对新船的截关时间和到港时间', '评估是否影响客户交期，必要时申请优先配载', '甩柜如果是船司原因，问清是否免收额外费用'],
+        `您好，提单 ${cur.bill} 的货柜被船公司调整到 ${shipLine(cur)}，预计 ${fmt(cur.etd)} 开船、${fmt(cur.eta)} 到港。我们正在向船司确认原因并争取最早船期，给您带来不便深表歉意。`));
+    }
+    // 4. 开船 / 到港时间变动（换船时已在换船汇报里写明，不再单独报）
+    for (const [field, name] of vesselChanged ? [] : [['etd', '开船'], ['eta', '到港']]) {
+      if (prev[field] && cur[field] && prev[field] !== cur[field]) {
+        const shift = (ms(cur[field]) - ms(prev[field])) / HOUR;
+        if (Math.abs(shift) < 12) continue;
+        const late = shift > 0;
+        const level = late && shift >= 72 ? 'critical' : 'warn';
+        out.push(report(level, 'exception', field + ':' + cur[field], `${cur.bill} 预计${name}${late ? '推迟' : '提前'} ${hoursText(shift)}`,
+          `预计${name}时间由 ${fmt(prev[field])} 改为 ${fmt(cur[field])}。`,
+          field === 'etd' && !late ? ['提前开船可能让截关提前，马上核对截关时间和箱子进港情况'] :
+            field === 'eta' ? ['通知客户新的到港时间', '如果影响交期，评估目的港提货、派送安排'] : ['确认新的截关时间', '通知客户新的开船时间'],
+          `您好，船公司更新了提单 ${cur.bill} 的船期：预计${name}时间调整为 ${fmt(cur[field])}${late ? '（较原计划推迟 ' + hoursText(shift) + '）' : ''}。我们会持续跟进。`));
+      }
+    }
+    // 5. 改箱：箱号有增减
+    const before = new Set(prev.containers.map(b => b.number));
+    const after = new Set(cur.containers.map(b => b.number));
+    const gone = [...before].filter(n => !after.has(n));
+    const added = [...after].filter(n => !before.has(n));
+    if (gone.length || added.length) {
+      out.push(report('warn', 'exception', 'boxes:' + [...after].sort().join(','), `${cur.bill} 箱号变了`,
+        `${gone.length ? '不再出现：' + gone.join('、') + '。' : ''}${added.length ? '新增：' + added.join('、') + '。' : ''}可能是客户临时改箱、换箱型，或者提空箱时换了柜子。`,
+        ['和客户、车队确认是否换了箱子或箱型', '箱号变了要同步改舱单、VGM 和报关资料，避免截单后改单产生费用', '箱型变了要核对运价和费用是否变化'],
+        `您好，我们看到提单 ${cur.bill} 的箱号有变动（${[...after].join('、')}），请帮忙确认是否为您这边安排的改箱，我们会同步更新舱单和报关资料。`));
+    }
+    // 6. 改港 / 中转港变动
+    if (prev.dischargePort && cur.dischargePort && prev.dischargePort !== cur.dischargePort) {
+      out.push(report('critical', 'exception', 'pod:' + cur.dischargePort, `${cur.bill} 卸货港变了：${prev.dischargePort} → ${cur.dischargePort}`,
+        `卸货港由 ${prev.dischargePort} 改为 ${cur.dischargePort}。`,
+        ['立即向船司核实是否为改港或数据错误', '改港会影响清关和派送，确认费用由谁承担'],
+        `您好，船公司数据显示提单 ${cur.bill} 的卸货港调整为 ${cur.dischargePort}，我们正在核实，确认后马上通知您。`));
+    }
+    const ts = s => s.transshipments.map(t => t.port).join('→');
+    if (ts(prev) !== ts(cur) && prev.transshipments.length + cur.transshipments.length) {
+      out.push(report('warn', 'exception', 'ts:' + ts(cur), `${cur.bill} 中转安排变了`,
+        `中转港由 ${ts(prev) || '无'} 改为 ${ts(cur) || '无'}。`, ['确认新的中转港和预计到港时间', '告知客户可能的时效变化'],
+        `您好，提单 ${cur.bill} 的中转安排有调整（${ts(cur) || '改为直达'}），我们会持续跟进到港时间。`));
+    }
+  }
+  // 7. 查验 / 扣货（新出现、未解除的）
+  const oldHolds = new Set((prev?.holds || []).filter(h => !h.cleared).map(h => h.type + '|' + h.at));
+  for (const hold of cur.holds.filter(h => !h.cleared && !oldHolds.has(h.type + '|' + h.at))) {
+    out.push(report('critical', 'exception', 'hold:' + hold.type + ':' + hold.at, `${cur.bill} ${hold.type}`,
+      `${fmt(hold.at)} 出现「${hold.type}」${hold.note ? '：' + hold.note : ''}。`,
+      ['联系报关行确认查验或扣货原因、需要补的资料', '告知客户可能延误，提醒查验和堆存费用', '放行前不要安排提货或装船'],
+      `您好，提单 ${cur.bill} 的货物遇到${hold.type}，我们正在配合处理，可能会影响原定时效，处理进展会及时告知您。`));
+  }
+  // 8. 开船了但箱子没装船（甩柜）
+  const departed = cur.atd && ms(cur.atd) <= now;
+  if (departed) {
+    const left = cur.containers.filter(b => has(b, 'GATE_IN') && !has(b, 'LOADED') && !has(b, 'DEPARTED'));
+    if (left.length) {
+      out.push(report('critical', 'exception', 'rolled:' + cur.vessel + '/' + cur.voyage + ':' + boxList(left), `${cur.bill} 可能被甩柜：船已开，${left.length} 个箱子没装船`,
+        `${shipLine(cur)} 已于 ${fmt(cur.atd)} 开船，但 ${boxList(left)} 只有进港记录、没有装船记录。`,
+        ['向船司确认是否甩柜、原因（超订、超重、放行晚、危险品资料）', '要求船司安排最近一班船并给出新船期', '通知客户，确认是否接受新船期'],
+        `您好，提单 ${cur.bill} 的部分货柜（${boxList(left)}）未能装上 ${shipLine(cur)}，我们正在和船公司确认原因并安排最近一班船，新船期确认后马上通知您。`));
+    }
+  }
+  // 9. 中转滞留
+  for (const t of cur.transshipments) {
+    if (t.ata && !t.atd && now - ms(t.ata) > 5 * DAY) {
+      out.push(report('warn', 'exception', 'ts-stuck:' + t.port + ':' + t.ata, `${cur.bill} 在 ${t.port} 中转已停留 ${hoursText((now - ms(t.ata)) / HOUR)}`,
+        `${fmt(t.ata)} 到达中转港 ${t.port}，至今没有二程开船记录。`, ['向船司确认二程船期', '告知客户可能的延误'],
+        `您好，提单 ${cur.bill} 的货物目前在 ${t.port} 中转，我们正在向船司确认二程船期。`));
+    }
+  }
+  // 10. 免费用箱期 / 还空箱期限
+  const notPicked = cur.containers.filter(b => has(b, 'ARRIVED') || has(b, 'DISCHARGED') || has(b, 'AVAILABLE')).filter(b => !has(b, 'PICKED_UP'));
+  if (cur.lastFreeDay && notPicked.length) {
+    const left = (ms(cur.lastFreeDay) - now) / HOUR;
+    if (left <= 48) {
+      const over = left < 0;
+      out.push(report(over ? 'critical' : 'warn', 'exception', 'lfd:' + cur.lastFreeDay + (over ? ':over' : ''),
+        over ? `${cur.bill} 已超免费用箱期，${notPicked.length} 个箱子还没提` : `${cur.bill} 免费用箱期还剩 ${hoursText(left)}`,
+        `免费期到 ${fmt(cur.lastFreeDay)}，${boxList(notPicked)} 还没提货。${over ? '已经开始产生滞箱费 / 堆存费。' : ''}`,
+        ['催收货人或目的港代理尽快提货', '确认清关是否完成', over ? '核算已产生的滞箱 / 堆存费并告知客户' : '需要的话向船司申请延长免费期'],
+        `您好，提单 ${cur.bill} 的货柜免费用箱期到 ${fmt(cur.lastFreeDay)}${over ? '，目前已超期并开始产生滞箱费' : ''}，请尽快安排提货。`));
+    }
+  }
+  const notReturned = cur.containers.filter(b => has(b, 'PICKED_UP') && !has(b, 'EMPTY_RETURN'));
+  if (cur.emptyReturnBy && notReturned.length) {
+    const left = (ms(cur.emptyReturnBy) - now) / HOUR;
+    if (left <= 48) {
+      const over = left < 0;
+      out.push(report(over ? 'critical' : 'warn', 'exception', 'return:' + cur.emptyReturnBy + (over ? ':over' : ''),
+        over ? `${cur.bill} 还空箱已逾期` : `${cur.bill} 还空箱期限还剩 ${hoursText(left)}`,
+        `还箱期限 ${fmt(cur.emptyReturnBy)}，${boxList(notReturned)} 还没还空箱。`,
+        ['提醒收货人拆箱后尽快还空箱', over ? '核算超期用箱费' : '确认还箱堆场'],
+        `您好，提单 ${cur.bill} 的空箱请在 ${fmt(cur.emptyReturnBy)} 前归还，避免产生超期用箱费。`));
+    }
+  }
+  return out;
+}
+
+// ---------- 存储 ----------
+export function readWatchStore(file) {
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    return {watches: Array.isArray(data.watches) ? data.watches : [], reports: Array.isArray(data.reports) ? data.reports : []};
+  } catch (error) {
+    if (error.code === 'ENOENT') return {watches: [], reports: []};
+    throw error;
+  }
+}
+export function writeWatchStore(file, store) {
+  mkdirSync(dirname(file), {recursive: true, mode: 0o700});
+  const temp = file + '.' + randomUUID();
+  store.reports = store.reports.slice(-1000);
+  writeFileSync(temp, JSON.stringify(store), {mode: 0o600});
+  renameSync(temp, file);
+  try { chmodSync(file, 0o600); } catch {}
+}
+
+function addReports(store, watch, list, at) {
+  for (const r of list) {
+    if (watch.alerted.includes(r.key)) continue;
+    watch.alerted.push(r.key);
+    store.reports.push({id: randomUUID(), watchId: watch.id, bill: watch.bill, at, read: false, ...r});
+  }
+  watch.alerted = watch.alerted.slice(-300);
+}
+
+// 查一票：返回新写入的汇报条数。source.searchByBill 的结果按提单号精确匹配。
+export async function checkWatch(store, watch, source, now = Date.now(), {signal} = {}) {
+  const at = new Date(now).toISOString();
+  watch.lastCheckAt = at;
+  const before = store.reports.length;
+  let order;
+  try {
+    const result = await source.searchByBill(watch.bill, {signal: signal || AbortSignal.timeout(20000)});
+    order = (Array.isArray(result?.orders) ? result.orders : []).find(o => text(o?.bill).toUpperCase() === watch.bill);
+  } catch {
+    watch.failures = (watch.failures || 0) + 1;
+    if (watch.failures === 3) addReports(store, watch, [report('warn', 'source', 'source-fail:' + at, `${watch.bill} 连续 3 次查询失败`,
+      '数据源连续 3 次没有返回结果，监控暂时看不到这票的新动态。', ['检查「数据来源」设置和网络', '必要时到船司网站人工核对'])], at);
+    return store.reports.length - before;
+  }
+  watch.failures = 0;
+  if (!order) {
+    addReports(store, watch, [report('warn', 'source', 'missing:' + (watch.missingSince || at), `${watch.bill} 在数据源里查不到了`,
+      '这票之前能查到，现在数据源找不到这个提单号。可能是提单号变更、拆单或数据源问题。', ['向船司或订舱代理核实提单号是否变更'])], at);
+    watch.missingSince ||= at;
+    return store.reports.length - before;
+  }
+  watch.missingSince = undefined;
+  const snap = snapshotOf(order);
+  const prev = watch.snapshot;
+  const list = [];
+  if (!prev) {
+    const stage = shipmentStage(snap);
+    list.push(report('info', 'start', 'start', `${watch.bill} 开始监控`,
+      `当前 ${snap.containers.length} 个箱子，整票进度：${stage ? stageLabel(stage) : '还没有箱动态'}。船名航次 ${shipLine(snap)}，预计开船 ${fmt(snap.etd)}，预计到港 ${fmt(snap.eta)}。之后每到一个节点都会汇报。`));
+  } else {
+    list.push(...milestoneReports(prev, snap));
+  }
+  list.push(...exceptionReports(prev, snap, now, watch));
+  const changed = !prev || JSON.stringify(prev) !== JSON.stringify(snap);
+  if (changed) watch.lastChangeAt = at;
+  // 11. 数据长时间不更新（还没到港时才提醒）
+  const stage = shipmentStage(snap);
+  if (!changed && watch.lastChangeAt && now - ms(watch.lastChangeAt) > 3 * DAY && STAGE_INDEX[stage] < STAGE_INDEX.ARRIVED) {
+    list.push(report('warn', 'exception', 'stale:' + watch.lastChangeAt, `${watch.bill} 已 ${hoursText((now - ms(watch.lastChangeAt)) / HOUR)} 没有新动态`,
+      `最后一次变化在 ${fmt(watch.lastChangeAt)}，当前进度 ${stage ? stageLabel(stage) : '无箱动态'}。`, ['到船司网站人工核对一次', '确认数据源是否还在更新这票']));
+  }
+  watch.snapshot = snap;
+  watch.stage = stage;
+  if (stage === 'EMPTY_RETURN' && watch.status === 'active') {
+    watch.status = 'done';
+    list.push(report('info', 'done', 'done', `${watch.bill} 全部完成`, '所有箱子都已还空箱，监控自动结束。'));
+  }
+  addReports(store, watch, list, at);
+  return store.reports.length - before;
+}
+
+export function newWatch({bill, customer, note, cutoff, by}, now = Date.now()) {
+  const value = text(bill).toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9./-]{3,63}$/.test(value)) throw Error('请输入完整提单号（4 至 64 位字母、数字或 . / -）。');
+  const cut = cutoff ? time(cutoff) : '';
+  if (cutoff && !cut) throw Error('截关时间格式无效');
+  return {id: randomUUID(), bill: value, customer: text(customer).slice(0, 60), note: text(note).slice(0, 200), cutoff: cut,
+    by: text(by), createdAt: new Date(now).toISOString(), status: 'active', alerted: [], failures: 0};
+}
+
+// 给页面的精简视图
+export function publicWatch(watch, reports) {
+  const snap = watch.snapshot;
+  const mine = reports.filter(r => r.watchId === watch.id);
+  return {
+    id: watch.id, bill: watch.bill, customer: watch.customer, note: watch.note, cutoff: snap?.cutoff || watch.cutoff,
+    status: watch.status, createdAt: watch.createdAt, by: watch.by, lastCheckAt: watch.lastCheckAt, lastChangeAt: watch.lastChangeAt,
+    stage: watch.stage || '', stageLabel: watch.stage ? stageLabel(watch.stage) : '',
+    vessel: snap?.vessel || '', voyage: snap?.voyage || '', loadingPort: snap?.loadingPort || '', dischargePort: snap?.dischargePort || '',
+    etd: snap?.etd || '', eta: snap?.eta || '', atd: snap?.atd || '', ata: snap?.ata || '',
+    containers: (snap?.containers || []).map(b => ({number: b.number, type: b.type, stage: b.stage, stageLabel: b.stage ? stageLabel(b.stage) : '',
+      events: b.events.map(e => ({...e, label: stageLabel(e.code)}))})),
+    alerts: mine.filter(r => r.kind === 'exception' && !r.read).length,
+  };
+}

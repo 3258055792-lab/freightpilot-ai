@@ -14,6 +14,7 @@ import {caseIntake} from './case-intake.mjs';
 import {rateStore} from './rate-store-client.mjs';
 import {runRateInquiry,rateQuoteReceipt} from './rate-inquiry.mjs';
 import {defaultOperatorsFile,readOperators,verifyOperator} from './operators.mjs';
+import {checkWatch,defaultWatchFile,newWatch,publicWatch,readWatchStore,writeWatchStore} from './shipment-watch.mjs';
 
 const systemPython=process.platform==='win32'?'python':'python3';
 const draftPython=process.env.FREIGHT_PYTHON || (existsSync(projectPython)?projectPython:systemPython);
@@ -21,6 +22,7 @@ const inquiryRetryMessage='本次未试算。请检查模型连接和工具调�
 const files=new Map(Object.entries({'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','core.js':'text/javascript','inquiry-panel.js':'text/javascript','demo-rates.json':'application/json'}));
 files.set('tracking.html', 'text/html');
 files.set('tracking.js', 'text/javascript');
+files.set('tracking-watch.js', 'text/javascript');
 files.set('fx.html', 'text/html');
 files.set('fx.js', 'text/javascript');
 files.set('rates.html', 'text/html');
@@ -117,7 +119,77 @@ async function payload(req,origin,limit=40000) {
   for await (const chunk of req) {size+=chunk.length;if(size>limit)throw Error('请求过长');chunks.push(chunk);}
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,rateDb,auth}) {
+// 货箱监控：读改写都排队，后台轮询和页面操作不会互相覆盖
+function createWatcher(file,getSource){
+  let chain=Promise.resolve();
+  const run=fn=>{const next=chain.then(()=>fn(readWatchStore(file)));chain=next.catch(()=>{});return next;};
+  return {
+    file,run,
+    async checkAll(){
+      const source=getSource();
+      if(!source)return 0;
+      return run(async store=>{
+        let added=0;
+        for(const watch of store.watches.filter(w=>w.status==='active'))added+=await checkWatch(store,watch,source);
+        writeWatchStore(file,store);
+        return added;
+      });
+    },
+  };
+}
+function watchView(store){
+  const reports=store.reports.slice(-200).reverse();
+  return {watches:store.watches.slice().reverse().map(w=>publicWatch(w,store.reports)),reports,
+    unread:store.reports.filter(r=>!r.read).length,alerts:store.reports.filter(r=>!r.read&&r.kind==='exception').length};
+}
+async function handleWatch(req,res,{origin,watcher,getSource,user},json){
+  const path=new URL(req.url,origin).pathname;
+  if(path==='/watches'&&req.method==='GET'){
+    const store=await watcher.run(async s=>s);
+    return json(200,{enabled:Boolean(getSource()),...watchView(store)});
+  }
+  if(req.method!=='POST')return json(405,{error:'请求无效'});
+  const input=await payload(req,origin);
+  if(path==='/watches'){
+    const source=getSource();
+    if(!source)return json(503,{error:'箱货跟踪尚未接入数据来源，不能开始监控。'});
+    const store=await watcher.run(async store=>{
+      const watch=newWatch({...input,by:user||''});
+      if(store.watches.some(w=>w.bill===watch.bill&&w.status==='active'))throw Error('这票已经在监控中');
+      store.watches.push(watch);
+      await checkWatch(store,watch,source);
+      writeWatchStore(watcher.file,store);
+      return store;
+    });
+    return json(201,watchView(store));
+  }
+  if(path==='/watches/check'){
+    await watcher.checkAll();
+    return json(200,watchView(await watcher.run(async s=>s)));
+  }
+  const stop=/^\/watches\/([0-9a-f-]{36})\/stop$/.exec(path);
+  if(stop){
+    const store=await watcher.run(async store=>{
+      const watch=store.watches.find(w=>w.id===stop[1]);
+      if(!watch)throw Error('没有这条监控');
+      if(watch.status==='active')watch.status='stopped';
+      writeWatchStore(watcher.file,store);
+      return store;
+    });
+    return json(200,watchView(store));
+  }
+  if(path==='/reports/read'){
+    const ids=Array.isArray(input.ids)?new Set(input.ids):null;
+    const store=await watcher.run(async store=>{
+      for(const r of store.reports)if(input.all===true||ids?.has(r.id))r.read=true;
+      writeWatchStore(watcher.file,store);
+      return store;
+    });
+    return json(200,watchView(store));
+  }
+  return json(404,{error:'不存在'});
+}
+async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,rateDb,auth,watcher}) {
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
@@ -144,6 +216,10 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     // only by the tracking routes, so a damaged settings file cannot take down other pages.
     const currentTracking=()=>fixedSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
     const editableTracking=!fixedSource && Boolean(trackingFile);
+    if(path==='/watches'||path.startsWith('/watches/')||path==='/reports/read'){
+      if(!watcher)return json(404,{error:'本次启动未开放货箱监控'});
+      return await handleWatch(req,res,{origin,watcher,getSource:currentTracking,user},json);
+    }
     if(path==='/tracking-settings' || path==='/tracking-probe'){
       if(!editableTracking)return json(404,{error:'本次启动未开放数据来源设置'});
       if(path==='/tracking-settings' && req.method==='GET')return json(200,publicTracking(readTracking(trackingFile)));
@@ -243,9 +319,10 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     let body=await readFile(new URL('../../frontend/workbench/dist/'+file,import.meta.url),'utf8');
     const trackingSource=file==='tracking.html' ? currentTracking() : undefined;
     if(trackingSource) {
-      const example=trackingSource===demoTrackingSource ? ' data-demo-bill="'+demoTrackingSource.exampleBill+'"' : '';
+      const example=trackingSource.exampleBill&&(trackingSource===demoTrackingSource||trackingSource.watchBills) ? ' data-demo-bill="'+trackingSource.exampleBill+'"'+(trackingSource.watchBills?' data-watch-bills="'+trackingSource.watchBills.join(' ')+'"':'') : '';
       body=body.replace('</head>','<meta name="container-tracking" content="enabled"'+example+'></head>');
     }
+    if(file==='tracking.html' && watcher)body=body.replace('</head>','<meta name="shipment-watch" content="enabled"></head>');
     if(file==='tracking.html' && editableTracking)body=body.replace('</head>','<meta name="tracking-settings" content="enabled"></head>');
     if(user&&file.endsWith('.html'))body=body.replace('</head>','<meta name="workbench-user" content="'+escapeAttr(user)+'"></head>');
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
@@ -254,14 +331,23 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
 }
 
 // operatorsFile：给了就要求登录（命令行入口都会给）；不给只用于测试。
-export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsFile, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
+// watchFile：给了就开放货箱监控，并每隔 watchSeconds 秒查一遍监控中的提单。
+export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsFile, watchFile, watchSeconds=Number(process.env.FREIGHT_WATCH_MINUTES || 30)*60, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
   if (trackingSource != null && typeof trackingSource.searchByBill !== 'function') {
     throw TypeError('箱货跟踪来源配置无效。');
   }
   const jobs=new Map();
   let origin;
   const auth=operatorsFile?{file:operatorsFile,sessions:new Map(),failures:0,lockedUntil:0,cookie:'fp_session'}:undefined;
-  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,rateDb,auth}));
+  const getSource=()=>trackingSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
+  const watcher=watchFile?createWatcher(watchFile,getSource):undefined;
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,rateDb,auth,watcher}));
+  if(watcher&&watchSeconds>0){
+    const timer=setInterval(()=>watcher.checkAll().catch(()=>{}),watchSeconds*1000);
+    timer.unref();
+    server.once('close',()=>clearInterval(timer));
+  }
+  server.watcher=watcher;
   return server.listen(port,'127.0.0.1',()=>{
     origin='http://127.0.0.1:'+server.address().port;
     // 同一台机器上不同端口的工作台（真实 / 演示）各用各的登录
@@ -271,6 +357,7 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const trackingSource=process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
-  const server=startWorkbench({trackingSource,trackingFile:defaultTrackingFile,operatorsFile:process.env.FREIGHT_OPERATORS||defaultOperatorsFile});
+  const server=startWorkbench({trackingSource,trackingFile:defaultTrackingFile,operatorsFile:process.env.FREIGHT_OPERATORS||defaultOperatorsFile,
+    watchFile:process.env.FREIGHT_WATCH_FILE||defaultWatchFile});
   server.once('listening',()=>console.log('工作台 http://127.0.0.1:'+server.address().port));
 }
