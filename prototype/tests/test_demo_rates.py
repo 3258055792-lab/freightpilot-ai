@@ -26,6 +26,23 @@ class DemoRatesTests(unittest.TestCase):
         self.assertEqual([(c['book'], c['validity_state']) for c in cards], [(3, 'unknown'), (2, 'valid'), (1, 'expired')])
         self.assertFalse((Path(tmp) / 'synthetic.xlsx').exists())
 
+    def test_reset_removes_only_the_store_and_its_sqlite_side_files(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        db = tmp / 'rates.db'
+        demo_rates.main(['--db', str(db)])
+        for name in ('rates.db-wal', 'rates.db-shm', 'rates.db-journal'):
+            (tmp / name).write_bytes(b'')
+        kept = [tmp / 'rates.db.backup', tmp / 'rates.db-notes.txt', tmp / 'workbench-approvals.db']
+        for path in kept:
+            path.write_text('keep', encoding='utf-8')
+        demo_rates.main(['--db', str(db), '--reset'])
+        self.assertTrue(db.exists())
+        for path in kept:
+            self.assertEqual(path.read_text(encoding='utf-8'), 'keep')
+        for name in ('rates.db-journal',):
+            self.assertFalse((tmp / name).exists())
+
     def test_refuses_the_private_store(self):
         with self.assertRaises(SystemExit):
             demo_rates.main(['--db', str(Path('~/FreightPilot-private/workbench/rates.db').expanduser())])

@@ -100,8 +100,9 @@ def main(argv=None):
         if not args.reset:
             print(f'演示运价库已存在：{db}。要重建请加 --reset。')
             return
-        for path in db.parent.glob(db.name + '*'):
-            path.unlink()
+        # Only the store and SQLite's own side files; other files that share the prefix stay.
+        for suffix in ('', '-wal', '-shm', '-journal'):
+            db.with_name(db.name + suffix).unlink(missing_ok=True)
     build(db.parent, db, dt.date.today())
     print(f'演示运价库：{db}')
 
