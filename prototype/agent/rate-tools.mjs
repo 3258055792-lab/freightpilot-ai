@@ -134,7 +134,7 @@ export function rateToolRegistry({approval, rateDb, date: quoteDate} = {}) {
       }
       if (exec.signal.aborted && exec.signal.reason?.name === 'TimeoutError') return JSON.stringify(blocked('等待操作员确认已超时，本次未试算。'));
       const decision = typeof outcome === 'object' && outcome ? outcome.outcome : outcome;
-      if (decision !== 'allowed-once' || exec.signal.aborted) return JSON.stringify(blocked('操作员没有确认，本次未试算。'));
+      if (decision !== 'allowed-once' || exec.signal.aborted) return JSON.stringify(blocked('操作员没有确认。'));
       const chosenKey = typeof outcome === 'object' && outcome.choice ? outcome.choice : cardKey(proposed);
       const card = choices.find(c => cardKey(c) === chosenKey);
       if (!card) return JSON.stringify(blocked('操作员选的运价卡不在候选里，本次未试算。'));

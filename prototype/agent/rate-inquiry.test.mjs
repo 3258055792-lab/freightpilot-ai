@@ -75,7 +75,7 @@ test('a rejected review prices nothing', async t => {
   const stub = model(call('rate_quote', quoteArgs, 'a'));
   const result = await runRateInquiry({date: day, prompt: inquiry, rateDb, approval: approve('denied'), baseUrl, fetchImpl: stub.fetchImpl});
   assert.equal(result.status, 'not_calculated');
-  assert.match(result.reason, /操作员没有确认/);
+  assert.equal(result.reason, '本次未试算。操作员没有确认。');
   assert.equal(result.events.filter(e => e.type === 'tool_result')[0].result.result, undefined);
 });
 
