@@ -1,5 +1,7 @@
 // 首页地球用的地理计算：港口坐标、海上航道、航线和货箱当前位置。不依赖页面，可单独测试。
 // 航道是手工挑的几十个海上节点（马六甲、苏伊士、巴拿马、好望角等），只求航线别穿过大陆，不是精确航海图。
+import {LAND, LAKES} from './world-land.js';
+
 export const D = Math.PI / 180;
 
 // 港口：名称（含常见别名）→ [经度, 纬度]
@@ -52,13 +54,13 @@ const NODES = {
   ENG: [-2, 49.8], NS: [3.5, 53], BAL: [12, 56], CAN: [-17, 28], WAF: [-20, 10], GUI: [2, 3], SAT: [-28, -12], BRS: [-42, -26], PLA: [-54, -36],
   CAPE: [19, -36.5], MOZ: [38, -24], MDG: [52, -15], EAF: [45, -3], ATL: [-40, 40], USE: [-72, 36], FLO: [-79, 26], GOM: [-90, 25],
   CAR: [-75, 15], PAN: [-79.7, 9], PACE: [-95, 10], MEXW: [-108, 18], PERU: [-80, -8], CHL: [-74, -30],
-  MAK: [119, -3], JAV: [110, -7], TIM: [125, -11], TOR: [142, -10.5], COR: [155, -22], AUSE: [152, -36], AUSS: [138, -38], AUSW: [113, -30],
-  TAS: [165, -38], PHL: [125, 10],
+  MAK: [118, -3], JAV: [110, -5], TIM: [125, -11], TOR: [142, -10.5], COR: [155, -22], AUSE: [152, -36], AUSS: [138, -38], AUSW: [113, -30],
+  TAS: [165, -38], PHL: [127.5, 10],
 };
 const EDGES = 'ECS-YEL YEL-KR ECS-KR KR-JP ECS-JP JP-NP1 NP1-NP2 NP2-USW NP2-NWP NWP-USW ECS-TWN TWN-SCS SCS-SG SG-MAL MAL-BOB BOB-SL SL-ARS ARS-HOR ' +
   'ARS-BAM BAM-RED RED-SUEZ SUEZ-MEDE MEDE-MEDC MEDC-MEDW MEDW-GIB GIB-FIN FIN-ENG ENG-NS NS-BAL GIB-CAN CAN-WAF WAF-GUI GUI-SAT WAF-SAT SAT-BRS BRS-PLA ' +
   'GUI-CAPE SAT-CAPE CAPE-MOZ MOZ-MDG MDG-SL MDG-EAF EAF-BAM EAF-ARS FIN-ATL ATL-USE USE-FLO FLO-GOM FLO-CAR GOM-CAR CAR-PAN PAN-PACE PACE-MEXW MEXW-USW ' +
-  'PAN-PERU PERU-CHL CAR-SAT CAN-ATL USE-ENG SG-JAV JAV-TIM SCS-PHL PHL-MAK MAK-TIM TIM-TOR TOR-COR COR-AUSE AUSE-AUSS AUSS-AUSW AUSW-JAV AUSE-TAS ' +
+  'PAN-PERU PERU-CHL CAR-SAT CAN-ATL USE-ENG SG-JAV JAV-TIM PHL-MAK MAK-TIM TIM-TOR TOR-COR COR-AUSE AUSE-AUSS AUSS-AUSW AUSW-JAV AUSE-TAS ' +
   'JAV-AUSW TWN-PHL JP-PHL COR-TAS PHL-TOR';
 const ADJ = {};
 for (const pair of EDGES.split(/\s+/).filter(Boolean)) {
@@ -165,16 +167,20 @@ export function progressOf(watch, route, now = Date.now()) {
   return Math.max(0, Math.min(1, f));
 }
 
-// 粗略大陆（和登录页同一套手调椭圆色块）：[经度, 纬度, 经向半径, 纬向半径]
-const BLOBS = [[-100,47,30,15],[-84,33,12,9],[-118,62,26,9],[-152,63,12,6],[-75,58,12,10],[-92,17,7,5],[-82,9,4,3],
-  [-60,-8,16,16],[-66,-32,8,14],[-72,4,8,6],[-42,73,13,8],
-  [12,49,13,8],[-4,40,5,4],[20,63,9,7],[30,55,14,7],[-2,54,3,4],
-  [18,6,20,13],[2,16,14,8],[26,-14,11,14],[44,10,6,5],[47,-19,3,5],
-  [45,26,10,8],[70,32,10,8],[90,56,44,12],[100,33,24,12],[78,19,7,8],[104,14,6,7],[118,30,8,8],[138,37,3,5],[130,60,20,8],
-  [113,-2,11,3],[138,-5,6,3],[134,-24,16,10],[147,-38,4,3],[172,-42,3,5]];
+// 陆地判断：落在手绘海岸线多边形里、又不在黑海 / 里海里；南纬 68° 以南算南极洲
+const box = poly => { let a = 180, b = -180, c = 90, d = -90; for (const [x, y] of poly) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, y); d = Math.max(d, y); } return [a, b, c, d]; };
+const LAND_BOX = LAND.map(p => [p, box(p)]), LAKE_BOX = LAKES.map(p => [p, box(p)]);
+function inside(poly, lon, lat) {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+const within = (list, lon, lat) => list.some(([p, [a, b, c, d]]) => lon >= a && lon <= b && lat >= c && lat <= d && inside(p, lon, lat));
 export function land(lon, lat) {
-  if (lat < -70) return true;
-  const wob = 1 + .22 * Math.sin(lon * .21 + lat * .13) * Math.cos(lat * .31 - lon * .07);
-  for (const [a, b, ra, rb] of BLOBS) { let dl = lon - a; dl = ((dl + 540) % 360) - 180; if ((dl / ra) ** 2 + ((lat - b) / rb) ** 2 < wob) return true; }
-  return false;
+  if (lat < -68) return true;
+  lon = ((lon + 540) % 360) - 180;
+  return within(LAND_BOX, lon, lat) && !within(LAKE_BOX, lon, lat);
 }

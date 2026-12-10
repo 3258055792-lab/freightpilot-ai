@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findPort, seaRoute, shipmentRoute, pointAt, progressOf, angle, D} from '../dist/globe-geo.js';
+import {findPort, seaRoute, shipmentRoute, pointAt, progressOf, angle, land, D} from '../dist/globe-geo.js';
 
 test('port names are recognised in Chinese, English and with demo suffixes', () => {
   assert.equal(findPort('宁波北仑码头（演示）').name, '宁波');
@@ -52,3 +52,22 @@ test('the box sits at the origin before sailing, at the destination after arriva
   // 没有船期时放在中间，不报错
   assert.equal(progressOf({loadingPort: '上海', dischargePort: '洛杉矶', stage: 'DEPARTED'}, shipmentRoute({loadingPort: '上海', dischargePort: '洛杉矶'}), now), 0.5);
 });
+
+test('the hand-drawn coastline puts well-known places on the right side of the shore', () => {
+  const onLand = {北京: [116, 40], 撒哈拉: [10, 22], 伦敦: [-0.1, 51.5], 东京: [139.7, 35.7], 马达加斯加: [47, -19], 巴西: [-50, -10], 澳洲: [134, -25], 莫斯科: [37.6, 55.7], 南极: [0, -80]};
+  const atSea = {太平洋: [-150, 10], 大西洋: [-30, 30], 印度洋: [75, -10], 地中海: [18, 35], 黑海: [34, 43.5], 里海: [51, 41], 波斯湾: [51, 27], 红海: [38, 21],
+    日本海: [135, 40], 南海: [114, 14], 墨西哥湾: [-90, 25], 哈德逊湾: [-85, 60], 新加坡海峡: [104, 1.15]};
+  for (const [name, [lon, lat]] of Object.entries(onLand)) assert.equal(land(lon, lat), true, name);
+  for (const [name, [lon, lat]] of Object.entries(atSea)) assert.equal(land(lon, lat), false, name);
+});
+
+test('every sea-lane waypoint between ports is at sea (the Panama canal excepted)', () => {
+  for (const [a, b] of [['上海', '鹿特丹'], ['青岛', '桑托斯'], ['宁波', '悉尼'], ['釜山', '洛杉矶'], ['新加坡', '纽约'], ['天津', '德班'], ['高雄', '布里斯班']]) {
+    const route = seaRoute(findPort(a), findPort(b));
+    for (const [lon, lat] of route.slice(1, -1)) {
+      if (Math.abs(lon + 79.7) < .1 && Math.abs(lat - 9) < .1) continue;
+      assert.equal(land(lon, lat), false, `${a} → ${b} waypoint ${lon},${lat}`);
+    }
+  }
+});
+

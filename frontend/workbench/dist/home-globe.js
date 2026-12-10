@@ -8,17 +8,35 @@ const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls)
 const portName = s => String(s || '').replace(/[（(][^）)]*[）)]/g, '').trim();
 const fmtDay = iso => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'}) : '—'; };
 
-// 地球上的陆地点：斐波那契球面均匀取点，只留陆地
-let LAND = null;
-function landPoints() {
-  if (LAND) return LAND;
-  const N = 16000, ga = Math.PI * (3 - Math.sqrt(5)), out = [];
+// 粒子：斐波那契球面均匀取点。陆地点全留，海面只留少量做底纹。
+// 每个点带一个随机相位（浮动、闪烁）和一个入场起点（第一次打开时从四周飞回地球）。
+let DOTS = null;
+function dots() {
+  if (DOTS) return DOTS;
+  const N = 30000, ga = Math.PI * (3 - Math.sqrt(5)), out = [];
   for (let i = 0; i < N; i++) {
     const y = 1 - 2 * (i + .5) / N, r = Math.sqrt(1 - y * y), t = ga * i;
-    const lat = Math.asin(y) / D, lon = Math.atan2(Math.cos(t) * r, Math.sin(t) * r) / D;
-    if (land(lon, lat) && lat > -62) out.push([lon, lat, Math.random()]);
+    const x = Math.cos(t) * r, z = Math.sin(t) * r;
+    const lat = Math.asin(y) / D, lon = Math.atan2(x, z) / D;
+    const isLand = land(lon, lat) && lat > -64;
+    if (!isLand && (i % 13 || lat < -64)) continue;
+    const far = 2.2 + Math.random() * 1.8, a = Math.random() * 7, b = Math.acos(2 * Math.random() - 1);
+    out.push({v: [x, y, z], lon, land: isLand, phase: Math.random() * 7, seed: Math.random(),
+      from: [far * Math.sin(b) * Math.cos(a), far * Math.cos(b), far * Math.sin(b) * Math.sin(a)], delay: Math.random() * .45});
   }
-  return (LAND = out);
+  return (DOTS = out);
+}
+// 绕地球的一圈微尘
+const ORBIT = Array.from({length: 260}, () => ({a: Math.random() * 7, r: 1.12 + Math.random() ** 2 * .45, h: (Math.random() - .5) * .08, speed: .00004 + Math.random() * .00008, s: Math.random()}));
+// 发光贴图：中心亮、边缘透明
+const SPRITES = new Map();
+function sprite(color) {
+  if (SPRITES.has(color)) return SPRITES.get(color);
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.18, hexA(color, .95)); gr.addColorStop(.45, hexA(color, .25)); gr.addColorStop(1, hexA(color, 0));
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+  SPRITES.set(color, c); return c;
 }
 
 // 航线加密：每 1.5° 一个点，画出来是顺滑的大圆弧
@@ -39,10 +57,10 @@ export function describeWatch(watch, now = Date.now()) {
   // 每个加密点在航线上的累计长度，用来把航线分成「已走」和「未走」
   const along = [0];
   for (let i = 1; i < dense.length; i++) along.push(along[i - 1] + angle(dense[i - 1], dense[i]));
-  return {watch, route, progress, dense, along, at: pointAt(route, progress * route.length)};
+  return {watch, route, progress, dense, along, at: pointAt(route, progress * route.length), phase: Math.random()};
 }
 
-const savedView = {lon: 115, lat: 22, vLon: 0, vLat: 0, zoom: 1, fly: null, lastInput: 0, flown: false};
+const savedView = {lon: 115, lat: 22, vLon: 0, vLat: 0, zoom: 1, fly: null, lastInput: 0, flown: false, intro: null};
 
 export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = {}) {
   root.replaceChildren();
@@ -89,10 +107,15 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
   resize();
 
   // 经纬度 → 屏幕坐标；z>0 是朝向我们的一面
-  function project(lon, lat) {
-    const [x, y, z] = vec(lon - view.lon, lat);
-    const t = view.lat * D, y2 = y * Math.cos(t) - z * Math.sin(t), z2 = y * Math.sin(t) + z * Math.cos(t);
+  let cosL = 1, sinL = 0, cosT = 1, sinT = 0;
+  function projectV(vx, vy, vz) {
+    const x = vx * cosL - vz * sinL, z = vz * cosL + vx * sinL;
+    const y2 = vy * cosT - z * sinT, z2 = vy * sinT + z * cosT;
     return [W / 2 + x * R, H / 2 - y2 * R, z2];
+  }
+  function project(lon, lat, r = 1) {
+    const [x, y, z] = vec(lon, lat);
+    return projectV(x * r, y * r, z * r);
   }
 
   function draw(time) {
@@ -101,26 +124,70 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     ctx.clearRect(0, 0, W, H);
     R = Math.min(W, H) * .42 * view.zoom;
     const cx = W / 2, cy = H / 2;
-    // 光晕和球体
-    const halo = ctx.createRadialGradient(cx, cy, R * .9, cx, cy, R * 1.25);
-    halo.addColorStop(0, hexA(c.clay, c.night ? .28 : .16)); halo.addColorStop(1, hexA(c.clay, 0));
-    ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, R * 1.25, 0, 7); ctx.fill();
+    cosL = Math.cos(view.lon * D); sinL = Math.sin(view.lon * D); cosT = Math.cos(view.lat * D); sinT = Math.sin(view.lat * D);
+    const glow = c.night ? 'lighter' : 'source-over', calm = reduceMotion();
+    // 入场：第一次打开时，粒子从四周飞回地球，约 2.2 秒
+    if (!view.intro) view.intro = calm ? -1e9 : time;
+    const k = Math.min(1, (time - view.intro) / 2200);
+    // 外层大气光晕
+    const halo = ctx.createRadialGradient(cx, cy, R * .85, cx, cy, R * 1.45);
+    halo.addColorStop(0, hexA(c.clay, (c.night ? .42 : .2) * k)); halo.addColorStop(.35, hexA(c.clay, (c.night ? .12 : .06) * k)); halo.addColorStop(1, hexA(c.clay, 0));
+    ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, R * 1.45, 0, 7); ctx.fill();
+    orbit(time, false);
     const body = ctx.createRadialGradient(cx - R * .35, cy - R * .4, R * .1, cx, cy, R);
-    body.addColorStop(0, c.night ? '#2a211b' : '#fffdf8'); body.addColorStop(1, c.night ? '#110d0a' : '#ece5d8');
-    ctx.fillStyle = body; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
-    ctx.strokeStyle = hexA(c.clay, c.night ? .45 : .35); ctx.lineWidth = 1; ctx.stroke();
+    body.addColorStop(0, c.night ? '#2a1d15' : '#fffdf8'); body.addColorStop(1, c.night ? '#0d0a08' : '#ebe3d4');
+    ctx.globalAlpha = k; ctx.fillStyle = body; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+    // 边缘的一圈亮边，左上方向迎光
+    const rim = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+    rim.addColorStop(0, hexA(c.night ? '#ffb48a' : c.clay, c.night ? .85 : .55)); rim.addColorStop(.5, hexA(c.clay, .15)); rim.addColorStop(1, hexA(c.clay, c.night ? .5 : .3));
+    ctx.strokeStyle = rim; ctx.lineWidth = 1.4; ctx.globalAlpha = k; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
     // 经纬网
-    ctx.strokeStyle = hexA(c.night ? '#f1ebe0' : c.ink, c.night ? .07 : .07); ctx.lineWidth = .7;
+    ctx.strokeStyle = hexA(c.night ? '#f1ebe0' : c.ink, .06 * k); ctx.lineWidth = .7;
     for (let lon = -180; lon < 180; lon += 30) line(Array.from({length: 61}, (_, i) => [lon, -90 + i * 3]));
     for (let lat = -60; lat <= 60; lat += 30) line(Array.from({length: 121}, (_, i) => [-180 + i * 3, lat]));
-    // 陆地点
-    const dot = Math.max(1.3, R / 130);
-    for (const [lon, lat, n] of landPoints()) {
-      const [x, y, z] = project(lon, lat);
-      if (z <= 0.02) continue;
-      ctx.fillStyle = hexA(c.night ? '#e9b98f' : '#a85a36', (c.night ? .22 : .2) + .62 * z * (0.6 + .4 * n));
-      ctx.fillRect(x - dot / 2, y - dot / 2, dot, dot);
+    // 粒子：轻轻上下浮动、闪烁；一道扫描光沿经度转过去；少数粒子会从陆地上升起、淡出
+    const dot = Math.max(1.2, R / 150), sweep = ((time * .018) % 360) - 180;
+    const landColor = c.night ? '#f0b48a' : '#a5522f', seaColor = c.night ? '#9c8270' : '#8a7a68', hot = c.night ? '#ffe2c8' : '#c6613f';
+    ctx.globalCompositeOperation = glow;
+    ctx.fillStyle = landColor;
+    const hotDots = [], seaDots = [];
+    for (const d of dots()) {
+      let [vx, vy, vz] = d.v;
+      const bob = calm ? 1 : 1 + .011 * Math.sin(time * .0011 + d.phase);
+      let rise = 0;
+      if (d.land && d.seed < .035 && !calm) rise = ((time * .00022 + d.seed * 29) % 1);
+      const r = bob + rise * .09;
+      vx *= r; vy *= r; vz *= r;
+      if (k < 1) {
+        const e = easeOut(Math.max(0, Math.min(1, (k - d.delay) / (1 - d.delay))));
+        vx = d.from[0] + (vx - d.from[0]) * e; vy = d.from[1] + (vy - d.from[1]) * e; vz = d.from[2] + (vz - d.from[2]) * e;
+      }
+      const [x, y, z] = projectV(vx, vy, vz);
+      const inFront = z > .02 || (k < 1 && Math.hypot(x - cx, y - cy) > R);
+      if (!inFront) continue;
+      const depth = Math.max(0, Math.min(1, z));
+      let dl = Math.abs(d.lon - sweep); if (dl > 180) dl = 360 - dl;
+      const lit = dl < 10 ? (1 - dl / 10) : 0;
+      const twinkle = calm ? 1 : .72 + .28 * Math.sin(time * .0028 + d.phase * 5);
+      if (d.land) {
+        let a = .2 + .7 * depth * twinkle;
+        if (rise) a *= (1 - rise);
+        a = Math.min(1, a + lit * .55);
+        const size = dot * (1 + lit * .6);
+        if (lit > .5 || rise > .2) { hotDots.push(x - size / 2, y - size / 2, size, a); continue; }
+        ctx.globalAlpha = a; ctx.fillRect(x - size / 2, y - size / 2, size, size);
+      } else {
+        seaDots.push(x - dot * .4, y - dot * .4, (.1 + .25 * depth) * twinkle + lit * .15);
+      }
     }
+    // 颜色按组设一次，只改透明度：一万多个点每帧逐个换颜色太慢
+    ctx.fillStyle = seaColor;
+    for (let i = 0; i < seaDots.length; i += 3) { ctx.globalAlpha = seaDots[i + 2]; ctx.fillRect(seaDots[i], seaDots[i + 1], dot * .8, dot * .8); }
+    ctx.fillStyle = hot;
+    for (let i = 0; i < hotDots.length; i += 4) { ctx.globalAlpha = hotDots[i + 3]; ctx.fillRect(hotDots[i], hotDots[i + 1], hotDots[i + 2], hotDots[i + 2]); }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    if (k < 1) { orbit(time, true); return; }
     // 航线
     const dash = (time / 60) % 20;
     for (const it of items) {
@@ -130,9 +197,25 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       const done = [], todo = [];
       for (let i = 0; i < it.dense.length; i++) (it.along[i] <= split ? done : todo).push(it.dense[i]);
       if (done.length) todo.unshift(it.at), done.push(it.at);
-      ctx.setLineDash([]); ctx.lineWidth = picked ? 3 : 2; ctx.strokeStyle = hexA(base, .95); line(done);
+      ctx.setLineDash([]);
+      ctx.globalCompositeOperation = glow; ctx.lineWidth = picked ? 9 : 6; ctx.strokeStyle = hexA(base, c.night ? .18 : .1); line(done);
+      ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = picked ? 3 : 2; ctx.strokeStyle = hexA(base, .95); line(done);
       ctx.setLineDash([5, 5]); ctx.lineDashOffset = -dash; ctx.lineWidth = picked ? 2 : 1.4; ctx.strokeStyle = hexA(base, picked ? .85 : .55); line(todo);
       ctx.setLineDash([]);
+      // 光点从起运港沿已走航段流向货箱
+      if (!calm && it.progress > 0) {
+        const img = sprite(alert ? c.red : (c.night ? '#ff9a66' : c.clay));
+        ctx.globalCompositeOperation = glow;
+        for (let n = 0; n < 3; n++) {
+          const f = ((time * .00018 + n / 3 + it.phase) % 1);
+          const [lon, lat] = pointAt(it.route, f * split);
+          const [x, y, z] = project(lon, lat);
+          if (z <= 0) continue;
+          const s2 = 14 + 6 * Math.sin(f * Math.PI);
+          ctx.globalAlpha = Math.sin(f * Math.PI); ctx.drawImage(img, x - s2 / 2, y - s2 / 2, s2, s2);
+        }
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+      }
       // 港口
       it.route.stops.forEach((p, i) => {
         const [x, y, z] = project(p.lon, p.lat);
@@ -151,6 +234,14 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       it.screen = z > 0 ? [x, y] : null;
       if (z <= 0) continue;
       const base = it.watch.alerts > 0 ? c.red : c.clay, picked = it === selected || it === hover;
+      // 从海面竖起的一道光柱
+      const [tx, ty] = project(it.at[0], it.at[1], picked ? 1.2 : 1.13);
+      const beam = ctx.createLinearGradient(x, y, tx, ty);
+      beam.addColorStop(0, hexA(base, .9)); beam.addColorStop(1, hexA(base, 0));
+      ctx.globalCompositeOperation = glow; ctx.strokeStyle = beam; ctx.lineWidth = picked ? 3 : 2;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
+      const g = picked ? 46 : 34; ctx.drawImage(sprite(base), x - g / 2, y - g / 2, g, g);
+      ctx.globalCompositeOperation = 'source-over';
       ctx.strokeStyle = hexA(base, .6 * (1 - pulse)); ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(x, y, 6 + pulse * 16, 0, 7); ctx.stroke();
       ctx.fillStyle = base; ctx.beginPath(); ctx.arc(x, y, picked ? 7 : 5.5, 0, 7); ctx.fill();
@@ -161,6 +252,25 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       if (Math.abs(ly - y - 4) > 1) { ctx.strokeStyle = hexA(base, .5); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x + 5, y); ctx.lineTo(x + 9, ly - 4); ctx.stroke(); }
       label(it.watch.bill, x + 10, ly, hexA(c.night ? '#fff6ec' : c.ink, .95 * Math.min(1, z * 3)), 12, true);
     }
+    orbit(time, true);
+  }
+  // 微尘：背面的一半先画（被地球挡住的不画），正面的一半最后画
+  function orbit(time, front) {
+    const c = colors, cx = W / 2, cy = H / 2, img = sprite(c.night ? '#ffb48a' : c.clay);
+    ctx.globalCompositeOperation = c.night ? 'lighter' : 'source-over';
+    for (const o of ORBIT) {
+      const a = o.a + (reduceMotion() ? 0 : time * o.speed);
+      // 轨道面倾斜 20°
+      const ox = Math.cos(a) * o.r, oz = Math.sin(a) * o.r, oy = o.h + oz * .34;
+      const z = oz * .94;
+      const x = cx + ox * R, y = cy - oy * R;
+      if ((z > 0) !== front) continue;
+      if (!front && Math.hypot(x - cx, y - cy) < R) continue;
+      const s2 = 3 + o.s * 5;
+      ctx.globalAlpha = (c.night ? .35 : .25) * (.4 + .6 * o.s) * (.6 + .4 * Math.sin(time * .002 + o.a * 9));
+      ctx.drawImage(img, x - s2 / 2, y - s2 / 2, s2, s2);
+    }
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   }
   function line(pts) {
     let open = false;
@@ -328,6 +438,8 @@ async function loadWatches() {
   if (!response.ok) return null;
   return response.json();
 }
+
+const easeOut = t => 1 - Math.pow(1 - t, 3);
 
 function hexA(color, a) {
   const m = /^#([0-9a-f]{6})$/i.exec(color);

@@ -25,6 +25,7 @@ files.set('tracking.js', 'text/javascript');
 files.set('tracking-watch.js', 'text/javascript');
 files.set('home-globe.js', 'text/javascript');
 files.set('globe-geo.js', 'text/javascript');
+files.set('world-land.js', 'text/javascript');
 files.set('fx.html', 'text/html');
 files.set('fx.js', 'text/javascript');
 files.set('rates.html', 'text/html');
