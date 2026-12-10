@@ -81,7 +81,8 @@ class RateModelTests(unittest.TestCase):
     def test_volume_bands_minimum_and_currencies_kept_apart(self):
         r = self.calc('L3-SEA-LCL-BR', destination_country='巴西', category='普货', weight_kg='400', volume_m3='3')
         self.assertEqual(r['totals'], {'CNY': '35.00', 'USD': '360.00'})
-        self.assertIn('报价表没有写明有效期，请人工确认仍然有效', r['warnings'])
+        self.assertIn('报价表没有写明有效期，合计不算完成报价，请人工确认仍然有效', r['warnings'])
+        self.assertFalse(r['complete'])  # 没写有效期：只能算部分合计
         r = self.calc('L3-SEA-LCL-BR', destination_country='巴西', category='普货', weight_kg='400', volume_m3='1.5')
         self.assertEqual(self.amounts(r)['freight'], '240.00')
         self.assertEqual(self.codes(self.calc('L3-SEA-LCL-BR', destination_country='巴西', category='普货',
@@ -385,3 +386,16 @@ class RateBookValidationTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ValidityStateTests(unittest.TestCase):
+    def test_states_on_the_quote_day(self):
+        import datetime as dt
+        from rate_model import validity_state
+        day = dt.date(2026, 12, 10)
+        self.assertEqual(validity_state({}, day), 'unknown')
+        self.assertEqual(validity_state(None, day), 'unknown')
+        self.assertEqual(validity_state({'until': '2026-12-09'}, day), 'expired')
+        self.assertEqual(validity_state({'until': '2026-12-10'}, day), 'valid')
+        self.assertEqual(validity_state({'from': '2026-12-11'}, day), 'not_yet')
+        self.assertEqual(validity_state({'from': '2026-12-01', 'until': '2026-12-31'}, day), 'valid')
