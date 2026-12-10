@@ -12,6 +12,7 @@ import {storePython} from './rate-store-client.mjs';
 import {addOperator, readOperators} from './operators.mjs';
 import {demoDirectory, demoEnvironment} from './demo-env.mjs';
 import {shipmentDemoSource} from './shipment-demo-source.mjs';
+import {readWatchStore} from './shipment-watch.mjs';
 
 const directory = demoDirectory();
 const {rateDb, trackingFile, operatorsFile, keyFile} = demoEnvironment(directory);
@@ -28,7 +29,12 @@ const {startWorkbench} = await import('./workbench.mjs');
 // 箱货跟踪用合成的「会动」的提单（DEMO-WATCH-001…003），监控每 10 秒查一次；--reset 也清空监控记录
 const watchFile = join(directory, 'shipment-watch.json');
 if (process.argv.includes('--reset')) rmSync(watchFile, {force: true});
-const server = startWorkbench({rateDb, trackingFile, operatorsFile, trackingSource: shipmentDemoSource(), watchFile,
+const startTimes = {};
+for (const watch of readWatchStore(watchFile).watches) {
+  const created = Date.parse(watch.createdAt);
+  if (watch.status === 'active' && !(watch.bill in startTimes)) startTimes[watch.bill] = created;
+}
+const server = startWorkbench({rateDb, trackingFile, operatorsFile, trackingSource: shipmentDemoSource({startTimes}), watchFile,
   watchSeconds: Number(process.env.FREIGHT_DEMO_WATCH_SECONDS) || 10});
 server.once('listening', () => {
   console.log('演示工作台（合成运价） http://127.0.0.1:' + server.address().port);

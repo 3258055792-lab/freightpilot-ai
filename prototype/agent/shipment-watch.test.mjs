@@ -201,3 +201,13 @@ test('a box with no events at all still gets one stale-data reminder after 3 day
   assert.match(store.reports.find(r => r.key.startsWith('stale')).detail, /无箱动态/);
 });
 
+test('a restarted demo source resumes from the watch start instead of replaying the scenario', async () => {
+  const startedAt = now;
+  const later = now + 5 * 20000;
+  const fresh = shipmentDemoSource({stepSeconds: 20, clock: () => later});
+  const resumed = shipmentDemoSource({stepSeconds: 20, clock: () => later, startTimes: {'DEMO-WATCH-002': startedAt, 'NOT-A-DEMO': startedAt}});
+  const voyage = async source => (await source.searchByBill('DEMO-WATCH-002')).orders[0].voyage;
+  assert.equal(await voyage(fresh), 'E117', 'a fresh source starts at step 0');
+  assert.equal(await voyage(resumed), 'E118', 'a resumed source is already past the vessel change');
+});
+

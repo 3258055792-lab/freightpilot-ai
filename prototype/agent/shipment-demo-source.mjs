@@ -65,8 +65,9 @@ function swapped(step, t0, now) {
 const scenarios = {'DEMO-WATCH-001': [normal, 11], 'DEMO-WATCH-002': [rolled, 5], 'DEMO-WATCH-003': [swapped, 6]};
 export const demoWatchBills = Object.keys(scenarios);
 
-export function shipmentDemoSource({stepSeconds = Number(process.env.FREIGHT_DEMO_STEP_SECONDS) || 20, clock = () => Date.now()} = {}) {
-  const started = new Map();
+// startTimes：演示服务重启时，按已有监控的创建时间接着推进，不从头再演一遍（否则会「换回」旧船名）
+export function shipmentDemoSource({stepSeconds = Number(process.env.FREIGHT_DEMO_STEP_SECONDS) || 20, clock = () => Date.now(), startTimes = {}} = {}) {
+  const started = new Map(Object.entries(startTimes).filter(([bill, t]) => scenarios[bill] && Number.isFinite(t)));
   return {
     exampleBill: demoTrackingSource.exampleBill,
     watchBills: demoWatchBills,
