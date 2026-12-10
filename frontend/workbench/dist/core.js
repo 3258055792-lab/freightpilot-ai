@@ -142,7 +142,7 @@ export function compare(f,rules){return CHANNELS.map(channel=>{
  if(f.category==='危险品')return{channel,status:'不支持',reason:'当前工作台未配置危险品承运能力'};
  const gaps=missing(f);if(gaps.length)return{channel,status:'需人工询价',reason:'待补充 / 待核验：'+gaps.map(k=>FIELDS[k]).join('、')};
  const candidates=rules.filter(r=>r.channel===channel&&['country','category','delivery','customs','tax'].every(k=>r[k]===f[k])&&+f.weight<=r.maxWeight&&+f.volume<=r.maxVolume&&r.transitDays<=+f.days);
- if(!candidates.length)return{channel,status:'需人工询价',reason:'无完全匹配的已核验规则；不推断渠道不承运'};
+ if(!candidates.length)return{channel,status:'需人工询价',reason:'暂无匹配的运价规则'};
  const r=candidates.find(r=>r.verified&&r.pending.length===0);
  if(!r)return{channel,status:'需人工询价',reason:'来源待核验或存在待确认项',rule:candidates[0]};
  const quantity=r.basis==='kg'?Math.max(+f.weight,+f.volume*(r.volumetricFactor||0)):r.basis==='m3'?+f.volume:1;

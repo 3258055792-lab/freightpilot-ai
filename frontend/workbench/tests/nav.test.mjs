@@ -25,10 +25,10 @@ test('standalone pages link back to home views by hash', () => {
   assert.deepEqual(groups(html).filter(g=>g.open).map(g=>g.name),['运价管理']);
 });
 
-test('planned items are placeholders without a link', () => {
-  const soon=[...navHTML({view:'overview'}).matchAll(/<a class="soon"[^>]*>/g)].map(m=>m[0]);
-  assert.equal(soon.length,4);
-  for (const tag of soon) assert.doesNotMatch(tag,/href=/);
+test('the sidebar lists only pages that work, no placeholders', () => {
+  const html=navHTML({view:'overview'});
+  assert.doesNotMatch(html,/class="soon"|规划中/);
+  assert.deepEqual(groups(html).map(g=>g.name),['询价报价','运价管理','订单物流']);
 });
 
 test('every page loads the shared sidebar before its own script', () => {
