@@ -472,3 +472,31 @@ a.stat:hover .stat-label span{color:var(--clay);transform:translateX(3px)}
 .signed-in span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
 .signed-in button{padding:4px 10px;font-size:12px}
 #reviewer[readonly]{background:var(--well);cursor:default}
+/* 货箱监控与汇报 */
+.watch-list{display:grid;gap:14px;margin-top:14px}
+.watch-card{border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;background:var(--surface)}
+.watch-card.has-alerts{border-left:4px solid var(--amber)}
+.watch-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.watch-head h3{margin:0;font-size:16px}
+.watch-head small{color:var(--muted);font-weight:400}
+.watch-steps{display:flex;flex-wrap:wrap;gap:4px;list-style:none;padding:0;margin:12px 0}
+.watch-steps li{font-size:12px;padding:3px 8px;border:1px solid var(--line-soft);border-radius:999px;color:var(--faint)}
+.watch-steps li.done{color:var(--text);background:var(--well)}
+.watch-steps li.now{color:#fff;background:var(--clay);border-color:transparent;font-weight:600}
+.watch-boxes{width:100%;font-size:13px;margin-bottom:10px}
+.report-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.report-bar h2{margin:0;margin-right:auto}
+.report-bar small{font-size:13px;color:var(--muted);font-weight:400}
+.report-list{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:10px}
+.report{border:1px solid var(--line-soft);border-radius:var(--radius);padding:12px 14px;background:var(--surface)}
+.report.unread{box-shadow:inset 3px 0 0 var(--clay)}
+.report.critical{border-color:var(--red)}
+.report-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.report-head time{margin-left:auto;font-size:12px;color:var(--muted)}
+.report p{margin:8px 0 0;line-height:1.7}
+.report-actions{margin:4px 0 0;padding-left:20px;line-height:1.8}
+.report-draft{margin-top:8px;background:var(--well);border-radius:var(--radius);padding:8px 12px}
+.report-draft summary{cursor:pointer;font-size:13px;color:var(--muted)}
+.badge.danger{color:var(--red);background:var(--red-wash)}
+button.link{background:none;border:0;padding:4px 0;color:var(--muted);text-decoration:underline;cursor:pointer;box-shadow:none}
+.nav-count{margin-left:auto;min-width:18px;padding:0 6px;border-radius:999px;background:var(--red);color:#fff;font:600 11px/18px var(--mono);text-align:center}

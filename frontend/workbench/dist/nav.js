@@ -21,6 +21,7 @@ const ICONS={
   base:'<path d="M3 2.5h3v11H3zM7.5 2.5h2.5v11H7.5zM11.5 3.5l2 .5-2 9.5-2-.5"/>'
 };
 const KEY='freightpilot-nav-open';
+let watchAlerts=0;   // 货箱监控未读的突发情况，登录后从服务端读
 const icon=k=>'<svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true">'+ICONS[k]+'</svg>';
 const chev='<svg class="nav-chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5"/></svg>';
 const isOn=(it,here)=>it.view?(here.view===it.view||(it.also||[]).includes(here.view)):it.page?here.page===it.page:false;
@@ -30,7 +31,8 @@ function openGroups(){try{return JSON.parse(localStorage.getItem(KEY)||'[]')}cat
 // here: {view:'cases'} 在首页里；{page:'rates'} 在独立页面里
 function link(it,here,cls){
   const on=isOn(it,here),c=[cls,on?'active':'',it.soon?'soon':''].filter(Boolean).join(' '),attr=c?' class="'+c+'"':'';
-  const label=(it.icon?icon(it.icon):'')+'<span>'+it.name+'</span>';
+  const count=it.page==='tracking'&&watchAlerts>0?'<b class="nav-count" title="货箱监控有未读的突发情况">'+(watchAlerts>99?'99+':watchAlerts)+'</b>':'';
+  const label=(it.icon?icon(it.icon):'')+'<span>'+it.name+'</span>'+count;
   const current=on?' aria-current="page"':'';
   if(it.soon)return '<a'+attr+' aria-disabled="true" title="规划中，还没开放">'+label+'<em>规划中</em></a>';
   if(it.view&&here.page===undefined)return '<button type="button" data-nav="'+it.view+'"'+attr+current+'>'+label+'</button>';
@@ -95,3 +97,21 @@ function bindTheme(root){
 const aside=typeof document!=='undefined'&&document.querySelector('aside.sidebar[data-page]');
 if(aside){aside.innerHTML=brandHTML+navHTML({page:aside.dataset.page})+footHTML;bindNav(aside)}
 globalThis.FPNav={navHTML,bindNav,brandHTML,footHTML,signedInUser};
+
+// 侧栏「箱货跟踪」上的未读突发数：登录后每分钟读一次。首页重绘侧栏时也会带上。
+function paintAlerts(){
+  if(typeof document==='undefined')return;
+  document.querySelectorAll('.nav a[href="tracking.html"]').forEach(a=>{
+    a.querySelector('.nav-count')?.remove();
+    if(watchAlerts>0)a.insertAdjacentHTML('beforeend','<b class="nav-count" title="货箱监控有未读的突发情况">'+(watchAlerts>99?'99+':watchAlerts)+'</b>');
+  });
+}
+async function readAlerts(){
+  try{
+    const r=await fetch('/watches/summary',{cache:'no-store'});
+    if(!r.ok)return;
+    const n=Number((await r.json()).alerts)||0;
+    if(n!==watchAlerts){watchAlerts=n;paintAlerts();}
+  }catch{}
+}
+if(signedInUser){readAlerts();setInterval(()=>{if(!document.hidden)readAlerts()},60000);}
