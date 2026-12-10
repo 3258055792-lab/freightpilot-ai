@@ -212,3 +212,25 @@ test('a restarted demo source resumes from the watch start instead of replaying 
   assert.equal(await voyage(resumed), 'E118', 'a resumed source is already past the vessel change');
 });
 
+test('small cut-off moves add up against the last reported cut-off (FP-04 #1336)', async () => {
+  const run = async moves => {
+    const store = {watches: [], reports: []};
+    const watch = newWatch({bill: 'TESTBILL01'}, now);
+    store.watches.push(watch);
+    let cutoff = now + 72 * H;
+    const source = {async searchByBill() { return {orders: [order({cutoff: iso(cutoff)})], morePages: false}; }};
+    await checkWatch(store, watch, source, now);
+    const counts = [];
+    for (const minutes of moves) {
+      cutoff += minutes * 60000;
+      const before = store.reports.filter(r => r.key.startsWith('cutoff-change')).length;
+      await checkWatch(store, watch, source, now + counts.length * 60000 + 60000);
+      counts.push(store.reports.filter(r => r.key.startsWith('cutoff-change')).length - before);
+    }
+    return counts;
+  };
+  assert.deepEqual(await run([-50, -50, -50]), [0, 1, 0], 'the second -50 makes -100 and is reported; the third starts a new base');
+  assert.deepEqual(await run([-59, 59, -59, 59]), [0, 0, 0, 0], 'jitter back and forth under an hour is never reported');
+  assert.deepEqual(await run([-50, -50, -50, -50]), [0, 1, 0, 1]);
+});
+

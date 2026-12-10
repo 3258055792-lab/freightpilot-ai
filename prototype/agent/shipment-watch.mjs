@@ -141,12 +141,15 @@ export function exceptionReports(prev, cur, now, watch = {}) {
   // 所以去重的 key 带上查询时间：A→B→A→B 会报三次，重复查询不变则一次都不报。
   if (prev) {
     // 2. 截关时间变动
-    const cutoffShift = prev.cutoff && cur.cutoff ? (ms(cur.cutoff) - ms(prev.cutoff)) / HOUR : 0;
-    if (Math.abs(cutoffShift) >= 1) {   // 不到 1 小时的变动当作数据抖动，不报
+    // 和「上次已报告的截关时间」比（没有就用上次查到的）：小幅变动累计满 1 小时才报，
+    // 来回不到 1 小时的抖动不报。报过之后以这次的截关时间作为新基准（checkWatch 里更新）。
+    const cutoffBase = watch.cutoffBase || prev.cutoff;
+    const cutoffShift = cutoffBase && cur.cutoff ? (ms(cur.cutoff) - ms(cutoffBase)) / HOUR : 0;
+    if (Math.abs(cutoffShift) >= 1) {
       const shift = cutoffShift;
       out.push(report(shift < 0 ? 'critical' : 'info', 'exception', 'cutoff-change:' + cur.cutoff + '@' + now,
         `${cur.bill} 截关时间${shift < 0 ? '提前' : '推迟'}了 ${hoursText(shift)}`,
-        `截关时间由 ${fmt(prev.cutoff)} 改为 ${fmt(cur.cutoff)}。`,
+        `截关时间由 ${fmt(cutoffBase)} 改为 ${fmt(cur.cutoff)}。`,
         shift < 0 ? ['马上通知车队和报关行按新的截关时间安排', '核对还没进港的箱子能否赶上'] : ['通知车队新的截关时间'],
         `您好，船公司通知提单 ${cur.bill} 的截关时间调整为 ${fmt(cur.cutoff)}${shift < 0 ? '（提前），请尽快完成装货' : ''}。`));
     }
@@ -314,6 +317,7 @@ export async function checkWatch(store, watch, source, now = Date.now(), {signal
     list.push(...milestoneReports(prev, snap));
   }
   list.push(...exceptionReports(prev, snap, now, watch));
+  if (!watch.cutoffBase || list.some(r => r.key.startsWith('cutoff-change:'))) watch.cutoffBase = snap.cutoff || watch.cutoffBase;
   const changed = !prev || JSON.stringify(prev) !== JSON.stringify(snap);
   if (changed) watch.lastChangeAt = at;
   // 11. 数据长时间不更新（还没到港时才提醒）
