@@ -125,9 +125,16 @@ function overview(){
  const two=n=>String(n).padStart(2,'0');
  return heading('工作台',esc(day),btn('＋ 新建询价','new',true)+model)+
  `<div class="stats">${stat('待确认运价卡','<span id="rates-pending">—</span>','运价确认','href="rates.html"')}${stat('待审批试算',two(pending),'询价与案例','href="#cases" data-action="cases"')}${stat('已下单',two(ordered),'订单与物流','href="#orders" data-action="orders"')}${stat('物流异常','<span id="logistics-issues">'+two(issues)+'</span>','<span id="logistics-foot">订单与物流</span>','id="logistics-card" href="#orders" data-action="orders"')}</div>`+
+ `<section class="card globe-card"><div class="card-head"><h2>在途货箱</h2><span class="tiny">拖动地球旋转 · 点货箱看详情 · 双击放大</span></div><div id="home-globe" class="globe-wrap"></div></section>`+
  `<div class="grid"><div><section class="card"><div class="card-head"><h2>最近的询价</h2>${btn('全部询价 →','cases')}</div>${caseTable(cases.slice(0,8))}</section></div>`+
  `<div><section class="card" id="rate-books-card"><div class="card-head"><h2>运价簿</h2><a class="link-button" href="rates.html">去确认 →</a></div><div class="card-body" id="rate-books-summary"><p class="tiny">正在读取…</p></div></section>`+
  card('数据备份',`<div class="actions">${btn('导出备份','backup')}${restoreControls()}</div>`)+`</div></div>`;
+}
+// 首页地球单独加载：模块出错也不影响首页其他部分
+async function mountHomeGlobe(){
+ const root=$('#home-globe');if(!root)return;
+ try{const {mountGlobe}=await import('./home-globe.js');if(root.isConnected)mountGlobe(root);}
+ catch(err){root.textContent='地球没有加载出来：'+err.message;}
 }
 // 服务端开了货箱监控时，「物流异常」改为显示监控里未读的突发情况，点开去箱货跟踪
 async function loadWatchSummary(){
@@ -731,7 +738,7 @@ async function action(a){
  case 'template':{const response=await fetch('demo-rates.json');const d=await response.json();const r=d.rules[0];delete r.demo;delete r.verified;r.id='YOUR-RULE-ID';r.originalFile='请填写真实报价表.xlsx';r.originalSha='请用原文件 SHA 功能生成64位哈希';r.version='请填写版本';r.pending=['请核验所有价格、服务范围和费用后清空'];download('freightpilot-rule-template.json',JSON.stringify({rules:[r]},null,2));return;}
  }await persist();render();}
 function bind(){
- loadRateSummary();loadWatchSummary();
+ loadRateSummary();loadWatchSummary();mountHomeGlobe();
  const reviewNote=$('#draft-review-note');
  if(reviewNote){
   const id=current().serverDraft.approval.approval_id;

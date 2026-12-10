@@ -354,6 +354,7 @@ export function publicWatch(watch, reports) {
     status: watch.status, createdAt: watch.createdAt, by: watch.by, lastCheckAt: watch.lastCheckAt, lastChangeAt: watch.lastChangeAt,
     stage: watch.stage || '', stageLabel: watch.stage ? stageLabel(watch.stage) : '',
     vessel: snap?.vessel || '', voyage: snap?.voyage || '', loadingPort: snap?.loadingPort || '', dischargePort: snap?.dischargePort || '',
+    transshipments: (snap?.transshipments || []).map(t => ({port: t.port, ata: t.ata, atd: t.atd})),
     etd: snap?.etd || '', eta: snap?.eta || '', atd: snap?.atd || '', ata: snap?.ata || '',
     containers: (snap?.containers || []).map(b => ({number: b.number, type: b.type, stage: b.stage, stageLabel: b.stage ? stageLabel(b.stage) : '',
       events: b.events.map(e => ({...e, label: stageLabel(e.code)}))})),

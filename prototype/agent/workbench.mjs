@@ -23,6 +23,8 @@ const files=new Map(Object.entries({'index.html':'text/html','style.css':'text/c
 files.set('tracking.html', 'text/html');
 files.set('tracking.js', 'text/javascript');
 files.set('tracking-watch.js', 'text/javascript');
+files.set('home-globe.js', 'text/javascript');
+files.set('globe-geo.js', 'text/javascript');
 files.set('fx.html', 'text/html');
 files.set('fx.js', 'text/javascript');
 files.set('rates.html', 'text/html');
