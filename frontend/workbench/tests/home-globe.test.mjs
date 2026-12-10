@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findPort, seaRoute, shipmentRoute, pointAt, progressOf, angle, land, slerp, NODES, CANALS, D} from '../dist/globe-geo.js';
+import {placeLabels, findPort, seaRoute, shipmentRoute, pointAt, progressOf, angle, land, slerp, NODES, CANALS, D} from '../dist/globe-geo.js';
 
 test('port names are recognised in Chinese, English and with demo suffixes', () => {
   assert.equal(findPort('宁波北仑码头（演示）').name, '宁波');
@@ -175,5 +175,36 @@ test('the narrow-strait sea lanes are at sea at 0.01° spacing (FP-04 #1361 ②)
       assert.equal(land(p[0], p[1]), false, `${a}-${b} touches land at ${p.map(v => v.toFixed(2))}`);
     }
   }
+});
+
+// FP-04 #1371：近港时港名和货箱编号叠在一起
+const overlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+const boxRect = (at, w) => [at.x, at.y - 11, w, 14];
+const portRect = (at, w) => [at.x, at.y - 10, w, 12];
+
+test('port names never cover a box, its number, or each other (FP-04 #1371)', () => {
+  // 新加坡和巴生在默认缩放下只隔十几像素，货箱夹在中间
+  const boxes = [{x: 400, y: 300, w: 92}];
+  const ports = [{x: 392, y: 306, w: 33, key: '新加坡', important: true}, {x: 410, y: 292, w: 22, key: '巴生', important: true},
+    {x: 600, y: 200, w: 22, key: '上海', important: true}, {x: 393, y: 305, w: 33, key: '新加坡', important: false}];
+  const {box, port} = placeLabels(boxes, ports);
+  const rects = [boxRect(box[0], 92)];
+  for (const b of boxes) rects.push([b.x - 8, b.y - 8, 16, 16]);
+  assert.ok(port[2], 'a port far from everything keeps its name');
+  assert.equal(port.filter((p, i) => p && ports[i].key === '新加坡').length, 1, 'a shared port is labelled once');
+  ports.forEach((p, i) => {
+    if (!port[i]) return;
+    const r = portRect(port[i], p.w);
+    for (const o of rects) assert.ok(!overlap(r, o), `${p.key} covers something`);
+    rects.push(r);
+  });
+});
+
+test('box numbers stay apart when boxes crowd together', () => {
+  const boxes = [0, 1, 2, 3].map(k => ({x: 300 + k * 6, y: 200 + k * 4, w: 104}));
+  const {box} = placeLabels(boxes, []);
+  const rects = box.map((at, i) => boxRect(at, boxes[i].w));
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) assert.ok(!overlap(rects[i], rects[j]), `box ${i} and ${j} labels overlap`);
+  assert.ok(box.every((at, i) => Math.abs(at.y - boxes[i].y) <= 70), 'labels stay near their boxes');
 });
 
