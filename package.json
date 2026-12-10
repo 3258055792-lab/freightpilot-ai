@@ -8,7 +8,8 @@
     "agent": "node prototype/agent/run.mjs",
     "inquiry": "node prototype/agent/inquiry.mjs",
     "workbench": "node prototype/agent/workbench.mjs",
-    "workbench:tracking-demo": "node prototype/agent/workbench.mjs --tracking-demo"
+    "workbench:tracking-demo": "node prototype/agent/workbench.mjs --tracking-demo",
+    "workbench:demo": "node prototype/agent/demo.mjs"
   },
   "engines": {
     "node": ">=22"

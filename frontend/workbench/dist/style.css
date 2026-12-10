@@ -459,3 +459,11 @@ a.stat:hover .stat-label span{color:var(--clay);transform:translateX(3px)}
 .review-dialog{border-radius:var(--radius);box-shadow:var(--shadow)}
 .review-list{border-radius:var(--radius);background:var(--well)}
 .review-list li.hidden-card{color:var(--amber-ink)}
+/* 模型询价窗口跟随主题 */
+.inquiry-dialog{width:min(640px,92vw);max-height:calc(100vh - 48px);overflow:auto;border:1px solid var(--line);border-radius:var(--radius);padding:24px 26px;background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
+.inquiry-dialog::backdrop{background:rgba(31,30,27,.32)}
+.inquiry-dialog h2{margin:0 0 12px}
+.inquiry-dialog pre{background:var(--well);border:1px solid var(--line-soft);border-radius:var(--radius);padding:12px 14px;font-size:13px;line-height:1.7;color:var(--ink)}
+.inquiry-dialog pre:empty{display:none}
+.inquiry-dialog [data-choice-label]{display:block;margin-bottom:12px}
+.inquiry-dialog [hidden]{display:none!important}
