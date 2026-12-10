@@ -14,6 +14,8 @@
 
 信息不全时（缺目的国、货类或重量），智能体只追问缺的项，不猜。
 
+6. **货箱监控。** 货箱发出后，操作员在「箱货跟踪」页点「确认已发出，开始监控」。工作台定时查询数据源，每到一个节点（提空箱、进港、放行、装船、开船、中转、到港、卸货、可提箱、提货、还空箱）都主动汇报。截关临近、甩柜、换船、船期变动、改箱、改港、查验扣货、免费用箱期快到等突发情况，会附上建议操作和给客户的说明草稿；草稿由操作员核对后自己发送。侧栏会显示未读的突发情况数。说明见 [货箱监控与突发情况](docs/shipment-exceptions.md)。
+
 ## 安全设计
 
 - **数据不出本机。** 运价库默认在 `~/FreightPilot-private/workbench/rates.db`，不进仓库。默认使用本地模型（LM Studio，qwen3.5-9b-mlx）。
@@ -76,6 +78,7 @@ npm run workbench:demo
 1. 按 [Excel 报价导入](docs/rate-import.md) 为每种表格版式写映射模板，用 `python prototype/rate_store.py import 报价.xlsx 模板.json` 导入本机运价库。
 2. 先建本机账号：`npm run workbench:user -- add 名字`，在终端输入两次口令。账号文件在 `~/FreightPilot-private/workbench/operators.json`，只存口令的散列。再运行 `npm run workbench`，打开 http://127.0.0.1:4178 登录，在「运价管理 → 运价确认」核对并确认运价卡（见 [运价确认](docs/rate-review.md)）。
 3. 在 LM Studio 加载本地模型，首页点「模型询价」，粘贴客户询价。
+4. 箱货跟踪要先在「箱货跟踪 → 数据来源」接入数据接口，再对已发出的货开始监控。默认每 30 分钟查一次（`FREIGHT_WATCH_MINUTES`），监控记录存在 `~/FreightPilot-private/workbench/shipment-watch.json`。
 
 运价模型的计费规则见 [运价模型](docs/rate-model.md)。
 
@@ -93,6 +96,7 @@ prototype/
     workbench.mjs      # 本机工作台服务
     demo.mjs           # 演示启动入口
     operators.mjs      # 本机账号与口令（scrypt 散列）
+    shipment-watch.mjs # 货箱监控：节点汇报与突发情况规则
   tests/               # Python 回归测试
 frontend/workbench/    # 工作台界面（日间 / 夜间两套主题）及浏览器逻辑测试
 docs/                  # 运价导入、确认、模型说明，试点计划和验收记录
@@ -110,7 +114,7 @@ docs/                  # 运价导入、确认、模型说明，试点计划和�
 FP-02 另有一个只用于本机合成数据的持久审批 API 骨架（见 [本地审批后端说明](docs/FP-02-backend-minimum.md)），它不是生产审批服务；本节工作台联调同样仅限本机合成数据。计划详见 [协作说明](docs/TEAM.md) 与 [迁移记录](docs/MIGRATION.md)。
 
 - **巴西海运内部草稿。** 点「新建询价」，录入三立方米、四百公斤的塑料收纳盒，核对目的国和运输方式后选择 A 表。保存、批准本版试算许可，再生成内部草稿。A 表基础费为 2,460 USD，B 表为 2,280 USD。申请内部草稿审核时可填写审核意见。「历版试算与审核」及导出材料保留各版的来源和决定。
-- **箱货跟踪。** 从侧栏或「订单与物流」打开。服务端接入数据来源后，可输入完整提单号并点击同号结果查看船名航次、港口、物流节点和箱动态。合成数据源可运行 `npm run workbench:tracking-demo`。默认启动和静态版提示尚未接入，来源接口见 [Agent 工作台说明](prototype/agent/README.md)。
+- **箱货跟踪。** 从侧栏或「订单与物流」打开。服务端接入数据来源后，可输入完整提单号并点击同号结果查看船名航次、港口、物流节点和箱动态。合成数据源可运行 `npm run workbench:tracking-demo`；`npm run workbench:demo` 另有三张会自己推进的合成提单（DEMO-WATCH-001～003），用来演示货箱监控。默认启动和静态版提示尚未接入，来源接口见 [Agent 工作台说明](prototype/agent/README.md)。
 - **恢复浏览器备份。** 在空白工作台首页的「本机数据」选择备份 JSON，核对预览后确认导入。备份中的后端记录可作为只读材料查看。
 
 独立静态演示只需 `frontend/workbench/dist`。早期版本的修复与复测记录见[候选说明](docs/FP01-UI-FIX.md)。本机模型和工具调用的设置见[模型使用说明](prototype/agent/README.md)。
