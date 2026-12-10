@@ -7,12 +7,13 @@ import {demoTrackingSource} from './tracking-demo-source.mjs';
 import {defaultTrackingFile,readTracking,publicTracking,formTracking,saveTracking,sourceFor,probeTracking} from './tracking-settings.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {lookupSop} from './sop.mjs';
 import {caseIntake} from './case-intake.mjs';
 import {rateStore} from './rate-store-client.mjs';
 import {runRateInquiry,rateQuoteReceipt} from './rate-inquiry.mjs';
+import {defaultOperatorsFile,readOperators,verifyOperator} from './operators.mjs';
 
 const systemPython=process.platform==='win32'?'python':'python3';
 const draftPython=process.env.FREIGHT_PYTHON || (existsSync(projectPython)?projectPython:systemPython);
@@ -26,6 +27,49 @@ files.set('rates.html', 'text/html');
 files.set('rates.js', 'text/javascript');
 files.set('rates-review.js', 'text/javascript');
 files.set('nav.js', 'text/javascript');
+files.set('login.html', 'text/html');
+const SESSION_IDLE=12*60*60*1000;
+const escapeAttr=v=>String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+function cookies(req){
+  return Object.fromEntries((req.headers.cookie||'').split(';').map(c=>c.trim().split('=')).filter(c=>c.length===2));
+}
+// 登录会话只在内存里：服务重启后需要重新登录。
+function currentUser(req,auth){
+  if(!auth)return undefined;
+  const token=cookies(req)[auth.cookie];
+  const session=token&&auth.sessions.get(token);
+  if(!session||session.seen+SESSION_IDLE<Date.now()){if(session)auth.sessions.delete(token);return null;}
+  session.seen=Date.now();
+  return session.user;
+}
+async function handleLogin(req,res,{origin,auth},json){
+  const path=new URL(req.url,origin).pathname;
+  if(path==='/logout'&&req.method==='POST'){
+    await payload(req,origin);
+    const token=cookies(req)[auth.cookie];
+    if(token)auth.sessions.delete(token);
+    res.setHeader('Set-Cookie',auth.cookie+'=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
+    return json(200,{ok:true});
+  }
+  if(path==='/login'&&req.method==='POST'){
+    const now=Date.now();
+    if(auth.lockedUntil>now)return json(429,{error:'连续输错，请 '+Math.ceil((auth.lockedUntil-now)/1000)+' 秒后再试'});
+    const {user,key}=await payload(req,origin,4000);
+    if(!Object.keys(readOperators(auth.file)).length)return json(503,{error:'还没有账号。请在终端运行 npm run workbench:user -- add 名字'});
+    const name=verifyOperator(auth.file,user,key);
+    if(!name){
+      auth.failures++;
+      if(auth.failures>=5){auth.failures=0;auth.lockedUntil=now+60*1000;return json(429,{error:'连续输错 5 次，请 60 秒后再试'});}
+      return json(401,{error:'用户名或口令不对'});
+    }
+    auth.failures=0;
+    const token=randomBytes(32).toString('hex');
+    auth.sessions.set(token,{user:name,seen:now});
+    res.setHeader('Set-Cookie',auth.cookie+'='+token+'; Path=/; HttpOnly; SameSite=Strict');
+    return json(200,{user:name});
+  }
+  return json(405,{error:'请求无效'});
+}
 function snapshot(job) {
   const {id,status,detail,choices}=job;
   return status==='review'&&choices?.length>1?{id,status,detail,choices}:{id,status,detail};
@@ -73,12 +117,29 @@ async function payload(req,origin,limit=40000) {
   for await (const chunk of req) {size+=chunk.length;if(size>limit)throw Error('请求过长');chunks.push(chunk);}
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,rateDb}) {
+async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,rateDb,auth}) {
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
     const url=new URL(req.url,origin);
     const path=url.pathname;
+    const user=currentUser(req,auth);
+    if(auth){
+      if(path==='/login'||path==='/logout'){
+        if(req.method==='POST')return await handleLogin(req,res,{origin,auth},json);
+        if(path==='/login'&&req.method==='GET'){
+          if(user){res.writeHead(302,{Location:'/'});return res.end();}
+          const page=await readFile(new URL('../../frontend/workbench/dist/login.html',import.meta.url));
+          res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(page);
+        }
+        return json(405,{error:'请求无效'});
+      }
+      if(!user){
+        const file=path==='/'?'index.html':path.slice(1);
+        if(req.method==='GET'&&(file.endsWith('.html')||path==='/training')){res.writeHead(302,{Location:'/login'});return res.end();}
+        return json(401,{error:'请先登录'});
+      }
+    }
     // A source passed at startup wins; otherwise the one saved on the tracking page is read,
     // only by the tracking routes, so a damaged settings file cannot take down other pages.
     const currentTracking=()=>fixedSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
@@ -112,7 +173,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       let request;
       if(req.method==='GET' && !number && !action)request={op:'list'};
       else if(req.method==='GET' && number && !action)request={op:'show',book:Number(number)};
-      else if(req.method==='POST' && number && action==='reviews')request={...await payload(req,origin,200000),op:'review',book:Number(number)};
+      else if(req.method==='POST' && number && action==='reviews')request={...await payload(req,origin,200000),op:'review',book:Number(number),...(user?{by:user}:{})};
       else if(req.method==='POST' && number && action==='quote')request={...await payload(req,origin),op:'quote',book:Number(number)};
       else return json(405,{error:'请求无效'});
       const answer=await rateStore(request,rateDb);
@@ -178,7 +239,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       return json(200,result);
     }
     const file=path==='/'?'index.html':path.slice(1);
-    if(req.method!=='GET'||!files.has(file))return json(404,{error:'不存在'});
+    if(req.method!=='GET'||!files.has(file)||file==='login.html')return json(404,{error:'不存在'});
     let body=await readFile(new URL('../../frontend/workbench/dist/'+file,import.meta.url),'utf8');
     const trackingSource=file==='tracking.html' ? currentTracking() : undefined;
     if(trackingSource) {
@@ -186,25 +247,30 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       body=body.replace('</head>','<meta name="container-tracking" content="enabled"'+example+'></head>');
     }
     if(file==='tracking.html' && editableTracking)body=body.replace('</head>','<meta name="tracking-settings" content="enabled"></head>');
+    if(user&&file.endsWith('.html'))body=body.replace('</head>','<meta name="workbench-user" content="'+escapeAttr(user)+'"></head>');
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
   }catch(error){if(!res.destroyed)json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}
 }
 
-export function startWorkbench({trackingSource, trackingFile, rateDb, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
+// operatorsFile：给了就要求登录（命令行入口都会给）；不给只用于测试。
+export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsFile, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
   if (trackingSource != null && typeof trackingSource.searchByBill !== 'function') {
     throw TypeError('箱货跟踪来源配置无效。');
   }
   const jobs=new Map();
   let origin;
-  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,rateDb}));
+  const auth=operatorsFile?{file:operatorsFile,sessions:new Map(),failures:0,lockedUntil:0,cookie:'fp_session'}:undefined;
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,rateDb,auth}));
   return server.listen(port,'127.0.0.1',()=>{
     origin='http://127.0.0.1:'+server.address().port;
+    // 同一台机器上不同端口的工作台（真实 / 演示）各用各的登录
+    if(auth)auth.cookie='fp_session_'+server.address().port;
   });
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const trackingSource=process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
-  const server=startWorkbench({trackingSource,trackingFile:defaultTrackingFile});
+  const server=startWorkbench({trackingSource,trackingFile:defaultTrackingFile,operatorsFile:process.env.FREIGHT_OPERATORS||defaultOperatorsFile});
   server.once('listening',()=>console.log('工作台 http://127.0.0.1:'+server.address().port));
 }

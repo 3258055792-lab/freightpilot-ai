@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test prototype/harness/freight-plugin.test.mjs prototype/agent/run.test.mjs prototype/agent/workbench-tracking.test.mjs prototype/agent/workbench-rates.test.mjs prototype/agent/rate-inquiry.test.mjs",
+    "test": "node --test prototype/harness/freight-plugin.test.mjs prototype/agent/run.test.mjs prototype/agent/workbench-tracking.test.mjs prototype/agent/workbench-rates.test.mjs prototype/agent/rate-inquiry.test.mjs prototype/agent/workbench-auth.test.mjs",
     "agent": "node prototype/agent/run.mjs",
     "inquiry": "node prototype/agent/inquiry.mjs",
     "workbench": "node prototype/agent/workbench.mjs",
     "workbench:tracking-demo": "node prototype/agent/workbench.mjs --tracking-demo",
-    "workbench:demo": "node prototype/agent/demo.mjs"
+    "workbench:demo": "node prototype/agent/demo.mjs",
+    "workbench:user": "node prototype/agent/operators.mjs"
   },
   "engines": {
     "node": ">=22"

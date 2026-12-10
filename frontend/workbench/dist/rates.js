@@ -382,5 +382,8 @@ confirmButton.addEventListener('click', () => decide('confirm'));
 returnButton.addEventListener('click', () => decide('return'));
 document.querySelector('#clear-selected').addEventListener('click', () => { selected.clear(); renderSheets(); });
 pickBook.addEventListener('click', () => { pendingInView(visibleCards()).forEach(id => selected.add(id)); renderSheets(); });
-reviewer.value = localStorage.getItem('freightpilot.reviewer') || '';
+// 登录后核对人就是登录账号，服务端也按登录账号记审计，这里只显示不能改
+const signedIn = document.querySelector('meta[name="workbench-user"]')?.content;
+reviewer.value = signedIn || localStorage.getItem('freightpilot.reviewer') || '';
+if (signedIn) { reviewer.readOnly = true; reviewer.title = '按登录账号记录'; }
 loadBooks();

@@ -18,6 +18,7 @@
 
 - **数据不出本机。** 运价库默认在 `~/FreightPilot-private/workbench/rates.db`，不进仓库。默认使用本地模型（LM Studio，qwen3.5-9b-mlx）。
 - **模型不碰价格。** 模型只做理解和选择，金额由确定性程序计算。
+- **要登录才能用。** 工作台只监听本机，并要求本机账号登录；运价确认、退回按登录账号记入审计。连续输错 5 次锁 60 秒。
 - **关键动作要人确认。** 导入的运价要人确认才能用；每次试算要人确认；人拒绝就不计算。
 - **处处可追溯。** 每个金额都能追溯到原表文件、SHA-256 和单元格；确认、退回都写入只增不改的审计记录。
 - **输入要对得上原文。** 模型提交的重量、体积必须和客户原文写的一致，否则停止，转给操作员。
@@ -68,12 +69,12 @@ npm run workbench:demo
 目的国：美国，空运，货名：蓝牙耳机，货物类别：带电，0.3CBM，50kg，3箱
 ```
 
-要重建演示库：`npm run workbench:demo -- --reset`。演示步骤见 [demo-v2 演示脚本](docs/demo/demo-v2-script.md)。
+工作台要求登录。演示账号是「演示核对人」，口令在终端里显示（第一次启动时随机生成）。要重建演示库：`npm run workbench:demo -- --reset`。演示步骤见 [demo-v2 演示脚本](docs/demo/demo-v2-script.md)。
 
 ## 真实使用
 
 1. 按 [Excel 报价导入](docs/rate-import.md) 为每种表格版式写映射模板，用 `python prototype/rate_store.py import 报价.xlsx 模板.json` 导入本机运价库。
-2. 运行 `npm run workbench`，打开 http://127.0.0.1:4178 ，在「运价管理 → 运价确认」核对并确认运价卡（见 [运价确认](docs/rate-review.md)）。
+2. 先建本机账号：`npm run workbench:user -- add 名字`，在终端输入两次口令。账号文件在 `~/FreightPilot-private/workbench/operators.json`，只存口令的散列。再运行 `npm run workbench`，打开 http://127.0.0.1:4178 登录，在「运价管理 → 运价确认」核对并确认运价卡（见 [运价确认](docs/rate-review.md)）。
 3. 在 LM Studio 加载本地模型，首页点「模型询价」，粘贴客户询价。
 
 运价模型的计费规则见 [运价模型](docs/rate-model.md)。
@@ -91,6 +92,7 @@ prototype/
     rate-tools.mjs     # rate_cards_find、rate_quote 两个工具和人工确认
     workbench.mjs      # 本机工作台服务
     demo.mjs           # 演示启动入口
+    operators.mjs      # 本机账号与口令（scrypt 散列）
   tests/               # Python 回归测试
 frontend/workbench/    # 工作台界面（日间 / 夜间两套主题）及浏览器逻辑测试
 docs/                  # 运价导入、确认、模型说明，试点计划和验收记录

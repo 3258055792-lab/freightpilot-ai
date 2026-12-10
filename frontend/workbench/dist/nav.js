@@ -57,6 +57,11 @@ export function bindNav(root=document){
   });
   root.querySelectorAll('.nav a.soon').forEach(a=>a.onclick=e=>e.preventDefault());
   bindTheme(root);
+  root.querySelectorAll('[data-logout]').forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    try{await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}catch{}
+    location.replace('/login');
+  });
 }
 
 const LOGO='<svg class="brand-icon" viewBox="0 0 160 160" aria-hidden="true"><rect class="ink" x="1" y="1" width="158" height="158" fill="none" stroke-width="4"/><path class="acc" d="M14 1H1V14M146 1H159V14M1 146V159H14M159 146V159H146" fill="none" stroke-width="7"/><path class="ink" d="M44 128V36H120M44 80H96" fill="none" stroke-width="16" stroke-linecap="square"/><path class="ink" d="M96 80 124 108" fill="none" stroke-width="5" stroke-dasharray="6 6"/><rect class="accf" x="115" y="99" width="22" height="22"/></svg>';
@@ -66,7 +71,11 @@ export const brandHTML='<div class="brand">'+LOGO+'<div><strong>FREIGHTPILOT</st
 const THEME_KEY='freightpilot-theme';
 const SUN='<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3"/></svg>';
 const MOON='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 10.2A5.5 5.5 0 0 1 5.8 3.5 5.5 5.5 0 1 0 12.5 10.2Z"/></svg>';
-export const footHTML='<div class="sidebar-foot"><div class="theme" role="group" aria-label="白天 / 黑夜">'+
+// 服务端登录后在页面里放 <meta name="workbench-user">；静态打开时没有，就不显示账号和退出
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export const signedInUser=typeof document!=='undefined'&&document.querySelector('meta[name="workbench-user"]')?.content||'';
+const userHTML=signedInUser?'<div class="signed-in"><span title="当前登录">'+esc(signedInUser)+'</span><button type="button" data-logout>退出</button></div>':'';
+export const footHTML='<div class="sidebar-foot">'+userHTML+'<div class="theme" role="group" aria-label="白天 / 黑夜">'+
   '<button type="button" data-theme-set="day" aria-pressed="false">'+SUN+'DAY</button>'+
   '<button type="button" data-theme-set="night" aria-pressed="false">'+MOON+'NIGHT</button></div></div>';
 function paintTheme(root){
@@ -85,4 +94,4 @@ function bindTheme(root){
 // 独立页面（运价确认、箱货跟踪、汇率换算）：把侧边栏填进 <aside data-page>
 const aside=typeof document!=='undefined'&&document.querySelector('aside.sidebar[data-page]');
 if(aside){aside.innerHTML=brandHTML+navHTML({page:aside.dataset.page})+footHTML;bindNav(aside)}
-globalThis.FPNav={navHTML,bindNav,brandHTML,footHTML};
+globalThis.FPNav={navHTML,bindNav,brandHTML,footHTML,signedInUser};

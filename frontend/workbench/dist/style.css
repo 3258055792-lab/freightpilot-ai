@@ -467,3 +467,8 @@ a.stat:hover .stat-label span{color:var(--clay);transform:translateX(3px)}
 .inquiry-dialog pre:empty{display:none}
 .inquiry-dialog [data-choice-label]{display:block;margin-bottom:12px}
 .inquiry-dialog [hidden]{display:none!important}
+/* 侧栏底部：当前登录账号和退出 */
+.signed-in{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:13px;color:var(--muted)}
+.signed-in span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.signed-in button{padding:4px 10px;font-size:12px}
+#reviewer[readonly]{background:var(--well);cursor:default}
