@@ -141,8 +141,9 @@ export function exceptionReports(prev, cur, now, watch = {}) {
   // 所以去重的 key 带上查询时间：A→B→A→B 会报三次，重复查询不变则一次都不报。
   if (prev) {
     // 2. 截关时间变动
-    if (prev.cutoff && cur.cutoff && prev.cutoff !== cur.cutoff) {
-      const shift = (ms(cur.cutoff) - ms(prev.cutoff)) / HOUR;
+    const cutoffShift = prev.cutoff && cur.cutoff ? (ms(cur.cutoff) - ms(prev.cutoff)) / HOUR : 0;
+    if (Math.abs(cutoffShift) >= 1) {   // 不到 1 小时的变动当作数据抖动，不报
+      const shift = cutoffShift;
       out.push(report(shift < 0 ? 'critical' : 'info', 'exception', 'cutoff-change:' + cur.cutoff + '@' + now,
         `${cur.bill} 截关时间${shift < 0 ? '提前' : '推迟'}了 ${hoursText(shift)}`,
         `截关时间由 ${fmt(prev.cutoff)} 改为 ${fmt(cur.cutoff)}。`,

@@ -53,7 +53,8 @@ test('schedule, cutoff, container, port and transshipment changes', () => {
   assert.equal(list.find(r => r.key.startsWith('cutoff-change')).level, 'critical', 'an earlier cutoff is critical');
   assert.equal(list.find(r => r.key.startsWith('eta')).level, 'critical', '4 days late is critical');
   assert.match(list.find(r => r.key.startsWith('boxes')).detail, /不再出现：BOX0000001。新增：BOX0000009/);
-  // 小于 12 小时的船期抖动不报
+  // 截关变动不到 1 小时、船期变动不到 12 小时，都当作数据抖动不报
+  assert.deepEqual(exceptionReports(snapshotOf(order({cutoff: iso(now + 72 * H)})), snapshotOf(order({cutoff: iso(now + 72 * H + 20 * 60000)})), now), []);
   assert.deepEqual(exceptionReports(prev, snapshotOf(order({cutoff: iso(now + 72 * H), transshipments: [{port: '新加坡'}], eta: iso(now + 30 * 24 * H + 3 * H)})), now), []);
 });
 
