@@ -1,6 +1,6 @@
 const panel=document.createElement('dialog');
-panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><label data-choice-label hidden style="display:block;margin-bottom:12px">按这张运价卡计算<select data-choice style="width:100%"></select></label><button data-send>开始询价</button> <button data-yes hidden>确认本次试算</button> <button data-no hidden>拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-close>关闭</button>';
-panel.style.cssText='width:min(600px,90vw);border:1px solid #ddd;border-radius:12px;padding:24px';
+panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><label data-choice-label hidden>按这张运价卡计算<select data-choice style="width:100%"></select></label><button data-send>开始询价</button> <button data-yes hidden class="primary">确认本次试算</button> <button data-no hidden class="danger">拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-close>关闭</button>';
+panel.className='inquiry-dialog';
 document.body.append(panel);
 const field=panel.querySelector('textarea'),output=panel.querySelector('pre');
 const button=name=>panel.querySelector('[data-'+name+']');

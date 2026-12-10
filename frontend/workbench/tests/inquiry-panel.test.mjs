@@ -197,3 +197,8 @@ test('one card or a rejection sends no card key',async()=>{
   await other.button('no').onclick();
   assert.deepEqual(other.requests.at(-1).body,{decision:'reject'});
 });
+
+test('elements toggled with the hidden attribute carry no inline display that would override it',()=>{
+  assert.doesNotMatch(source,/\shidden\s[^>]*style="[^"]*display/);
+  assert.doesNotMatch(source,/style="[^"]*display[^"]*"[^>]*\shidden[\s>]/);
+});
