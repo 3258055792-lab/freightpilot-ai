@@ -107,8 +107,10 @@ test('with two transshipments the box sits at the one it has reached and stays b
   assert.equal(progressOf({...base, stage: 'TS_ARRIVED', transshipments: [{port: '火星港', ata: iso(now)}, {port: '科伦坡'}]}, unknown, now), null);
 });
 
-// FP-04 #1354：只查航道节点不够，按画线用的大圆插值整段抽点，除运河段和港口附近 1° 以内，每个点都要在海上
-const PAIRS = [['上海', '鹿特丹'], ['上海', '汉堡'], ['宁波', '费利克斯托'], ['深圳', '纽约'], ['青岛', '桑托斯'], ['宁波', '悉尼'], ['釜山', '洛杉矶'], ['天津', '德班'],
+// FP-04 #1354 / #1361 ②：按画线用的大圆插值整段逐点抽查（每 0.01°，约 1 公里），除运河段和港口附近 1° 以内，每个点都要在海上。
+// 0.25° 抽一次会漏掉直布罗陀这样的窄海峡。
+const PAIRS = [['釜山', '东京'], ['天津', '釜山'], ['深圳', '高雄'], ['巴塞罗那', '热那亚'], ['汉堡', '格但斯克'], ['勒阿弗尔', '鹿特丹'], ['德班', '那瓦舍瓦'],
+  ['上海', '鹿特丹'], ['上海', '汉堡'], ['宁波', '费利克斯托'], ['深圳', '纽约'], ['青岛', '桑托斯'], ['宁波', '悉尼'], ['釜山', '洛杉矶'], ['天津', '德班'],
   ['高雄', '布里斯班'], ['上海', '杰贝阿里'], ['盐田', '吉达'], ['厦门', '那瓦舍瓦'], ['青岛', '卡亚俄'], ['上海', '休斯顿'], ['新加坡', '墨尔本'], ['香港', '热那亚'],
   ['大连', '温哥华'], ['广州', '拉各斯'], ['上海', '格但斯克'], ['宁波', '圣安东尼奥']];
 test('whole drawn routes stay at sea except through canals and right at the ports', () => {
@@ -119,7 +121,7 @@ test('whole drawn routes stay at sea except through canals and right at the port
     const pts = seaRoute(A, B);
     for (let i = 0; i + 1 < pts.length; i++) {
       if (canal(pts[i], pts[i + 1])) continue;
-      const n = Math.ceil(angle(pts[i], pts[i + 1]) / (.25 * D));
+      const n = Math.ceil(angle(pts[i], pts[i + 1]) / (.01 * D));
       for (let k = 0; k <= n; k++) {
         const p = slerp(pts[i], pts[i + 1], k / n);
         if (angle(p, [A.lon, A.lat]) < D || angle(p, [B.lon, B.lat]) < D) continue;
@@ -145,3 +147,33 @@ test('coastal ports are on land and highlighted, the water next to them is sea a
     assert.equal(inChina(c, d), false, `${offShore} is not highlighted`);
   }
 });
+
+test('between two close transshipment ports the box never passes the next one (FP-04 #1361 ①)', () => {
+  const now = Date.parse('2026-12-10T00:00:00Z'), day = 86400000, iso = t => new Date(t).toISOString();
+  const base = {loadingPort: '上海', dischargePort: '鹿特丹', atd: iso(now - 20 * day), eta: iso(now + 10 * day)};
+  const route = shipmentRoute({...base, transshipments: [{port: '新加坡'}, {port: '巴生'}]});
+  const sg = route.tsMarks[0] / route.length, klang = route.tsMarks[1] / route.length;
+  assert.ok(klang - sg < .04, 'Singapore and Port Klang are close on the route');
+  for (const sailed of [0, 5, 12, 20, 29]) {
+    const watch = {...base, atd: iso(now - sailed * day), eta: iso(now + (30 - sailed) * day), stage: 'TS_DEPARTED',
+      transshipments: [{port: '新加坡', ata: iso(now - 15 * day), atd: iso(now - 14 * day)}, {port: '巴生'}]};
+    const f = progressOf(watch, route, now);
+    assert.ok(f > sg && f < klang, `${sailed} days sailed: ${f} must stay between ${sg} and ${klang}`);
+  }
+});
+
+test('the narrow-strait sea lanes are at sea at 0.01° spacing (FP-04 #1361 ②)', () => {
+  // 窄海峡逐段点名：直布罗陀、马六甲、新加坡、霍尔木兹、曼德、朝鲜海峡、九州以南、尤卡坦、多佛尔、卡特加特
+  const straits = [['ALB', 'GIB'], ['SGW', 'MLC'], ['MLC', 'MLN'], ['SG', 'SGW'], ['GOO', 'HOR'], ['HOR', 'GULF'], ['GUA', 'BAM'], ['YEL', 'KR'], ['KR', 'KYU'],
+    ['YUC', 'CAR'], ['GOM', 'YUC'], ['ENG', 'DOV'], ['SKA', 'KAT'], ['KAT', 'BAL'], ['BAL', 'BAW'], ['MEDC', 'MEDW']];
+  for (const [a, b] of straits) {
+    const P = NODES[a], Q = NODES[b];
+    assert.ok(P && Q, `${a}-${b} exist`);
+    const n = Math.ceil(angle(P, Q) / (.01 * D));
+    for (let k = 0; k <= n; k++) {
+      const p = slerp(P, Q, k / n);
+      assert.equal(land(p[0], p[1]), false, `${a}-${b} touches land at ${p.map(v => v.toFixed(2))}`);
+    }
+  }
+});
+

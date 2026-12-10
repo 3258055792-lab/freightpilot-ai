@@ -48,14 +48,14 @@ export function findPort(text) {
 
 // 海上航道节点和连线
 export const NODES = {
-  ECS: [124, 30], YEL: [123, 36], SDE: [123, 37.6], BOH: [121.3, 38.6], BOW: [119.3, 38.6], KR: [129, 33.5], KYU: [130.5, 30.3], JP: [139, 33], NP1: [165, 40], NP2: [-165, 44], USW: [-126, 36], NWP: [-128, 48], JDF: [-124.9, 48.45],
+  ECS: [124, 30], YEL: [123, 36], SDE: [123, 37.6], BOH: [121.3, 38.6], BOW: [119.3, 38.6], KR: [128.5, 33.2], KYU: [130.5, 30.3], JP: [139, 33], NP1: [165, 40], NP2: [-165, 44], USW: [-126, 36], NWP: [-128, 48], JDF: [-124.9, 48.45],
   TWN: [119.5, 23.5], HKS: [114.5, 21.6], SCS: [114, 14], SG: [104.3, 1.2], SGW: [103, 1.2], MLC: [101.2, 2.3], MLN: [98.5, 4.5], MAL: [96.5, 6], BOB: [88, 8], SL: [80.5, 5],
   ARS: [63, 14], OMN: [61, 22.5], GOO: [58.5, 24.8], HOR: [56.5, 26.2], GULF: [53, 26.5],
-  BAM: [43.4, 12.4], RED: [38.5, 20], SUEZ: [32.8, 29.8], GSZ: [34.2, 27.6], PSD: [32.5, 31.6], MEDE: [27, 34], MEDC: [15, 36.5], MEDW: [3, 38], ALB: [-2, 36.2], GIB: [-6, 36],
+  BAM: [43.4, 12.4], RED: [38.5, 20], SUEZ: [32.8, 29.8], GSZ: [34.2, 27.6], PSD: [32.5, 31.6], MEDE: [27, 34], MEDC: [15, 37], MEDW: [3, 38], ALB: [-2, 36.2], GIB: [-5.75, 35.9],
   CSV: [-9.8, 36.6], PTW: [-10.3, 39.5], FIN: [-10, 43], USH: [-6, 48.4], ENG: [-2, 49.8], DOV: [1.5, 51], NS: [3.5, 53], SKA: [8.8, 57.9], KAT: [11.3, 57.7],
-  BAL: [12, 56], BAW: [14.5, 54.8], BAE: [19.5, 55.8], GOT: [20.5, 58], GOF: [24, 59.7], CAN: [-17, 28], WAF: [-20, 10], LIB: [-12, 4], GUI: [2, 3], SAT: [-28, -12], BRS: [-42, -26], PLA: [-54, -36],
+  BAL: [11.9, 55.5], BAW: [14.5, 54.8], BAE: [19.5, 55.8], GOT: [20.5, 58], GOF: [24, 59.7], CAN: [-17, 28], WAF: [-20, 10], LIB: [-12, 4], GUI: [2, 3], SAT: [-28, -12], BRS: [-42, -26], PLA: [-54, -36],
   CAPE: [19, -36.5], AGU: [26, -35], DUR: [32, -30.5], MOZ: [38, -24], MCH: [41, -17], NMC: [44, -11], MDN: [50, -10.5], MDS: [45, -30], MDE: [55, -20],
-  EAF: [45, -3], SOM: [52, 3], GUA: [52.5, 12.3], ATL: [-40, 40], USE: [-72, 36], FLO: [-79, 26], FKS: [-82, 24.2], GOM: [-90, 25],
+  EAF: [45, -3], SOM: [52, 3], GUA: [52.5, 12.3], ATL: [-40, 40], USE: [-72, 36], FLO: [-79, 26], FKS: [-82, 24.2], GOM: [-90, 25], YUC: [-85.8, 21.2], ELB: [8.3, 54],
   BAH: [-75, 25], TRK: [-70.5, 21.3], MONA: [-67.6, 18.5], CAR: [-75, 15], CLN: [-79.9, 9.8], PAN: [-79.7, 9], PAC: [-80, 7], PACE: [-95, 10], MEXW: [-108, 18],
   GYE: [-81.5, -1], PERU: [-81.5, -9], CHL: [-74, -30], TRI: [-60, 12.5], BRN: [-47, 3], NEB: [-33, -5],
   MAK: [118.3, -4.5], FLS: [120, -7.5], JAV: [109, -5.2], SUN: [105.4, -6.2], JVS: [104.2, -8], TIM: [125, -11], TOR: [142, -10.5], CYK: [144, -10.2],
@@ -67,7 +67,7 @@ const EDGES = 'YEL-SDE SDE-BOH BOH-BOW BAL-BAW BAW-BAE BAE-GOT GOT-GOF NWP-JDF B
   'MAL-BOB BOB-SL SL-ARS ARS-OMN OMN-GOO GOO-HOR HOR-GULF ARS-BAM BAM-RED RED-GSZ GSZ-SUEZ SUEZ-PSD* PSD-MEDE MEDE-MEDC MEDC-MEDW MEDW-ALB ALB-GIB ' +
   'GIB-CSV CSV-PTW PTW-FIN FIN-USH USH-ENG ENG-DOV DOV-NS NS-SKA SKA-KAT KAT-BAL GIB-CAN CAN-WAF WAF-LIB LIB-GUI GUI-SAT WAF-SAT SAT-BRS BRS-PLA ' +
   'GUI-CAPE SAT-CAPE CAPE-AGU AGU-DUR DUR-MOZ MOZ-MCH MCH-NMC NMC-EAF NMC-MDN MDN-SL CAPE-MDS MDS-MDE MDE-SL MDE-MDN EAF-SOM SOM-GUA GUA-BAM EAF-ARS ' +
-  'FIN-ATL ATL-USE USE-FLO FLO-FKS FKS-GOM GOM-CAR FLO-BAH BAH-TRK TRK-MONA MONA-CAR CAR-CLN CLN-PAN* PAN-PAC* PAC-PACE PACE-MEXW MEXW-USW ' +
+  'FIN-ATL ATL-USE USE-FLO FLO-FKS FKS-GOM GOM-YUC YUC-CAR NS-ELB FLO-BAH BAH-TRK TRK-MONA MONA-CAR CAR-CLN CLN-PAN* PAN-PAC* PAC-PACE PACE-MEXW MEXW-USW ' +
   'PAC-GYE GYE-PERU PERU-CHL CAR-TRI TRI-BRN BRN-NEB NEB-SAT CAN-ATL USE-USH SG-JAV JAV-SUN SUN-JVS JVS-AUSW JAV-TIM MAK-FLS FLS-TIM TIM-TOR TOR-CYK ' +
   'CYK-COR COR-AUSE AUSE-BAS BAS-BSW BSW-AUSS AUSS-GAB GAB-CLE CLE-AUSW AUSE-TAS TWN-PHL JP-PHL COR-TAS PHL-BIS BIS-SOL SOL-COR JAV-MAK';
 export const CANALS = new Set();
@@ -128,7 +128,7 @@ const CLEAR = new Map();
 function clear(P, Q, portP, portQ) {
   const key = P.join() + '|' + Q.join() + portP + portQ;
   if (CLEAR.has(key)) return CLEAR.get(key);
-  const n = Math.max(2, Math.ceil(angle(P, Q) / (.25 * D)));
+  const n = Math.max(2, Math.ceil(angle(P, Q) / (.02 * D)));   // 每 0.02° 查一个点，窄海峡也漏不掉
   let ok = true;
   for (let k = 1; k < n && ok; k++) {
     const p = slerp(P, Q, k / n);
@@ -208,7 +208,9 @@ export function progressOf(watch, route, now = Date.now()) {
   const start = Date.parse(watch.atd), end = Date.parse(watch.eta);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
   const f = Math.max(.03, Math.min(.97, (now - start) / (end - start)));
-  return Math.max(lo + .02, Math.min(hi - .02, f));
+  // 离两端港口各留一点边距，两港很近时边距按间距缩小，货箱始终落在两港之间（FP-04 #1361 ①）
+  const pad = Math.min(.02, (hi - lo) / 4);
+  return Math.max(lo + pad, Math.min(hi - pad, f));
 }
 
 // 陆地判断：落在手绘海岸线多边形里、又不在黑海 / 里海里；南纬 68° 以南算南极洲
