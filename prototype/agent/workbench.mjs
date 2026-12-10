@@ -144,6 +144,10 @@ function watchView(store){
 }
 async function handleWatch(req,res,{origin,watcher,getSource,user},json){
   const path=new URL(req.url,origin).pathname;
+  if(path==='/watches/summary'&&req.method==='GET'){
+    const store=await watcher.run(async s=>s);
+    return json(200,{alerts:store.reports.filter(r=>!r.read&&r.kind==='exception').length,active:store.watches.filter(w=>w.status==='active').length});
+  }
   if(path==='/watches'&&req.method==='GET'){
     const store=await watcher.run(async s=>s);
     return json(200,{enabled:Boolean(getSource()),...watchView(store)});

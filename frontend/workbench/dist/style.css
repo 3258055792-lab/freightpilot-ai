@@ -499,3 +499,4 @@ a.stat:hover .stat-label span{color:var(--clay);transform:translateX(3px)}
 .report-draft summary{cursor:pointer;font-size:13px;color:var(--muted)}
 .badge.danger{color:var(--red);background:var(--red-wash)}
 button.link{background:none;border:0;padding:4px 0;color:var(--muted);text-decoration:underline;cursor:pointer;box-shadow:none}
+.nav-count{margin-left:auto;min-width:18px;padding:0 6px;border-radius:999px;background:var(--red);color:#fff;font:600 11px/18px var(--mono);text-align:center}

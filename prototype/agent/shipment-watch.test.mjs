@@ -138,6 +138,7 @@ test('watch routes start, check, read and stop a watch, and keep the file privat
   const checked = await (await w.post('/watches/check')).json();
   assert.equal(checked.reports[0].title, 'DEMO-WATCH-002 进港');
   assert.equal(checked.unread, 3);
+  assert.deepEqual(await (await w.get('/watches/summary')).json(), {alerts: 1, active: 1});
   const read = await (await w.post('/reports/read', {ids: [checked.reports[0].id]})).json();
   assert.equal(read.unread, 2);
   assert.equal((await (await w.post('/reports/read', {all: true})).json()).unread, 0);
