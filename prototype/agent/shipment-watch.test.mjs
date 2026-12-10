@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {checkWatch, exceptionReports, newWatch, readWatchStore, snapshotOf} from './shipment-watch.mjs';
+import {checkWatch, exceptionReports, newWatch, publicWatch, readWatchStore, snapshotOf} from './shipment-watch.mjs';
 import {shipmentDemoSource} from './shipment-demo-source.mjs';
 import {startWorkbench} from './workbench.mjs';
 
@@ -128,7 +128,7 @@ test('watch routes start, check, read and stop a watch, and keep the file privat
   const w = await start(t, {trackingSource: shipmentDemoSource({stepSeconds: 20, clock: () => clock})});
   const page = await (await w.get('/tracking.html')).text();
   assert.match(page, /<meta name="shipment-watch" content="enabled">/);
-  assert.match(page, /data-watch-bills="DEMO-WATCH-001 DEMO-WATCH-002 DEMO-WATCH-003"/);
+  assert.match(page, /data-watch-bills="DEMO-WATCH-001 DEMO-WATCH-002 DEMO-WATCH-003 DEMO-WATCH-004 DEMO-WATCH-005"/);
   const created = await w.post('/watches', {bill: 'DEMO-WATCH-002', customer: '客户甲', cutoff: ''});
   assert.equal(created.status, 201);
   const view = await created.json();
@@ -234,3 +234,19 @@ test('small cut-off moves add up against the last reported cut-off (FP-04 #1336)
   assert.deepEqual(await run([-50, -50, -50, -50]), [0, 1, 0, 1]);
 });
 
+
+test('the sailing demo bills are already at sea, raise no exceptions and expose their transshipment port', async () => {
+  const source = shipmentDemoSource({stepSeconds: 20, clock: () => now});
+  for (const [bill, stage, ts] of [['DEMO-WATCH-004', 'TS_DEPARTED', ['新加坡（演示）']], ['DEMO-WATCH-005', 'DEPARTED', []]]) {
+    const store = {watches: [], reports: []};
+    const watch = newWatch({bill}, now);
+    store.watches.push(watch);
+    await checkWatch(store, watch, source, now);
+    await checkWatch(store, watch, source, now + 60000);
+    assert.equal(watch.stage, stage);
+    assert.deepEqual(store.reports.filter(r => r.kind === 'exception').map(r => r.title), []);
+    const view = publicWatch(watch, store.reports);
+    assert.deepEqual(view.transshipments.map(t => t.port), ts);
+    assert.ok(Date.parse(view.atd) < now && Date.parse(view.eta) > now);
+  }
+});

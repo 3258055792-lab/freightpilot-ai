@@ -2,6 +2,7 @@
 //   DEMO-WATCH-001  正常推进：提空箱 → … → 还空箱，中途到港时间推迟、到港后免费期临近
 //   DEMO-WATCH-002  截关临近还没进港 → 船开了箱子没装上（甩柜）→ 换到下一班船
 //   DEMO-WATCH-003  客户改箱（箱号变了）→ 海关查验 → 放行后正常开船
+//   DEMO-WATCH-004/005  已经在海上航行的货（青岛→新加坡→桑托斯、盐田→纽约），首页地球上能看到船在大洋中间
 // 步长默认 20 秒，可用 FREIGHT_DEMO_STEP_SECONDS 调整。从第一次查询这个提单号开始计时。
 import {demoTrackingSource} from './tracking-demo-source.mjs';
 
@@ -62,7 +63,25 @@ function swapped(step, t0, now) {
   };
 }
 
-const scenarios = {'DEMO-WATCH-001': [normal, 11], 'DEMO-WATCH-002': [rolled, 5], 'DEMO-WATCH-003': [swapped, 6]};
+// 已经在海上的货：开船若干天、还要若干天到港，用来在首页地球上看到大洋中间的船。不推进、不报突发。
+function sailing({bill, vessel, voyage, from, to, via, box, type, sailedDays, leftDays}) {
+  return (step, t0) => {
+    const atd = t0 - sailedDays * 24 * H, eta = t0 + leftDays * 24 * H;
+    const events = [ev('EMPTY_PICKUP', atd - 4 * 24 * H, from + '堆场（演示）'), ev('GATE_IN', atd - 3 * 24 * H, from + '码头（演示）'),
+      ev('CUSTOMS_RELEASE', atd - 2 * 24 * H, from + '海关（演示）'), ev('LOADED', atd - 6 * H, from + '码头（演示）')];
+    const ts = via ? [{port: via + '（演示）', ata: iso(atd + 7 * 24 * H), atd: iso(atd + 8 * 24 * H)}] : [];
+    if (via) events.push(ev('TS_ARRIVED', atd + 7 * 24 * H, via + '（演示）'), ev('TS_DEPARTED', atd + 8 * 24 * H, via + '（演示）'));
+    return {bill, carrier: '演示船司', vessel, voyage, loadingPort: from + '（演示）', dischargePort: to + '（演示）', equipment: '1 × ' + type,
+      cutoff: iso(atd - 2 * 24 * H), etd: iso(atd), atd: iso(atd), eta: iso(eta), transshipments: ts,
+      containers: [{number: box, type, events}]};
+  };
+}
+
+const scenarios = {'DEMO-WATCH-001': [normal, 11], 'DEMO-WATCH-002': [rolled, 5], 'DEMO-WATCH-003': [swapped, 6],
+  'DEMO-WATCH-004': [sailing({bill: 'DEMO-WATCH-004', vessel: '合成演示五号', voyage: 'A105', from: '青岛', to: '桑托斯', via: '新加坡',
+    box: 'FPDU4000001', type: '40HQ', sailedDays: 18, leftDays: 14}), 0],
+  'DEMO-WATCH-005': [sailing({bill: 'DEMO-WATCH-005', vessel: '合成演示六号', voyage: 'P206', from: '盐田', to: '纽约',
+    box: 'FPDU5000001', type: '40GP', sailedDays: 22, leftDays: 9}), 0]};
 export const demoWatchBills = Object.keys(scenarios);
 
 // startTimes：演示服务重启时，按已有监控的创建时间接着推进，不从头再演一遍（否则会「换回」旧船名）
