@@ -680,6 +680,18 @@ def cents(amount):
     return amount.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def validity_state(validity, day):
+    """'valid', 'unknown' (the sheet gives no dates), 'expired' or 'not_yet' on the quote day."""
+    validity = validity or {}
+    if not validity.get('from') and not validity.get('until'):
+        return 'unknown'
+    if validity.get('from') and day < dt.date.fromisoformat(validity['from']):
+        return 'not_yet'
+    if validity.get('until') and day > dt.date.fromisoformat(validity['until']):
+        return 'expired'
+    return 'valid'
+
+
 def calculate(book, card_id, shipment, quote_date=None):
     """Price one shipment on one card. Returns a dict; status is ok or blocked."""
     cards = {c['id']: c for c in book['cards']}
@@ -713,8 +725,9 @@ def calculate(book, card_id, shipment, quote_date=None):
 
     validity = card.get('validity') or {}
     day = dt.date.fromisoformat(quote_date) if quote_date else dt.date.today()
-    if not validity.get('from') and not validity.get('until'):
-        warnings.append('报价表没有写明有效期，请人工确认仍然有效')
+    validity_unknown = validity_state(validity, day) == 'unknown'
+    if validity_unknown:
+        warnings.append('报价表没有写明有效期，合计不算完成报价，请人工确认仍然有效')
     if validity.get('from') and day < dt.date.fromisoformat(validity['from']):
         block('NOT_YET_VALID', f'运价自 {validity["from"]} 起生效')
     if validity.get('until') and day > dt.date.fromisoformat(validity['until']):
@@ -889,7 +902,7 @@ def calculate(book, card_id, shipment, quote_date=None):
         'chargeable_weight_kg': None if chargeable is None else money(chargeable),
         'lines': main['lines'] if ok else [],
         'totals': main['totals'] if ok else {},
-        'complete': ok and main['complete'],
+        'complete': ok and main['complete'] and not validity_unknown,
         'pending_lines': main['pending_lines'] if ok else [],
         'blocked': blocked,
         'warnings': warnings,

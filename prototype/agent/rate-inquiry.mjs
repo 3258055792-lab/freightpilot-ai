@@ -45,7 +45,7 @@ function quantityIssue(prompt, args) {
   return '';
 }
 
-export async function runRateInquiry({prompt, rateDb, approval, registry, fetchImpl = fetch, model, baseUrl, maxRounds = 6, onEvent = () => {}}) {
+export async function runRateInquiry({prompt, rateDb, approval, registry, date, fetchImpl = fetch, model, baseUrl, maxRounds = 6, onEvent = () => {}}) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) throw Error('Invalid inquiry');
   const events = [];
   const started = Date.now();
@@ -60,7 +60,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, fetchI
   const config = settings();
   if (model) config.model = model;
   if (baseUrl) { config.baseUrl = baseUrl; config.mode = 'local'; delete config.apiKey; }
-  const tools = registry ?? rateToolRegistry({approval, rateDb});
+  const tools = registry ?? rateToolRegistry({approval, rateDb, date});
   const schema = [...tools.values()].map(t => ({type: 'function', function: {name: t.name, description: t.description, parameters: t.parameters}}));
   const messages = [{role: 'system', content: systemPrompt(routes)}, {role: 'user', content: prompt}];
   const seen = new Set();
@@ -109,7 +109,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, fetchI
 export function rateQuoteReceipt(quote) {
   const {card, result} = quote ?? {};
   if (!card || !result) return null;
-  const head = `运价卡：${card.name}（运价簿 ${card.book} · ${card.file}）${quote.chosen_by_operator ? ' · 操作员改选' : ''}\n线路：${card.country} · ${card.mode_label}${card.transit ? ' · 时效 ' + card.transit : ''}`;
+  const head = `运价卡：${card.name}（运价簿 ${card.book} · ${card.file}）${quote.chosen_by_operator ? ' · 操作员改选' : ''}${quote.replaced_outdated ? ' · 模型所选的卡不在有效期内，已换成这张' + (card.validity_state === 'unknown' ? '有效期待核实的卡' : '有效的卡') : ''}\n线路：${card.country} · ${card.mode_label}${card.transit ? ' · 时效 ' + card.transit : ''}${quote.date ? '\n报价日：' + quote.date : ''}`;
   if (result.status !== 'ok') {
     return {ok: false, text: head + '\n不能试算：\n' + (result.blocked || []).map(b => '- ' + b.message).join('\n')};
   }

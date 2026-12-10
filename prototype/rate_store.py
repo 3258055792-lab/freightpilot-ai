@@ -276,9 +276,16 @@ def match(connection, payload):
         raise StoreError(400, 'mode 应为 ' + ' / '.join(MODES))
     if category is not None:
         category = text(category, '货类', 40)
+    try:
+        day = dt.date.fromisoformat(payload['date']) if payload.get('date') else dt.date.today()
+    except (TypeError, ValueError):
+        raise StoreError(400, 'date 应为 YYYY-MM-DD')
     cards = [c for c in confirmed_cards(connection) if c['country'] == country
              and (mode is None or c['mode'] == mode) and (category is None or category in c['categories'])]
-    return {'cards': cards}
+    for card in cards:
+        # Whether the card applies on the quote day, from the dates on the sheet; no prices involved.
+        card['validity_state'] = rate_model.validity_state(card['validity'], day)
+    return {'cards': cards, 'date': day.isoformat()}
 
 
 def handle(request, path=None):
