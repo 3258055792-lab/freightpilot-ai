@@ -137,11 +137,13 @@ export function exceptionReports(prev, cur, now, watch = {}) {
         `您好，提单 ${cur.bill} 的截关时间是 ${fmt(cutoff)}，目前货柜尚未进港，我们正在催促车队，请您这边确认装货已完成。`));
     }
   }
+  // 下面这些「变动」规则只在这次和上次确实不同时才触发，每次触发都是一次真变化，
+  // 所以去重的 key 带上查询时间：A→B→A→B 会报三次，重复查询不变则一次都不报。
   if (prev) {
     // 2. 截关时间变动
     if (prev.cutoff && cur.cutoff && prev.cutoff !== cur.cutoff) {
       const shift = (ms(cur.cutoff) - ms(prev.cutoff)) / HOUR;
-      out.push(report(shift < 0 ? 'critical' : 'info', 'exception', 'cutoff-change:' + cur.cutoff,
+      out.push(report(shift < 0 ? 'critical' : 'info', 'exception', 'cutoff-change:' + cur.cutoff + '@' + now,
         `${cur.bill} 截关时间${shift < 0 ? '提前' : '推迟'}了 ${hoursText(shift)}`,
         `截关时间由 ${fmt(prev.cutoff)} 改为 ${fmt(cur.cutoff)}。`,
         shift < 0 ? ['马上通知车队和报关行按新的截关时间安排', '核对还没进港的箱子能否赶上'] : ['通知车队新的截关时间'],
@@ -150,7 +152,7 @@ export function exceptionReports(prev, cur, now, watch = {}) {
     // 3. 换船 / 换航次（甩柜的典型表现）
     const vesselChanged = Boolean(prev.vessel && (prev.vessel !== cur.vessel || prev.voyage !== cur.voyage) && (cur.vessel || cur.voyage));
     if (vesselChanged) {
-      out.push(report('critical', 'exception', 'vessel-change:' + cur.vessel + '/' + cur.voyage, `${cur.bill} 换船：${shipLine(prev)} → ${shipLine(cur)}`,
+      out.push(report('critical', 'exception', 'vessel-change:' + cur.vessel + '/' + cur.voyage + '@' + now, `${cur.bill} 换船：${shipLine(prev)} → ${shipLine(cur)}`,
         `船名航次由 ${shipLine(prev)} 改为 ${shipLine(cur)}，新的预计开船 ${fmt(cur.etd)}，预计到港 ${fmt(cur.eta)}。常见原因是船司甩柜（舱位超订、超重、放行晚）或船期调整。`,
         ['向船司确认换船原因（甩柜还是船期调整）', '核对新船的截关时间和到港时间', '评估是否影响客户交期，必要时申请优先配载', '甩柜如果是船司原因，问清是否免收额外费用'],
         `您好，提单 ${cur.bill} 的货柜被船公司调整到 ${shipLine(cur)}，预计 ${fmt(cur.etd)} 开船、${fmt(cur.eta)} 到港。我们正在向船司确认原因并争取最早船期，给您带来不便深表歉意。`));
@@ -162,7 +164,7 @@ export function exceptionReports(prev, cur, now, watch = {}) {
         if (Math.abs(shift) < 12) continue;
         const late = shift > 0;
         const level = late && shift >= 72 ? 'critical' : 'warn';
-        out.push(report(level, 'exception', field + ':' + cur[field], `${cur.bill} 预计${name}${late ? '推迟' : '提前'} ${hoursText(shift)}`,
+        out.push(report(level, 'exception', field + ':' + cur[field] + '@' + now, `${cur.bill} 预计${name}${late ? '推迟' : '提前'} ${hoursText(shift)}`,
           `预计${name}时间由 ${fmt(prev[field])} 改为 ${fmt(cur[field])}。`,
           field === 'etd' && !late ? ['提前开船可能让截关提前，马上核对截关时间和箱子进港情况'] :
             field === 'eta' ? ['通知客户新的到港时间', '如果影响交期，评估目的港提货、派送安排'] : ['确认新的截关时间', '通知客户新的开船时间'],
@@ -175,21 +177,21 @@ export function exceptionReports(prev, cur, now, watch = {}) {
     const gone = [...before].filter(n => !after.has(n));
     const added = [...after].filter(n => !before.has(n));
     if (gone.length || added.length) {
-      out.push(report('warn', 'exception', 'boxes:' + [...after].sort().join(','), `${cur.bill} 箱号变了`,
+      out.push(report('warn', 'exception', 'boxes:' + [...after].sort().join(',') + '@' + now, `${cur.bill} 箱号变了`,
         `${gone.length ? '不再出现：' + gone.join('、') + '。' : ''}${added.length ? '新增：' + added.join('、') + '。' : ''}可能是客户临时改箱、换箱型，或者提空箱时换了柜子。`,
         ['和客户、车队确认是否换了箱子或箱型', '箱号变了要同步改舱单、VGM 和报关资料，避免截单后改单产生费用', '箱型变了要核对运价和费用是否变化'],
         `您好，我们看到提单 ${cur.bill} 的箱号有变动（${[...after].join('、')}），请帮忙确认是否为您这边安排的改箱，我们会同步更新舱单和报关资料。`));
     }
     // 6. 改港 / 中转港变动
     if (prev.dischargePort && cur.dischargePort && prev.dischargePort !== cur.dischargePort) {
-      out.push(report('critical', 'exception', 'pod:' + cur.dischargePort, `${cur.bill} 卸货港变了：${prev.dischargePort} → ${cur.dischargePort}`,
+      out.push(report('critical', 'exception', 'pod:' + cur.dischargePort + '@' + now, `${cur.bill} 卸货港变了：${prev.dischargePort} → ${cur.dischargePort}`,
         `卸货港由 ${prev.dischargePort} 改为 ${cur.dischargePort}。`,
         ['立即向船司核实是否为改港或数据错误', '改港会影响清关和派送，确认费用由谁承担'],
         `您好，船公司数据显示提单 ${cur.bill} 的卸货港调整为 ${cur.dischargePort}，我们正在核实，确认后马上通知您。`));
     }
     const ts = s => s.transshipments.map(t => t.port).join('→');
     if (ts(prev) !== ts(cur) && prev.transshipments.length + cur.transshipments.length) {
-      out.push(report('warn', 'exception', 'ts:' + ts(cur), `${cur.bill} 中转安排变了`,
+      out.push(report('warn', 'exception', 'ts:' + ts(cur) + '@' + now, `${cur.bill} 中转安排变了`,
         `中转港由 ${ts(prev) || '无'} 改为 ${ts(cur) || '无'}。`, ['确认新的中转港和预计到港时间', '告知客户可能的时效变化'],
         `您好，提单 ${cur.bill} 的中转安排有调整（${ts(cur) || '改为直达'}），我们会持续跟进到港时间。`));
     }
@@ -315,7 +317,7 @@ export async function checkWatch(store, watch, source, now = Date.now(), {signal
   if (changed) watch.lastChangeAt = at;
   // 11. 数据长时间不更新（还没到港时才提醒）
   const stage = shipmentStage(snap);
-  if (!changed && watch.lastChangeAt && now - ms(watch.lastChangeAt) > 3 * DAY && STAGE_INDEX[stage] < STAGE_INDEX.ARRIVED) {
+  if (!changed && watch.lastChangeAt && now - ms(watch.lastChangeAt) > 3 * DAY && (STAGE_INDEX[stage] ?? -1) < STAGE_INDEX.ARRIVED) {
     list.push(report('warn', 'exception', 'stale:' + watch.lastChangeAt, `${watch.bill} 已 ${hoursText((now - ms(watch.lastChangeAt)) / HOUR)} 没有新动态`,
       `最后一次变化在 ${fmt(watch.lastChangeAt)}，当前进度 ${stage ? stageLabel(stage) : '无箱动态'}。`, ['到船司网站人工核对一次', '确认数据源是否还在更新这票']));
   }

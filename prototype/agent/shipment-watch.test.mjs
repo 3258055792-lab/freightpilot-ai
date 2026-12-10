@@ -175,3 +175,29 @@ test('page reads do not wait behind a slow data source', async t => {
   assert.equal((await creating).status, 201);
 });
 
+test('every real vessel change is reported, repeated polls are not (FP-04 #1330)', async () => {
+  const store = {watches: [], reports: []};
+  const watch = newWatch({bill: 'TESTBILL01'}, now);
+  store.watches.push(watch);
+  let vessel = '甲船';
+  const source = {async searchByBill() { return {orders: [order({vessel})], morePages: false}; }};
+  let clock = now;
+  for (const name of ['甲船', '乙船', '甲船', '乙船', '乙船']) {
+    vessel = name;
+    await checkWatch(store, watch, source, clock);
+    clock += 60000;
+  }
+  assert.deepEqual(store.reports.filter(r => r.key.startsWith('vessel-change')).map(r => r.title.split('换船：')[1]),
+    ['甲船 / V1 → 乙船 / V1', '乙船 / V1 → 甲船 / V1', '甲船 / V1 → 乙船 / V1']);
+});
+
+test('a box with no events at all still gets one stale-data reminder after 3 days (FP-04 #1330)', async () => {
+  const store = {watches: [], reports: []};
+  const watch = newWatch({bill: 'TESTBILL01'}, now);
+  store.watches.push(watch);
+  const source = {async searchByBill() { return {orders: [order({containers: [{number: 'BOX0000001', events: []}]})], morePages: false}; }};
+  for (let day = 0; day <= 5; day++) await checkWatch(store, watch, source, now + day * 24 * H);
+  assert.equal(store.reports.filter(r => r.key.startsWith('stale')).length, 1);
+  assert.match(store.reports.find(r => r.key.startsWith('stale')).detail, /无箱动态/);
+});
+
