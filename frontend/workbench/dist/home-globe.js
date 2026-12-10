@@ -1,6 +1,7 @@
 // 首页「在途货箱」地球：画出每票监控中的货箱航线和当前位置，可拖动旋转、点货箱看详情。
 // 数据来自货箱监控（/watches）。位置是按 实际开船 → 预计到港 的时间比例估算的，不是船舶 AIS 实时坐标。
-import {D, vec, slerp, angle, land, shipmentRoute, pointAt, progressOf} from './globe-geo.js';
+import {D, vec, slerp, angle, land, inChina, shipmentRoute, pointAt, progressOf} from './globe-geo.js';
+import {CHINA_BORDER, CHINA_COAST, CHINA_ISLANDS, CHINA_SEA_DASHES} from './world-land.js';
 
 const REFRESH_MS = 20000;
 const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -21,7 +22,7 @@ function dots() {
     const isLand = land(lon, lat) && lat > -64;
     if (!isLand && (i % 13 || lat < -64)) continue;
     const far = 2.2 + Math.random() * 1.8, a = Math.random() * 7, b = Math.acos(2 * Math.random() - 1);
-    out.push({v: [x, y, z], lon, land: isLand, phase: Math.random() * 7, seed: Math.random(),
+    out.push({v: [x, y, z], lon, land: isLand, cn: isLand && inChina(lon, lat), phase: Math.random() * 7, seed: Math.random(),
       from: [far * Math.sin(b) * Math.cos(a), far * Math.cos(b), far * Math.sin(b) * Math.sin(a)], delay: Math.random() * .45});
   }
   return (DOTS = out);
@@ -40,10 +41,10 @@ function sprite(color) {
 }
 
 // 航线加密：每 1.5° 一个点，画出来是顺滑的大圆弧
-function densify(points) {
+function densify(points, step = 1.5) {
   const out = [points[0]];
   for (let i = 0; i + 1 < points.length; i++) {
-    const n = Math.max(1, Math.ceil(angle(points[i], points[i + 1]) / (1.5 * D)));
+    const n = Math.max(1, Math.ceil(angle(points[i], points[i + 1]) / (step * D)));
     for (let k = 1; k <= n; k++) out.push(slerp(points[i], points[i + 1], k / n));
   }
   return out;
@@ -147,10 +148,10 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     for (let lat = -60; lat <= 60; lat += 30) line(Array.from({length: 121}, (_, i) => [-180 + i * 3, lat]));
     // 粒子：轻轻上下浮动、闪烁；一道扫描光沿经度转过去；少数粒子会从陆地上升起、淡出
     const dot = Math.max(1.2, R / 150), sweep = ((time * .018) % 360) - 180;
-    const landColor = c.night ? '#f0b48a' : '#a5522f', seaColor = c.night ? '#9c8270' : '#8a7a68', hot = c.night ? '#ffe2c8' : '#c6613f';
+    const cnColor = c.night ? '#ffd27a' : '#b4232a', landColor = c.night ? '#f0b48a' : '#a5522f', seaColor = c.night ? '#9c8270' : '#8a7a68', hot = c.night ? '#ffe2c8' : '#c6613f';
     ctx.globalCompositeOperation = glow;
     ctx.fillStyle = landColor;
-    const hotDots = [], seaDots = [];
+    const hotDots = [], seaDots = [], cnDots = [];
     for (const d of dots()) {
       let [vx, vy, vz] = d.v;
       const bob = calm ? 1 : 1 + .011 * Math.sin(time * .0011 + d.phase);
@@ -175,6 +176,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
         a = Math.min(1, a + lit * .55);
         const size = dot * (1 + lit * .6);
         if (lit > .5 || rise > .2) { hotDots.push(x - size / 2, y - size / 2, size, a); continue; }
+        if (d.cn) { cnDots.push(x, y, size * 1.25, Math.min(1, a + .15)); continue; }
         ctx.globalAlpha = a; ctx.fillRect(x - size / 2, y - size / 2, size, size);
       } else {
         seaDots.push(x - dot * .4, y - dot * .4, (.1 + .25 * depth) * twinkle + lit * .15);
@@ -183,11 +185,17 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     // 颜色按组设一次，只改透明度：一万多个点每帧逐个换颜色太慢
     ctx.fillStyle = seaColor;
     for (let i = 0; i < seaDots.length; i += 3) { ctx.globalAlpha = seaDots[i + 2]; ctx.fillRect(seaDots[i], seaDots[i + 1], dot * .8, dot * .8); }
+    // 中国境内的粒子：换颜色、略大、做成圆点
+    ctx.fillStyle = cnColor;
+    for (let i = 0; i < cnDots.length; i += 4) {
+      ctx.globalAlpha = cnDots[i + 3]; ctx.beginPath(); ctx.arc(cnDots[i], cnDots[i + 1], cnDots[i + 2] * .55, 0, 7); ctx.fill();
+    }
     ctx.fillStyle = hot;
     for (let i = 0; i < hotDots.length; i += 4) { ctx.globalAlpha = hotDots[i + 3]; ctx.fillRect(hotDots[i], hotDots[i + 1], hotDots[i + 2], hotDots[i + 2]); }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     if (k < 1) { orbit(time, true); return; }
+    china(time, cnColor, glow);
     // 航线
     const dash = (time / 60) % 20;
     for (const it of items) {
@@ -271,6 +279,31 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       ctx.drawImage(img, x - s2 / 2, y - s2 / 2, s2, s2);
     }
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  }
+  // 中国国境线：陆地国境线用发光虚线，海岸线和台湾、海南用细点线，南海断续线用粗短线段
+  const CN = {border: densify(CHINA_BORDER, .6), coast: densify(CHINA_COAST, .6), islands: CHINA_ISLANDS.map(p => densify([...p, p[0]], .4)),
+    dashes: CHINA_SEA_DASHES.map(d => densify(d, .3))};
+  function china(time, color, glow) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.globalCompositeOperation = glow;
+    ctx.setLineDash([]); ctx.lineWidth = 6; ctx.strokeStyle = hexA(color, colors.night ? .14 : .1); line(CN.border);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.setLineDash([6, 4]); ctx.lineDashOffset = reduceMotion() ? 0 : -(time / 90) % 10; ctx.lineWidth = 1.8; ctx.strokeStyle = hexA(color, .95); line(CN.border);
+    ctx.setLineDash([1.5, 3.5]); ctx.lineDashOffset = 0; ctx.lineWidth = 1.4; ctx.strokeStyle = hexA(color, .8);
+    line(CN.coast); for (const p of CN.islands) line(p);
+    ctx.setLineDash([]); ctx.lineWidth = 2.6; ctx.strokeStyle = hexA(color, .95);
+    for (const d of CN.dashes) line(d);
+    // 「中国」字样
+    const [x, y, z] = project(103, 35.5);
+    if (z > .25) {
+      ctx.globalAlpha = Math.min(1, (z - .25) * 3);
+      ctx.font = `600 ${Math.max(14, R / 13)}px ui-serif, "Songti SC", "STSong", serif`;
+      ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = colors.night ? 'rgba(17,13,10,.75)' : 'rgba(250,249,245,.85)';
+      ctx.strokeText('中国', x, y); ctx.fillStyle = color; ctx.fillText('中国', x, y);
+      ctx.textAlign = 'start'; ctx.globalAlpha = 1;
+    }
+    ctx.restore();
   }
   function line(pts) {
     let open = false;

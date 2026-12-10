@@ -71,3 +71,15 @@ test('every sea-lane waypoint between ports is at sea (the Panama canal excepted
   }
 });
 
+
+test('the China outline covers its cities, Taiwan, Hainan and the claimed border areas, and stops at its neighbours', async () => {
+  const {inChina} = await import('../dist/globe-geo.js');
+  const {CHINA_SEA_DASHES} = await import('../dist/world-land.js');
+  const inside = {北京: [116.4, 39.9], 上海: [121.4, 31.2], 香港: [114.1, 22.4], 乌鲁木齐: [87.6, 43.8], 喀什: [76, 39.5], 拉萨: [91.1, 29.6], 漠河: [122.5, 53],
+    哈尔滨: [126.6, 45.8], 西双版纳: [100.8, 22], 台北: [121.5, 25], 高雄: [120.3, 22.6], 海口: [110.3, 20], 三亚: [109.5, 18.3], 阿克赛钦: [79.5, 35], 藏南: [93, 27.6]};
+  const outside = {乌兰巴托: [106.9, 47.9], 首尔: [127, 37.5], 平壤: [125.7, 39], 海参崴: [131.9, 43.1], 河内: [105.8, 21], 新德里: [77.2, 28.6], 加德满都: [85.3, 27.7],
+    阿拉木图: [76.9, 43.2], 仰光: [96.2, 16.8], 黄海: [123, 36], 东京: [139.7, 35.7]};
+  for (const [name, [lon, lat]] of Object.entries(inside)) assert.equal(inChina(lon, lat), true, name);
+  for (const [name, [lon, lat]] of Object.entries(outside)) assert.equal(inChina(lon, lat), false, name);
+  assert.equal(CHINA_SEA_DASHES.length, 10, 'ten sea dashes');
+});

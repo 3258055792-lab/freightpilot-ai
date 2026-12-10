@@ -1,6 +1,6 @@
 // 首页地球用的地理计算：港口坐标、海上航道、航线和货箱当前位置。不依赖页面，可单独测试。
 // 航道是手工挑的几十个海上节点（马六甲、苏伊士、巴拿马、好望角等），只求航线别穿过大陆，不是精确航海图。
-import {LAND, LAKES} from './world-land.js';
+import {LAND, LAKES, CHINA_BORDER, CHINA_COAST, CHINA_ISLANDS} from './world-land.js';
 
 export const D = Math.PI / 180;
 
@@ -184,3 +184,11 @@ export function land(lon, lat) {
   lon = ((lon + 540) % 360) - 180;
   return within(LAND_BOX, lon, lat) && !within(LAKE_BOX, lon, lat);
 }
+
+// 是否在中国境内（大陆国境线 + 海岸线围成的范围，加台湾、海南）
+const CHINA = [...CHINA_BORDER, ...CHINA_COAST.slice(1, -1)];
+const CHINA_BOX = [[CHINA, box(CHINA)], ...CHINA_ISLANDS.map(p => [p, box(p)])];
+export function inChina(lon, lat) {
+  return within(CHINA_BOX, ((lon + 540) % 360) - 180, lat);
+}
+
