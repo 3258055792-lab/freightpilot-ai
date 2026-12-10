@@ -144,12 +144,13 @@ function watchView(store){
 }
 async function handleWatch(req,res,{origin,watcher,getSource,user},json){
   const path=new URL(req.url,origin).pathname;
+  // 读不排队：写入是整文件替换（先写临时文件再改名），读到的总是完整的一版，慢的数据源不会卡住页面
   if(path==='/watches/summary'&&req.method==='GET'){
-    const store=await watcher.run(async s=>s);
+    const store=readWatchStore(watcher.file);
     return json(200,{alerts:store.reports.filter(r=>!r.read&&r.kind==='exception').length,active:store.watches.filter(w=>w.status==='active').length});
   }
   if(path==='/watches'&&req.method==='GET'){
-    const store=await watcher.run(async s=>s);
+    const store=readWatchStore(watcher.file);
     return json(200,{enabled:Boolean(getSource()),...watchView(store)});
   }
   if(req.method!=='POST')return json(405,{error:'请求无效'});

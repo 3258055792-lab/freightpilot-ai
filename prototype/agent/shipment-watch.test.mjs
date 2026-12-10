@@ -157,3 +157,21 @@ test('without a tracking source monitoring cannot start; without a watch file th
   await once(closed, 'listening');
   assert.equal((await fetch('http://127.0.0.1:' + closed.address().port + '/watches')).status, 404);
 });
+
+test('page reads do not wait behind a slow data source', async t => {
+  let release;
+  const slow = {exampleBill: 'X', watchBills: [], async searchByBill(bill) {
+    await new Promise(resolve => { release = resolve; });
+    return {orders: [{bill, containers: []}], morePages: false};
+  }};
+  const w = await start(t, {trackingSource: slow});
+  const creating = w.post('/watches', {bill: 'TESTBILL01'});
+  while (!release) await new Promise(resolve => setTimeout(resolve, 10));
+  const started = Date.now();
+  assert.equal((await w.get('/watches/summary')).status, 200);
+  assert.equal((await w.get('/watches')).status, 200);
+  assert.ok(Date.now() - started < 1000, 'reads answered while the source is still pending');
+  release();
+  assert.equal((await creating).status, 201);
+});
+
