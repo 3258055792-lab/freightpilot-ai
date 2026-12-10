@@ -751,9 +751,11 @@ def calculate(book, card_id, shipment, quote_date=None):
         elif enabled and volume is None and not vol.get('from_pieces'):
             block('MISSING_INPUT', '本卡按实重与体积重取大计费，需要总体积')
         elif enabled and volume is not None:
-            factor = (Decimal(vol['kg_per_m3']) if 'kg_per_m3' in vol
-                      else Decimal(1000000) / Decimal(vol['divisor_cm3_per_kg']))
-            chargeable = max(facts['weight_kg'], volume * factor)
+            # Multiply before dividing: 1000000/6000 is a repeating decimal, and rounding that factor
+            # first left 0.18 m³ at 30.000…06 kg, which a step-up rule billed as the next band.
+            volumetric = (volume * Decimal(vol['kg_per_m3']) if 'kg_per_m3' in vol
+                          else volume * Decimal(1000000) / Decimal(vol['divisor_cm3_per_kg']))
+            chargeable = max(facts['weight_kg'], volumetric)
     limits = card.get('limits') or {}
     for key, fact, label in (('max_weight_kg', 'weight_kg', '重量'), ('max_volume_m3', 'volume_m3', '体积'),
                              ('max_kg_per_m3', 'density_kg_per_m3', '密度')):
