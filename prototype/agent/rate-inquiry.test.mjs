@@ -218,3 +218,55 @@ test('when every fitting card is out of date nothing is offered or priced', asyn
   assert.match(result.reason, /报价日 2027-05-01 都不在有效期内/);
   assert.equal(approval.calls.length, 0);
 });
+
+// 在合成库里改某本运价簿全部卡的有效期；validity 为 null 时删掉（只改测试用的临时库）
+function setValidity(rateDb, book, validity) {
+  execFileSync(storePython, ['-c', `import json, sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); v = json.loads(sys.argv[3])
+row = c.execute('SELECT book_json FROM books WHERE id = ?', (int(sys.argv[2]),)).fetchone(); b = json.loads(row[0])
+for card in b['cards']:
+    card.pop('validity', None)
+    if v: card['validity'] = v
+c.execute('UPDATE books SET book_json = ? WHERE id = ?', (json.dumps(b, ensure_ascii=False), int(sys.argv[2]))); c.commit()`, rateDb, String(book), JSON.stringify(validity)]);
+}
+
+test('an expired model pick is replaced by a card known to be valid before one whose validity is unknown', async t => {
+  const rateDb = await twoBooks(t);
+  const third = join(rateDb, '..', 'template-3.json');
+  writeFileSync(third, JSON.stringify({...JSON.parse(readFileSync(template, 'utf8')), id: 'SYN-TPL-3'}));
+  execFileSync(storePython, ['rate_store.py', 'import', join(rateDb, '..', 'synthetic-quotes.xlsx'), third, '--db', rateDb], {cwd: prototype, env: {...process.env, PYTHONUTF8: '1'}, stdio: 'ignore'});
+  await rateStore({op: 'review', book: 3, action: 'confirm', cards: ['AIR-美国-带电'], by: '合成核对人'}, rateDb);
+  setValidity(rateDb, 1, {until: '2026-12-01'});  // A：已过期
+  setValidity(rateDb, 2, {until: '2027-03-31'});  // C：较早导入，仍有效
+  setValidity(rateDb, 3, null);                     // B：最新导入，有效期未写，排在最前
+  const calls = [];
+  const approval = {request(input) { calls.push(input); return Promise.resolve('allowed-once'); }};
+  const run = card => runRateInquiry({date: day, prompt: inquiry, rateDb, approval, baseUrl, fetchImpl: model(call('rate_quote', {...quoteArgs, book: card}, 'a')).fetchImpl});
+
+  // 模型选 A（过期）：默认换成 C（有效），B 仍可改选
+  let result = await run(1);
+  assert.deepEqual(calls[0].choices.map(c => c.key), ['2:AIR-美国-带电', '3:AIR-美国-带电']);
+  assert.match(calls[0].reason, /运价卡：AIR 美国 带电（运价簿 2 /);
+  assert.match(calls[0].reason, /- AIR 美国 带电（运价簿 3 · 时效 4-6 天 · 有效期未写明，待核实，只给部分合计）/);
+  assert.match(calls[0].reason, /- AIR 美国 带电（运价簿 1 · 时效 4-6 天 · 已于 2026-12-01 到期，不能选）/);
+  assert.equal(result.quote.card.book, 2);
+  assert.equal(result.quote.result.complete, true);
+  assert.match(rateQuoteReceipt(result.quote).text, /已换成这张有效的卡/);
+  assert.match(rateQuoteReceipt(result.quote).text, /\n合计：/);
+
+  // 模型选 C 或 B：保留模型的卡，不算换卡
+  result = await run(2);
+  assert.equal(result.quote.card.book, 2);
+  assert.equal(result.quote.replaced_outdated, false);
+  result = await run(3);
+  assert.deepEqual(calls[2].choices.map(c => c.key), ['3:AIR-美国-带电', '2:AIR-美国-带电']);
+  assert.equal(result.quote.card.book, 3);
+  assert.equal(result.quote.result.complete, false);
+  assert.match(rateQuoteReceipt(result.quote).text, /已计部分合计：/);
+
+  // 两个页面同一规则：运价确认页的试算（直接调运价库）给出同样的合计标签
+  for (const [book, complete] of [[2, true], [3, false]]) {
+    const direct = await rateStore({op: 'quote', book, card: 'AIR-美国-带电', date: day, shipment: {destination_country: '美国', category: '带电', weight_kg: '50', volume_m3: '0.3', pieces: 3}}, rateDb);
+    assert.equal(direct.body.complete, complete);
+  }
+});

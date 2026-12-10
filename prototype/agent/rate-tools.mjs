@@ -93,9 +93,12 @@ export function rateToolRegistry({approval, rateDb, date: quoteDate} = {}) {
       // Only cards valid on the quote day (or with no dates on the sheet) can be picked; the
       // default is the model's card unless it is out of date. Names, transit and validity only, never prices.
       const route = [modelPick, ...cards.filter(c => c !== modelPick && c.mode === modelPick.mode)];
-      const choices = route.filter(usable);
       const outdated = route.filter(c => !usable(c));
-      const proposed = choices[0];
+      // Keep the model's card while it is usable. Otherwise default to a card known to be valid,
+      // and only when there is none, to one whose validity is unknown.
+      const proposed = usable(modelPick) ? modelPick
+        : route.find(c => c.validity_state === 'valid') ?? route.find(c => c.validity_state === 'unknown');
+      const choices = proposed ? [proposed, ...route.filter(c => c !== proposed && usable(c))] : [];
       if (!proposed) return JSON.stringify(blocked(`这条线路已确认的运价卡在报价日 ${date} 都不在有效期内，请先更新运价。`));
       if (proposed.needs_postcode && !args.postcode) return JSON.stringify(blocked('这张卡按邮编分区计价，需要客户提供收件邮编。'));
       const others = choices.slice(1);

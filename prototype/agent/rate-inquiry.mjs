@@ -109,7 +109,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
 export function rateQuoteReceipt(quote) {
   const {card, result} = quote ?? {};
   if (!card || !result) return null;
-  const head = `运价卡：${card.name}（运价簿 ${card.book} · ${card.file}）${quote.chosen_by_operator ? ' · 操作员改选' : ''}${quote.replaced_outdated ? ' · 模型所选的卡不在有效期内，已换成这张' : ''}\n线路：${card.country} · ${card.mode_label}${card.transit ? ' · 时效 ' + card.transit : ''}${quote.date ? '\n报价日：' + quote.date : ''}`;
+  const head = `运价卡：${card.name}（运价簿 ${card.book} · ${card.file}）${quote.chosen_by_operator ? ' · 操作员改选' : ''}${quote.replaced_outdated ? ' · 模型所选的卡不在有效期内，已换成这张' + (card.validity_state === 'unknown' ? '有效期待核实的卡' : '有效的卡') : ''}\n线路：${card.country} · ${card.mode_label}${card.transit ? ' · 时效 ' + card.transit : ''}${quote.date ? '\n报价日：' + quote.date : ''}`;
   if (result.status !== 'ok') {
     return {ok: false, text: head + '\n不能试算：\n' + (result.blocked || []).map(b => '- ' + b.message).join('\n')};
   }
