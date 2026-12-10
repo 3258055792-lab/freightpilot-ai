@@ -280,7 +280,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     }
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   }
-  // 中国国境线：陆地国境线用发光虚线，海岸线和台湾、海南用细点线，南海断续线用粗短线段
+  // 中国国境线：陆地国境线用发光虚线，海岸线和台湾、海南用细点线，南海断续线用细短线段
   const CN = {border: densify(CHINA_BORDER, .6), coast: densify(CHINA_COAST, .6), islands: CHINA_ISLANDS.map(p => densify([...p, p[0]], .4)),
     dashes: CHINA_SEA_DASHES.map(d => densify(d, .3))};
   function china(time, color, glow) {
@@ -292,17 +292,8 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     ctx.setLineDash([6, 4]); ctx.lineDashOffset = reduceMotion() ? 0 : -(time / 90) % 10; ctx.lineWidth = 1.8; ctx.strokeStyle = hexA(color, .95); line(CN.border);
     ctx.setLineDash([1.5, 3.5]); ctx.lineDashOffset = 0; ctx.lineWidth = 1.4; ctx.strokeStyle = hexA(color, .8);
     line(CN.coast); for (const p of CN.islands) line(p);
-    ctx.setLineDash([]); ctx.lineWidth = 2.6; ctx.strokeStyle = hexA(color, .95);
+    ctx.setLineDash([]); ctx.lineWidth = 1.3; ctx.strokeStyle = hexA(color, .75);
     for (const d of CN.dashes) line(d);
-    // 「中国」字样
-    const [x, y, z] = project(103, 35.5);
-    if (z > .25) {
-      ctx.globalAlpha = Math.min(1, (z - .25) * 3);
-      ctx.font = `600 ${Math.max(14, R / 13)}px ui-serif, "Songti SC", "STSong", serif`;
-      ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = colors.night ? 'rgba(17,13,10,.75)' : 'rgba(250,249,245,.85)';
-      ctx.strokeText('中国', x, y); ctx.fillStyle = color; ctx.fillText('中国', x, y);
-      ctx.textAlign = 'start'; ctx.globalAlpha = 1;
-    }
     ctx.restore();
   }
   function line(pts) {
