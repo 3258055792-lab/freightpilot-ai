@@ -13,7 +13,7 @@ import {lookupSop} from './sop.mjs';
 import {caseIntake} from './case-intake.mjs';
 import {rateStore} from './rate-store-client.mjs';
 import {runRateInquiry,rateQuoteReceipt} from './rate-inquiry.mjs';
-import {ROLES,createInvite,defaultOperatorsFile,listAccounts,readOperators,register,removeOperator,revokeInvite,roleOf,setRole,verifyOperator} from './operators.mjs';
+import {PERMS,ROLES,createInvite,defaultOperatorsFile,listAccounts,permsOf,readOperators,register,removeManaged,revokeInvite,roleOf,setPerms,verifyOperator} from './operators.mjs';
 import {checkWatch,defaultWatchFile,newWatch,publicWatch,readWatchStore,writeWatchStore} from './shipment-watch.mjs';
 
 const systemPython=process.platform==='win32'?'python':'python3';
@@ -50,7 +50,7 @@ function currentUser(req,auth){
   const users=readOperators(auth.file);
   if(!Object.hasOwn(users,session.user)){auth.sessions.delete(token);return null;}
   session.seen=Date.now();
-  return {name:session.user,role:roleOf(users[session.user])};
+  return {name:session.user,role:roleOf(users[session.user]),perms:permsOf(users[session.user])};
 }
 function startSession(res,auth,name){
   const token=randomBytes(32).toString('hex');
@@ -63,16 +63,19 @@ function failed(auth,now,json,message){
   if(auth.failures>=5){auth.failures=0;auth.lockedUntil=now+60*1000;return json(429,{error:'连续输错 5 次，请 60 秒后再试'});}
   return json(401,{error:message});
 }
-// 权限：只读账号只能看（GET）；账号管理、数据来源设置、模型设置只有管理员能改
+// 权限：管理员什么都能做。操作员不能管账号、不能改数据来源和模型设置；
+// 其他会改数据的请求按管理员给的授权项放行，没列出的写操作一律不放行。查询类的请求谁都能用。
 const ADMIN_ONLY=[/^\/accounts(\/|$)/,/^\/tracking-probe$/,/^\/model-probe$/];
-// 只读账号也能用的查询：查箱货、查操作规范、按运价表试算（都不改数据）
-const VIEWER_READS=[/^\/container-tracking$/,/^\/sop-lookup$/,/^\/rate-books\/\d{1,9}\/quote$/];
 const ADMIN_WRITE=[/^\/tracking-settings$/,/^\/model-settings$/];
-function forbidden(role,method,path){
-  if(role==='admin')return null;
+const OPEN_READS=[/^\/container-tracking$/,/^\/sop-lookup$/,/^\/rate-books\/\d{1,9}\/quote$/];
+const NEEDS=[[/^\/(inquiries(\/.*)?|drafts|case-intake)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
+function forbidden(who,method,path){
+  if(who.role==='admin')return null;
   if(ADMIN_ONLY.some(r=>r.test(path))||(method!=='GET'&&ADMIN_WRITE.some(r=>r.test(path))))return '只有管理员能做这个操作。';
-  if(role==='viewer'&&method!=='GET'&&!VIEWER_READS.some(r=>r.test(path)))return '只读账号只能查看，不能修改。需要的话请找管理员调整权限。';
-  return null;
+  if(method==='GET'||OPEN_READS.some(r=>r.test(path)))return null;
+  const need=NEEDS.find(([r])=>r.test(path));
+  if(need&&who.perms.includes(need[1]))return null;
+  return need?'管理员还没给你开「'+PERMS[need[1]]+'」的权限，现在只能查看。需要的话请找你的管理员。':'操作员不能做这个操作。';
 }
 async function handleLogin(req,res,{origin,auth},json){
   const path=new URL(req.url,origin).pathname;
@@ -86,13 +89,15 @@ async function handleLogin(req,res,{origin,auth},json){
   if(path==='/login'&&req.method==='POST'){
     const now=Date.now();
     if(auth.lockedUntil>now)return json(429,{error:'连续输错，请 '+Math.ceil((auth.lockedUntil-now)/1000)+' 秒后再试'});
-    const {user,key}=await payload(req,origin,4000);
-    if(!Object.keys(readOperators(auth.file)).length)return json(503,{error:'还没有账号。请先注册，第一个账号是管理员。',setup:true});
+    const {user,key,role:wanted}=await payload(req,origin,4000);
+    if(!Object.keys(readOperators(auth.file)).length)return json(503,{error:'这台电脑上还没有账号，请点下方「注册账号」。',setup:true});
     const name=verifyOperator(auth.file,user,key);
-    if(!name)return failed(auth,now,json,'用户名或口令不对');
+    if(!name)return failed(auth,now,json,'账号或口令不对');
     auth.failures=0;
-    startSession(res,auth,name);
     const role=roleOf(readOperators(auth.file)[name]);
+    // 登录卡片上选了管理员或操作员：要和账号的角色一致
+    if(wanted!==undefined&&wanted!==role)return json(403,{error:'这个账号是'+ROLES[role]+'，请切换到「'+ROLES[role]+'」再登录。',role});
+    startSession(res,auth,name);
     return json(200,{user:name,role,roleName:ROLES[role]});
   }
   if(path==='/register'&&req.method==='POST'){
@@ -108,21 +113,17 @@ async function handleLogin(req,res,{origin,auth},json){
   }
   return json(405,{error:'请求无效'});
 }
-// 账号管理（只有管理员能进来，见 forbidden）
+// 账号管理（只有管理员能进来，见 forbidden）：只管自己邀请来的操作员
 async function handleAccounts(req,res,{origin,auth,me},path,json){
-  const list=()=>({me,roles:ROLES,...listAccounts(auth.file)});
+  const list=()=>({me,perms:PERMS,...listAccounts(auth.file,me)});
   if(path==='/accounts'&&req.method==='GET')return json(200,list());
   if(req.method!=='POST')return json(405,{error:'请求无效'});
   const input=await payload(req,origin);
   try{
-    if(path==='/accounts/invites'){const invite=createInvite(auth.file,input.role,me);return json(200,{invite,...list()});}
-    if(path==='/accounts/invites/revoke'){revokeInvite(auth.file,input.id);return json(200,list());}
-    if(path==='/accounts/role'){setRole(auth.file,input.user,input.role);return json(200,list());}
-    if(path==='/accounts/remove'){
-      if(input.user===me)return json(400,{error:'不能删除自己的账号'});
-      if(!removeOperator(auth.file,input.user,{keepAdmin:true}))return json(404,{error:'没有这个账号'});
-      return json(200,list());
-    }
+    if(path==='/accounts/invites'){const invite=createInvite(auth.file,me);return json(200,{invite,...list()});}
+    if(path==='/accounts/invites/revoke'){revokeInvite(auth.file,me,input.id);return json(200,list());}
+    if(path==='/accounts/perms'){setPerms(auth.file,me,input.user,input.perms);return json(200,list());}
+    if(path==='/accounts/remove'){removeManaged(auth.file,me,input.user);return json(200,list());}
   }catch(error){return json(400,{error:error.message});}
   return json(404,{error:'不存在'});
 }
@@ -273,9 +274,9 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
         return json(401,{error:'请先登录'});
       }
       if(path==='/accounts.html'&&who.role!=='admin'){res.writeHead(302,{Location:'/'});return res.end();}
-      const denied=forbidden(who.role,req.method,path);
+      const denied=forbidden(who,req.method,path);
       if(denied)return json(403,{error:denied});
-      if(path==='/me'&&req.method==='GET')return json(200,{user:who.name,role:who.role,roleName:ROLES[who.role]});
+      if(path==='/me'&&req.method==='GET')return json(200,{user:who.name,role:who.role,roleName:ROLES[who.role],perms:who.perms});
       if(path==='/accounts'||path.startsWith('/accounts/'))return await handleAccounts(req,res,{origin,auth,me:who.name},path,json);
     }
     // A source passed at startup wins; otherwise the one saved on the tracking page is read,

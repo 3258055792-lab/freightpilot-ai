@@ -11,12 +11,12 @@
   "dist/home-globe.js": "fe54288f07bc8a388511ac75a01df3f9959af4bcecc7f07c7620fd5b4a911a24",
   "dist/index.html": "d8a7e0b0fba6f988f0e2078fa30c2644409eaf62628e4ef57ec655794fddd00e",
   "dist/inquiry-panel.js": "f9236b16ec7de3939e14f10c9696d08243ac20bc31e1fab57f9a1728384ce584",
-  "dist/login.html": "d66de4fcc48a8508042c4b8ef7be02f4533a80e0a9f8ae77d6dbdc0f743d5c99",
-  "dist/nav.js": "45d4f89511de518566c57c22fcab561bd57c5e7cc683bca8371224a2eaceaaf9",
+  "dist/login.html": "3cf9de0bc08094c18aa5ed06f7390e94db23a7ef265e3be8e327b07304a51c87",
+  "dist/nav.js": "85c7a82f407faf17f622201a542eb90ff71797bc7d53f2af98d0833594716ca5",
   "dist/rates-review.js": "5e5bb41ebd172e0a10af8622543a2310942b7a4c90f9e88cb54f2fdb20f11de4",
   "dist/rates.html": "0a278e9b8d471c6792f39fbf2576652bbf9c070390f09aedf40a8bb8fff80f4d",
   "dist/rates.js": "9ec2c02a9f1e5fadf36d999726a66f211d885847f9f6d92db2b5a43dac29810e",
-  "dist/style.css": "252b103654b74c7fa58225d55257c259ab0923e8457de8d0510bbc163bb9a9c4",
+  "dist/style.css": "1bc1416f5f7c98a5f9c44114aa3bf258665f85efeff7c243a04b08006563f559",
   "dist/tracking-watch.js": "97efc6ca9db7324b3730ccee8e6f289c6ea582cb95c9d1df0101dc5c750307b0",
   "dist/tracking.html": "14401666e9ff3fc36128c46d05e5e06e660c05818d8db784a0769e523d8a5b8b",
   "dist/tracking.js": "a2692fd421077a4851e116884665bd6270904ec1e64240a0942d00abde5f789b",
@@ -33,6 +33,6 @@
   "tests/tracking-watch.test.mjs": "befb9caf679a031bac5306ef1fa9459fa83202213f5dea34d1d17f352522b4f1",
   "tests/ui-regression.test.mjs": "ec53bea2b34a9c3fce54ddf75a21fc5e57aec1cf4e72c92f5f4d22a0e99a2c4d",
   "tests/workflow.test.mjs": "1d253adb7469f6c081ba98c1c30e6b19157bbd2d6f551f3603150ef245c9721d",
-  "dist/accounts.html": "a03c874d9a389d0475edadad25b7e70ac6942e8c442075c0c3e59d227085a3ae",
-  "dist/accounts.js": "7106ed0a7b30e4767542940f656a75e8f5525f760b6dc4460766aa6e681b4fc6"
+  "dist/accounts.html": "1ccf98b11b0b8f5e79a7ce228b2717a8be681203769099171f02db535117414e",
+  "dist/accounts.js": "458e1fb10585406e93df1d7d1bce37436cac3e153069f9d0ad99b66712dd5bfb"
 }

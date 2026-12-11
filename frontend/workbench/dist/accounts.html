@@ -12,18 +12,11 @@
   <aside class="sidebar" data-page="accounts"><a href="index.html">返回工作台首页</a></aside>
   <main class="main content">
     <h1>账号管理</h1>
-    <p class="muted">只有管理员能打开这一页。同事凭你生成的邀请码在登录页注册，邀请码决定角色；改角色、删账号马上生效，对方不用重新登录。</p>
+    <p class="muted">这里管的是凭你的邀请码注册的操作员。新操作员默认全部授权；取消勾选后马上生效，对方不用重新登录。注销后对方会被立即退出，要重新发邀请码才能再注册。</p>
     <section class="card spaced">
-      <div class="card-head"><h2>生成邀请码</h2><span class="badge neutral">7 天内有效 · 只能用一次</span></div>
+      <div class="card-head"><h2>邀请操作员</h2><span class="badge neutral">7 天内有效 · 只能用一次</span></div>
       <div class="card-body">
-        <form id="invite-form" class="invite-form">
-          <label>角色<select id="invite-role">
-            <option value="operator">操作员：询价、确认运价、报价、货箱监控</option>
-            <option value="viewer">只读：只能查看和查询，不能确认或修改</option>
-            <option value="admin">管理员：全部功能，管账号和设置</option>
-          </select></label>
-          <button class="primary">生成邀请码</button>
-        </form>
+        <form id="invite-form" class="invite-form"><button class="primary">生成操作员邀请码</button></form>
         <div id="invite-result" class="invite-result" hidden>
           <code id="invite-code"></code>
           <button type="button" id="invite-copy">复制</button>
@@ -33,12 +26,12 @@
       </div>
     </section>
     <section class="card spaced">
-      <div class="card-head"><h2>账号</h2><span class="badge neutral" id="count"></span></div>
-      <div class="table-wrap"><table><thead><tr><th>账号</th><th>角色</th><th>最近设置口令</th><th></th></tr></thead><tbody id="accounts"></tbody></table></div>
+      <div class="card-head"><h2>我的操作员</h2><span class="badge neutral" id="count"></span></div>
+      <div class="table-wrap"><table><thead><tr><th>账号</th><th>授权（勾选的才能做，其余只能查看）</th><th>最近设置口令</th><th></th></tr></thead><tbody id="operators"></tbody></table></div>
     </section>
     <section class="card spaced">
       <div class="card-head"><h2>还没用的邀请码</h2></div>
-      <div class="table-wrap"><table><thead><tr><th>角色</th><th>生成人</th><th>到期</th><th></th></tr></thead><tbody id="invites"></tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>到期</th><th></th></tr></thead><tbody id="invites"></tbody></table></div>
     </section>
   </main>
   </div>

@@ -78,9 +78,9 @@ const MOON='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 10.2A5.5 
 // 服务端登录后在页面里放 <meta name="workbench-user">；静态打开时没有，就不显示账号和退出
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const signedInUser=typeof document!=='undefined'&&document.querySelector('meta[name="workbench-user"]')?.content||'';
-// 角色：admin 管理员 / operator 操作员 / viewer 只读，服务端登录后放在 <meta name="workbench-role">
+// 角色：admin 管理员 / operator 操作员，服务端登录后放在 <meta name="workbench-role">
 export const signedInRole=typeof document!=='undefined'&&document.querySelector('meta[name="workbench-role"]')?.content||'';
-const ROLE_NAMES={admin:'管理员',operator:'操作员',viewer:'只读'};
+const ROLE_NAMES={admin:'管理员',operator:'操作员'};
 const userHTML=signedInUser?'<div class="signed-in"><span title="当前登录">'+esc(signedInUser)+(ROLE_NAMES[signedInRole]?'<em class="role">'+ROLE_NAMES[signedInRole]+'</em>':'')+'</span><button type="button" data-logout>退出</button></div>':'';
 export const footHTML='<div class="sidebar-foot">'+userHTML+'<div class="theme" role="group" aria-label="白天 / 黑夜">'+
   '<button type="button" data-theme-set="day" aria-pressed="false">'+SUN+'DAY</button>'+

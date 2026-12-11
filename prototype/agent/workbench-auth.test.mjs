@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {projectPython} from '../harness/freight-plugin.mjs';
-import {addOperator, createInvite, readOperators, roleOf, verifyOperator} from './operators.mjs';
+import {addOperator, createInvite, readOperators, register, roleOf, verifyOperator} from './operators.mjs';
 import {startWorkbench} from './workbench.mjs';
 
 const python = process.env.FREIGHT_PYTHON || (existsSync(projectPython) ? projectPython : (process.platform === 'win32' ? 'python' : 'python3'));
@@ -79,7 +79,7 @@ test('without a session pages redirect to the login page and data routes answer 
   assert.equal((await w.request('/inquiries', {method: 'POST', body: {prompt: 'x'}})).status, 401);
   const page = await w.request('/login');
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /账号 · USERNAME/);
+  assert.match(await page.text(), /输入你的账号/);
   assert.equal((await w.request('/login.html')).status, 302);
 });
 
@@ -124,118 +124,121 @@ test('login needs the same origin and locks for a minute after five wrong keys',
   assert.match((await locked.json()).error, /秒后再试/);
 });
 
-test('with no accounts yet the login asks for the first account, which registers without a code as admin', async t => {
+test('with no accounts the login points to registering; admins register without a code', async t => {
   const w = await start(t, {users: {}});
   assert.deepEqual(await (await w.request('/auth-status')).json(), {hasUsers: false, signedIn: false});
   const res = await w.login('谁', 'whatever-key');
   assert.equal(res.status, 503);
-  assert.equal((await res.json()).setup, true);
-  const first = await w.request('/register', {method: 'POST', body: {user: '机主', key: 'synthetic-key-9'}});
+  assert.match((await res.json()).error, /注册账号/);
+  const first = await w.request('/register', {method: 'POST', body: {role: 'admin', user: '甲公司管理员', key: 'synthetic-key-9'}});
   assert.equal(first.status, 200);
-  assert.deepEqual(await first.json(), {user: '机主', role: 'admin', roleName: '管理员'});
+  assert.deepEqual(await first.json(), {user: '甲公司管理员', role: 'admin', roleName: '管理员'});
   w.setCookie(first.headers.get('set-cookie').split(';')[0]);
   assert.equal((await w.request('/index.html')).status, 200, 'registering signs you in');
   w.setCookie('');
-  const second = await w.request('/register', {method: 'POST', body: {user: '路人', key: 'synthetic-key-8'}});
-  assert.equal(second.status, 401, 'once an account exists, registering needs an invite');
-  assert.match((await second.json()).error, /邀请码/);
+  const second = await w.request('/register', {method: 'POST', body: {role: 'admin', user: '乙公司管理员', key: 'synthetic-key-8'}});
+  assert.equal(second.status, 200, 'another company can register its own admin');
+  const noCode = await w.request('/register', {method: 'POST', body: {role: 'operator', user: '路人', key: 'synthetic-key-7'}});
+  assert.equal(noCode.status, 401, 'operators need an invite');
+  assert.match((await noCode.json()).error, /邀请码/);
+  assert.equal((await w.request('/register', {method: 'POST', body: {user: '没选角色', key: 'synthetic-key-6'}})).status, 400);
 });
 
-test('an invite code registers one account with its role, once, and is stored only as a hash', async t => {
+test('an operator invite registers one operator under the admin who made it, once, and is stored only as a hash', async t => {
   const w = await start(t);
   await w.login('核对员甲', 'synthetic-key-1');
-  const made = await w.request('/accounts/invites', {method: 'POST', body: {role: 'operator'}});
+  const made = await w.request('/accounts/invites', {method: 'POST', body: {}});
   assert.equal(made.status, 200);
   const {invite, invites} = await made.json();
   assert.match(invite.code, /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
   assert.equal(invites.length, 1);
   assert.doesNotMatch(readFileSync(w.operatorsFile, 'utf8'), new RegExp(invite.code.replace(/-/g, '-?')));
   w.setCookie('');
-  const used = await w.request('/register', {method: 'POST', body: {code: invite.code.toLowerCase().replace(/-/g, ' '), user: '操作员乙', key: 'synthetic-key-2'}});
+  const used = await w.request('/register', {method: 'POST', body: {role: 'operator', code: invite.code.toLowerCase().replace(/-/g, ' '), user: '操作员乙', key: 'synthetic-key-2'}});
   assert.equal(used.status, 200, 'codes are read case- and separator-insensitively');
-  assert.equal((await used.json()).role, 'operator');
-  const again = await w.request('/register', {method: 'POST', body: {code: invite.code, user: '操作员丙', key: 'synthetic-key-3'}});
+  assert.deepEqual(await used.json(), {user: '操作员乙', role: 'operator', roleName: '操作员'});
+  const saved = readOperators(w.operatorsFile)['操作员乙'];
+  assert.equal(saved.owner, '核对员甲');
+  assert.deepEqual(saved.perms, ['quotes', 'rates', 'watch'], 'new operators start with every permission');
+  const again = await w.request('/register', {method: 'POST', body: {role: 'operator', code: invite.code, user: '操作员丙', key: 'synthetic-key-3'}});
   assert.equal(again.status, 401, 'a code works only once');
-  const taken = createInvite(w.operatorsFile, 'viewer', '核对员甲');
-  const clash = await w.request('/register', {method: 'POST', body: {code: taken.code, user: '核对员甲', key: 'synthetic-key-4'}});
+  const taken = createInvite(w.operatorsFile, '核对员甲');
+  const clash = await w.request('/register', {method: 'POST', body: {role: 'operator', code: taken.code, user: '核对员甲', key: 'synthetic-key-4'}});
   assert.equal(clash.status, 400, 'an existing name cannot be taken over');
   assert.equal(verifyOperator(w.operatorsFile, '核对员甲', 'synthetic-key-1'), '核对员甲');
-  const expired = createInvite(w.operatorsFile, 'viewer', '核对员甲', Date.now() - 8 * 86400000);
-  assert.equal((await w.request('/register', {method: 'POST', body: {code: expired.code, user: '迟到的人', key: 'synthetic-key-5'}})).status, 401, 'codes expire after 7 days');
+  const expired = createInvite(w.operatorsFile, '核对员甲', Date.now() - 8 * 86400000);
+  assert.equal((await w.request('/register', {method: 'POST', body: {role: 'operator', code: expired.code, user: '迟到的人', key: 'synthetic-key-5'}})).status, 401, 'codes expire after 7 days');
 });
 
-test('the role picked on the register page must match the invite code, and the first account must be admin', async t => {
-  const w = await start(t);
-  const operatorCode = createInvite(w.operatorsFile, 'operator', '核对员甲').code;
-  const asAdmin = await w.request('/register', {method: 'POST', body: {code: operatorCode, role: 'admin', user: '想当管理员', key: 'synthetic-key-2'}});
-  assert.equal(asAdmin.status, 400);
-  assert.match((await asAdmin.json()).error, /「操作员」用的，不能注册「管理员」/);
-  const right = await w.request('/register', {method: 'POST', body: {code: operatorCode, role: 'operator', user: '操作员乙', key: 'synthetic-key-2'}});
-  assert.equal(right.status, 200, 'a mismatch does not use up the code');
-  assert.equal((await right.json()).role, 'operator');
-  const adminCode = createInvite(w.operatorsFile, 'admin', '核对员甲').code;
-  const admin = await w.request('/register', {method: 'POST', body: {code: adminCode, role: 'admin', user: '管理员丙', key: 'synthetic-key-3'}});
-  assert.deepEqual(await admin.json(), {user: '管理员丙', role: 'admin', roleName: '管理员'});
-
-  const empty = await start(t, {users: {}});
-  const first = await empty.request('/register', {method: 'POST', body: {role: 'operator', user: '机主', key: 'synthetic-key-9'}});
-  assert.equal(first.status, 400);
-  assert.match((await first.json()).error, /第一个账号只能是管理员/);
+test('the role picked on the sign-in card must match the account', async t => {
+  const users = {'管理员甲': 'synthetic-key-1', '操作员乙': 'synthetic-key-2'};
+  const w = await start(t, {users, roles: {'操作员乙': 'operator'}});
+  const post = body => w.request('/login', {method: 'POST', body});
+  const wrong = await post({user: '操作员乙', key: 'synthetic-key-2', role: 'admin'});
+  assert.equal(wrong.status, 403);
+  assert.match((await wrong.json()).error, /这个账号是操作员，请切换到「操作员」/);
+  assert.equal(wrong.headers.get('set-cookie'), null, 'no session for the wrong role');
+  const right = await post({user: '操作员乙', key: 'synthetic-key-2', role: 'operator'});
+  assert.deepEqual(await right.json(), {user: '操作员乙', role: 'operator', roleName: '操作员'});
+  assert.equal((await post({user: '管理员甲', key: 'synthetic-key-1', role: 'admin'})).status, 200);
 });
 
 test('wrong invite codes count toward the five-try lock', async t => {
   const w = await start(t);
-  for (let i = 0; i < 4; i++) assert.equal((await w.request('/register', {method: 'POST', body: {code: 'AAAA-AAAA-AAA' + i, user: '猜码' + i, key: 'synthetic-key-1'}})).status, 401);
-  assert.equal((await w.request('/register', {method: 'POST', body: {code: 'AAAA-AAAA-AAAA', user: '猜码', key: 'synthetic-key-1'}})).status, 429);
+  for (let i = 0; i < 4; i++) assert.equal((await w.request('/register', {method: 'POST', body: {role: 'operator', code: 'AAAA-AAAA-AAA' + i, user: '猜码' + i, key: 'synthetic-key-1'}})).status, 401);
+  assert.equal((await w.request('/register', {method: 'POST', body: {role: 'operator', code: 'AAAA-AAAA-AAAA', user: '猜码', key: 'synthetic-key-1'}})).status, 429);
   assert.equal((await w.login('核对员甲', 'synthetic-key-1')).status, 429, 'login waits out the same lock');
 });
 
-test('read-only accounts only look, operators cannot manage accounts or data sources, admins can', async t => {
-  const users = {'管理员甲': 'synthetic-key-1', '操作员乙': 'synthetic-key-2', '只读丙': 'synthetic-key-3'};
-  const w = await start(t, {users, roles: {'操作员乙': 'operator', '只读丙': 'viewer'}});
-  const as = async name => { w.setCookie(''); await w.login(name, users[name]); };
-  await as('只读丙');
-  assert.equal((await w.request('/index.html')).status, 200);
-  assert.match(await (await w.request('/index.html')).text(), /name="workbench-role" content="viewer"/);
-  assert.deepEqual(await (await w.request('/me')).json(), {user: '只读丙', role: 'viewer', roleName: '只读'});
-  const write = await w.request('/drafts', {method: 'POST', body: {}});
-  assert.equal(write.status, 403);
-  assert.match((await write.json()).error, /只读/);
-  assert.notEqual((await w.request('/sop-lookup', {method: 'POST', body: {question: '巴西'}})).status, 403, 'lookups stay open to read-only accounts');
-  assert.equal((await w.request('/accounts')).status, 403);
-  assert.equal((await w.request('/accounts.html')).status, 302, 'the account page sends non-admins home');
-  await as('操作员乙');
-  assert.notEqual((await w.request('/drafts', {method: 'POST', body: {}})).status, 403);
-  assert.equal((await w.request('/accounts')).status, 403);
-  assert.equal((await w.request('/model-settings', {method: 'POST', body: {}})).status, 403);
-  assert.equal((await w.request('/accounts/invites', {method: 'POST', body: {role: 'admin'}})).status, 403, 'operators cannot mint invites');
-  await as('管理员甲');
-  assert.match(await (await w.request('/accounts.html')).text(), /账号管理/);
-  const list = await (await w.request('/accounts')).json();
-  assert.deepEqual(list.accounts.map(a => [a.name, a.role]), [['管理员甲', 'admin'], ['操作员乙', 'operator'], ['只读丙', 'viewer']]);
-  assert.ok(list.accounts.every(a => !('hash' in a) && !('salt' in a)), 'no hashes leave the server');
-});
-
-test('role changes and removals apply to open sessions at once, and the last admin stays', async t => {
+test('operators do what their admin allows; only admins manage accounts and settings', async t => {
   const users = {'管理员甲': 'synthetic-key-1', '操作员乙': 'synthetic-key-2'};
   const w = await start(t, {users, roles: {'操作员乙': 'operator'}});
-  await w.login('操作员乙', users['操作员乙']);
-  const operator = w.cookie();
-  w.setCookie('');
-  await w.login('管理员甲', users['管理员甲']);
-  const admin = w.cookie();
-  assert.equal((await w.request('/accounts/role', {method: 'POST', body: {user: '管理员甲', role: 'operator'}})).status, 400, 'the only admin cannot step down');
-  assert.equal((await w.request('/accounts/remove', {method: 'POST', body: {user: '管理员甲'}})).status, 400, 'nobody removes themselves');
-  assert.equal((await w.request('/accounts/role', {method: 'POST', body: {user: '操作员乙', role: 'viewer'}})).status, 200);
-  w.setCookie(operator);
-  assert.equal((await w.request('/drafts', {method: 'POST', body: {}})).status, 403, 'the new role applies without signing in again');
-  w.setCookie(admin);
-  assert.equal((await w.request('/accounts/remove', {method: 'POST', body: {user: '操作员乙'}})).status, 200);
-  w.setCookie(operator);
-  assert.equal((await w.request('/index.html')).status, 302, 'a removed account is signed out');
+  const as = async name => { w.setCookie(''); await w.login(name, users[name]); };
+  await as('操作员乙');
+  assert.match(await (await w.request('/index.html')).text(), /name="workbench-role" content="operator"/);
+  assert.notEqual((await w.request('/drafts', {method: 'POST', body: {}})).status, 403, 'terminal-made operators have every permission');
+  assert.equal((await w.request('/accounts')).status, 403);
+  assert.equal((await w.request('/accounts.html')).status, 302, 'the account page sends operators home');
+  assert.equal((await w.request('/model-settings', {method: 'POST', body: {}})).status, 403);
+  assert.equal((await w.request('/accounts/invites', {method: 'POST', body: {}})).status, 403, 'operators cannot mint invites');
+  await as('管理员甲');
+  assert.equal((await w.request('/accounts/perms', {method: 'POST', body: {user: '操作员乙', perms: ['watch']}})).status, 200);
+  await as('操作员乙');
+  const blocked = await w.request('/drafts', {method: 'POST', body: {}});
+  assert.equal(blocked.status, 403, 'the change applies without signing in again');
+  assert.match((await blocked.json()).error, /询价报价/);
+  assert.equal((await w.request('/rate-books/1/reviews', {method: 'POST', body: {}})).status, 403);
+  assert.notEqual((await w.request('/sop-lookup', {method: 'POST', body: {question: '巴西'}})).status, 403, 'lookups stay open');
+  assert.notEqual((await w.request('/watches', {method: 'POST', body: {}})).status, 403, 'the granted item still works');
+  assert.deepEqual((await (await w.request('/me')).json()).perms, ['watch']);
 });
 
-test('accounts made before roles count as admins, and changing a key from the terminal keeps the role', t => {
+test('an admin manages only the operators from their own invites', async t => {
+  const users = {'甲公司管理员': 'synthetic-key-1', '乙公司管理员': 'synthetic-key-2'};
+  const w = await start(t, {users});
+  const as = async name => { w.setCookie(''); await w.login(name, users[name]); };
+  for (const [admin, op] of [['甲公司管理员', '甲的操作员'], ['乙公司管理员', '乙的操作员']]) {
+    const {code} = createInvite(w.operatorsFile, admin);
+    w.setCookie('');
+    assert.equal((await w.request('/register', {method: 'POST', body: {role: 'operator', code, user: op, key: 'synthetic-key-3'}})).status, 200);
+  }
+  await as('甲公司管理员');
+  const list = await (await w.request('/accounts')).json();
+  assert.deepEqual(list.operators.map(o => o.name), ['甲的操作员']);
+  assert.ok(list.operators.every(o => !('hash' in o) && !('salt' in o)), 'no hashes leave the server');
+  assert.equal((await w.request('/accounts/perms', {method: 'POST', body: {user: '乙的操作员', perms: []}})).status, 400, "another admin's operator is off limits");
+  assert.equal((await w.request('/accounts/remove', {method: 'POST', body: {user: '乙的操作员'}})).status, 400);
+  assert.equal((await w.request('/accounts/remove', {method: 'POST', body: {user: '乙公司管理员'}})).status, 400, 'admins are not removable here');
+  const opCookie = await (async () => { w.setCookie(''); await w.login('甲的操作员', 'synthetic-key-3'); return w.cookie(); })();
+  await as('甲公司管理员');
+  assert.equal((await w.request('/accounts/remove', {method: 'POST', body: {user: '甲的操作员'}})).status, 200);
+  w.setCookie(opCookie);
+  assert.equal((await w.request('/index.html')).status, 302, 'a removed operator is signed out at once');
+  await as('乙公司管理员');
+  assert.deepEqual((await (await w.request('/accounts')).json()).operators.map(o => o.name), ['乙的操作员']);
+});
+
+test('accounts made before roles count as admins, and changing a key from the terminal keeps role and owner', t => {
   const dir = mkdtempSync(join(tmpdir(), 'fp-ops-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const file = join(dir, 'operators.json');
@@ -244,9 +247,11 @@ test('accounts made before roles count as admins, and changing a key from the te
   delete data.users['老账号'].role;
   writeFileSync(file, JSON.stringify(data));
   assert.equal(roleOf(readOperators(file)['老账号']), 'admin');
-  addOperator(file, '操作员乙', 'synthetic-key-2', 'operator');
+  const {code} = createInvite(file, '老账号');
+  register(file, {role: 'operator', code, name: '操作员乙', key: 'synthetic-key-2'});
   addOperator(file, '操作员乙', 'synthetic-key-3');
   assert.equal(readOperators(file)['操作员乙'].role, 'operator');
+  assert.equal(readOperators(file)['操作员乙'].owner, '老账号');
   assert.equal(verifyOperator(file, '操作员乙', 'synthetic-key-3'), '操作员乙');
 });
 
