@@ -12,7 +12,8 @@
 </script>
 <style>
 /* 工作台登录页：粒子地球，右上角可切换白天 / 黑夜（记在本机 localStorage freightpilot-theme，和工作台共用）。开场粒子散落全屏，再聚成地球；鼠标靠近会把粒子拨开，离开后自动归位；
-   拖动可以转动地球，点击会荡开一圈。用户名和口令由本机工作台服务核对（prototype/agent/operators.mjs）。
+   拖动可以转动地球，点击会荡开一圈。用户名、口令和邀请码由本机工作台服务核对（prototype/agent/operators.mjs）。
+   卡片标题可切换管理员 / 操作员；点「注册账号」后同一张卡片变成「注册管理员 / 注册操作员」，操作员要填同公司管理员给的邀请码。
    大陆轮廓是手调的粗略色块，不是精确地图。 */
 :root{
   --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC",system-ui,sans-serif;
@@ -94,7 +95,7 @@ canvas#sky{position:fixed;left:0;top:0;display:block}
 .date{margin-top:12px;font:500 12px var(--display);letter-spacing:.3em;color:var(--text)}
 .where{margin-top:8px}
 
-.card{position:absolute;right:56px;top:calc(50% - 175px);width:520px;background:var(--card-edge),var(--card);border:1px solid var(--line2);padding:26px 28px 24px;box-shadow:var(--shadow);overflow:hidden;transition:background .5s,border-color .5s,box-shadow .5s;cursor:default}
+.card{position:absolute;right:56px;top:232px;bottom:96px;margin:auto 0;height:fit-content;width:520px;background:var(--card-edge),var(--card);border:1px solid var(--line2);padding:26px 28px 24px;box-shadow:var(--shadow);overflow:hidden;transition:background .5s,border-color .5s,box-shadow .5s;cursor:default}
 .card::before{content:"";position:absolute;left:0;top:0;width:60px;height:2px;background:var(--clay);box-shadow:0 0 12px var(--clay)}
 .card .bg{position:absolute;right:-8px;top:-6px;font:900 92px/1 var(--display);color:transparent;-webkit-text-stroke:1px var(--ghost);letter-spacing:.02em;pointer-events:none}
 .card .bg2{position:absolute;left:18px;bottom:96px;font:900 72px/1 var(--display);color:transparent;-webkit-text-stroke:1px var(--ghost);pointer-events:none}
@@ -155,6 +156,33 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 .granted.show i::after{content:"";position:absolute;inset:0;background:var(--clay);box-shadow:0 0 10px var(--clay);transform-origin:left;animation:load 1.4s var(--ease) .6s both}
 @keyframes load{from{transform:scaleX(0)}}
 
+.switch{position:relative;margin-top:8px;padding-top:12px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.switch a{color:var(--clay);font-weight:700;text-decoration:none;cursor:pointer}
+.switch a:hover{text-decoration:underline}
+/* 登录卡片上的角色切换：选中的大字，没选中的小字。注册时同一个位置变成「注册管理员 / 注册操作员」 */
+.roletabs{display:flex;align-items:flex-end;gap:16px}
+.roletabs button{border:0;background:none;padding:0 0 6px;cursor:pointer;text-align:left;position:relative;color:var(--faint);transition:color .25s}
+.roletabs button b{display:block;font:900 20px/1 var(--sans);letter-spacing:.04em;transition:font-size .25s,color .25s}
+.roletabs button span{display:block;font:200 11px var(--display);letter-spacing:.3em;margin-top:6px;color:var(--faint)}
+.roletabs button::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:100%;background:var(--clay);box-shadow:0 0 10px var(--clay);transform:scaleX(0);transform-origin:left;transition:transform .35s var(--ease)}
+.roletabs button[aria-selected=true]{color:var(--ink)}
+.roletabs button[aria-selected=true] b{font-size:34px;text-shadow:0 0 24px var(--glow-text)}
+.roletabs button[aria-selected=true] span{color:var(--muted)}
+.roletabs button[aria-selected=true]::after{transform:none}
+.roletabs button:not([aria-selected=true]):hover{color:var(--text)}
+.card.registering .roletabs button b{font-size:17px}
+.card.registering .roletabs button[aria-selected=true] b{font-size:24px}
+.card [data-reg]{display:none}
+.card.registering.op [data-reg]{display:block}
+/* 注册时口令和确认口令上下两排，按钮在右边占两排高 */
+.card.registering .keybar{display:grid;grid-template-columns:1fr auto}
+.card.registering .keybar #key{grid-column:1;grid-row:1}
+.card.registering .keybar #key2{grid-column:1;grid-row:2;border-top:1px solid var(--line2)}
+.card.registering .keybar button{grid-column:2;grid-row:1/3}
+.card.registering .keybar input{letter-spacing:.08em;padding:15px 12px}
+.card.registering .keybar input::placeholder{letter-spacing:.12em}
+.card.registering .avatar svg *{fill:var(--clay-deep)}
+.subtitle{position:absolute;
 .subtitle{position:absolute;left:0;right:0;bottom:30px;text-align:center;white-space:nowrap}
 .subtitle b{font-size:17px;font-weight:700;color:var(--ink);letter-spacing:.08em;text-shadow:0 0 16px var(--glow-text)}
 .subtitle small{display:block;font:500 10px var(--mono);letter-spacing:.24em;color:var(--faint);margin-top:6px}
@@ -214,11 +242,11 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
     <div class="where lbl">■ Workbench</div>
   </div>
 
-  <form class="card rise d3" id="card">
-    <div class="bg" aria-hidden="true">OPERA</div>
-    <div class="bg2" aria-hidden="true">LOGIN</div>
-    <div class="ctop"><span class="lbl">■ Section profile</span><span class="chip">FreightPilot</span></div>
-    <div class="tagrow"><span class="tag2">核对人</span><span class="tag2 state" id="state">SESSION LOCKED</span></div>
+  <form class="card rise d3" id="card" novalidate>
+    <div class="bg" aria-hidden="true" id="bg1">OPERA</div>
+    <div class="bg2" aria-hidden="true" id="bg2">LOGIN</div>
+    <div class="ctop"><span class="lbl" id="kicker">■ Section profile</span><span class="chip">FreightPilot</span></div>
+    <div class="tagrow"><span class="tag2" id="mode-tag">登录</span><span class="tag2 state" id="state">SESSION LOCKED</span></div>
     <div class="who">
       <div class="avatar">
         <span class="corner c1"></span><span class="corner c2"></span>
@@ -226,22 +254,27 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
         <span class="scan"></span>
       </div>
       <div class="id">
-        <h2>核对人<span>Operator</span></h2>
+        <div class="roletabs" role="tablist" aria-label="选择角色">
+          <button type="button" role="tab" data-role="admin" aria-selected="false"><b>管理员</b><span>Admin</span></button>
+          <button type="button" role="tab" data-role="operator" aria-selected="true"><b>操作员</b><span>Operator</span></button>
+        </div>
         <dl>
-          <dt>NAME</dt><dd><input class="user" id="user" placeholder="用户名" aria-label="用户名" autocomplete="username" maxlength="32"></dd>
-          <dt>ROLE</dt><dd>运价确认 · 报价</dd>
+          <dt data-reg>INVITE</dt><dd data-reg><input class="user" id="code" placeholder="管理员给的邀请码" aria-label="邀请码" autocomplete="one-time-code" maxlength="20" spellcheck="false"></dd>
+          <dt>NAME</dt><dd><input class="user" id="user" placeholder="输入你的账号" aria-label="账号" autocomplete="username" maxlength="32" spellcheck="false"></dd>
+          <dt>ROLE</dt><dd id="role-dd">运价确认 · 报价</dd>
         </dl>
       </div>
     </div>
-    <div class="keyhead"><b>口令 · ACCESS KEY</b><span class="attempt" id="attempt">ATTEMPT 00</span></div>
+    <div class="keyhead"><b id="key-title">口令 · ACCESS KEY</b><span class="attempt" id="attempt">ATTEMPT 00</span></div>
     <label class="keybar">
       <input id="key" type="password" placeholder="ENTER ACCESS KEY" aria-label="口令" autocomplete="current-password" maxlength="256">
-      <button type="submit">登录 <i>→</i></button>
+      <input id="key2" type="password" placeholder="再输入一次" aria-label="再输入一次口令" autocomplete="new-password" maxlength="256" hidden>
+      <button type="submit" id="go">登录 <i>→</i></button>
     </label>
-    <div class="hint" id="hint"></div>
-    <div class="granted" id="granted"><div><span class="lbl">Access granted</span><b>欢迎回来</b><span class="lbl" id="gname">正在打开工作台</span><i></i></div></div>
+    <div class="hint" id="hint" role="status" aria-live="polite"></div>
+    <div class="switch"><span id="sw-text">还没有账号？</span> <a href="/register" id="sw-link">注册账号</a></div>
+    <div class="granted" id="granted"><div><span class="lbl">Access granted · 权限通过</span><b id="gtitle">欢迎回来</b><span class="lbl" id="gname">正在打开工作台</span><i></i></div></div>
   </form>
-
   <div class="foot rise d5"><em>POWERED BY <b>FREIGHTPILOT</b></em></div>
 
   <div class="subtitle rise d5">
@@ -463,49 +496,117 @@ const lines=['LINK · ESTABLISHED','RATE DB · OPENED','PARTICLES · ASSEMBLING 
 const ul=document.getElementById('log');
 lines.forEach((t,i)=>{const li=document.createElement('li');li.textContent='· '+t;li.style.animationDelay=(2+i*.3)+'s';ul.appendChild(li)});
 
-const card=document.getElementById('card'),key=document.getElementById('key'),user=document.getElementById('user'),hint=document.getElementById('hint');
-try{user.value=localStorage.getItem('freightpilot.reviewer')||''}catch{}
-let tries=0;
-function setSub(cn,en){document.getElementById('sub-cn').textContent=cn;document.getElementById('sub-en').textContent=en}
-let busy=false;
+const $=id=>document.getElementById(id);
+const card=$('card'),key=$('key'),key2=$('key2'),code=$('code'),user=$('user'),hint=$('hint'),go=$('go');
+const tabs=[...card.querySelectorAll('.roletabs button')];
+const NAMES={admin:'管理员',operator:'操作员'};
+// 两种模式 × 两种角色。登录时选的角色要和账号一致；注册时管理员直接注册，操作员要填同公司管理员给的邀请码
+const ROLE_TEXT={
+  login:{admin:'全部功能 · 管理操作员',operator:'按管理员授权 · 询价 · 运价 · 货箱'},
+  register:{admin:'直接注册 · 之后给同事发邀请码',operator:'凭同公司管理员的邀请码注册'}};
+let form=location.pathname==='/register'?'register':'login';
+let role='operator';
+try{const r=localStorage.getItem('freightpilot.role');if(NAMES[r])role=r;if(form==='login')user.value=localStorage.getItem('freightpilot.reviewer')||''}catch{}
+let tries=0,busy=false;
+function setSub(cn,en){$('sub-cn').textContent=cn;$('sub-en').textContent=en}
+function sub(){
+  if(form==='login')setSub(NAMES[role]+'，请出示口令。',(role==='admin'?'ADMIN':'OPERATOR')+', PRESENT YOUR ACCESS KEY.');
+  else setSub(role==='admin'?'注册管理员账号。':'凭邀请码注册操作员账号。',role==='admin'?'REGISTER AN ADMIN ACCOUNT.':'REGISTER WITH AN INVITE CODE.');
+}
+function paint(){
+  const reg=form==='register';
+  card.classList.toggle('registering',reg);card.classList.toggle('op',role==='operator');
+  tabs.forEach(t=>{t.setAttribute('aria-selected',String(t.dataset.role===role));
+    t.querySelector('b').textContent=(reg?'注册':'')+NAMES[t.dataset.role];
+    t.querySelector('span').textContent=t.dataset.role==='admin'?'Admin':'Operator'});
+  $('role-dd').textContent=ROLE_TEXT[form][role];
+  $('mode-tag').textContent=reg?'注册账号':'登录';
+  $('kicker').textContent=reg?'■ New account':'■ Section profile';
+  $('bg2').textContent=reg?'JOIN':'LOGIN';
+  $('key-title').textContent=reg?'设置口令 · NEW KEY':'口令 · ACCESS KEY';
+  key.placeholder=reg?'至少 6 个字符':'ENTER ACCESS KEY';
+  key.autocomplete=reg?'new-password':'current-password';
+  key2.hidden=!reg;
+  go.innerHTML=(reg?'注册':'登录')+' <i>→</i>';
+  $('sw-text').textContent=reg?'已经有账号？':'还没有账号？';
+  $('sw-link').textContent=reg?'返回登录':'注册账号';$('sw-link').href=reg?'/login':'/register';
+  document.title=(reg?'注册账号':'登录')+' · FreightPilot';
+  calm();sub();
+}
+function calm(){card.classList.remove('denied');$('state').textContent=form==='register'?'NEW ACCOUNT':'SESSION LOCKED';hint.textContent=''}
+tabs.forEach(t=>t.onclick=()=>{
+  if(role===t.dataset.role)return;
+  role=t.dataset.role;try{localStorage.setItem('freightpilot.role',role)}catch{}
+  paint();shock(CX,CY,5);
+  (form==='register'&&role==='operator'?code:user.value?key:user).focus();
+});
+$('sw-link').onclick=e=>{
+  e.preventDefault();
+  form=form==='login'?'register':'login';
+  history.replaceState(null,'',form==='login'?'/login':'/register');
+  if(form==='register'){user.value='';}
+  key.value='';key2.value='';
+  card.classList.remove('rise','shake','d3');void card.offsetWidth;card.classList.add('rise');   // 不再带开场的延迟
+  paint();shock(CX,CY,6);
+  setTimeout(()=>(form==='register'&&role==='operator'?code:user.value?key:user).focus(),200);
+};
+paint();
+// 这台电脑上还没有任何账号：提示去注册
+fetch('/auth-status',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(s=>{if(s&&!s.hasUsers&&form==='login')hint.textContent='这台电脑上还没有账号，请点下方「注册账号」。'}).catch(()=>{});
+
 function denied(message){
   tries++;
   card.classList.add('denied');
   card.classList.remove('rise','shake');void card.offsetWidth;card.classList.add('shake');
-  document.getElementById('state').textContent='ACCESS DENIED';
-  document.getElementById('attempt').textContent='ATTEMPT '+String(tries).padStart(2,'0');
+  $('state').textContent='ACCESS DENIED';
+  $('attempt').textContent='ATTEMPT '+String(tries).padStart(2,'0');
   hint.textContent=message;
-  setSub('口令不正确，请重新输入。','ACCESS KEY REJECTED. TRY AGAIN.');
+  setSub(form==='login'?'没有通过，请看卡片上的提示。':'没有注册成功，请看卡片上的提示。',form==='login'?'ACCESS KEY REJECTED. TRY AGAIN.':'REGISTRATION FAILED.');
   flash=1;shock(CX,CY,14);   // 地球闪红并震散一下
-  key.select();
 }
-// 用户名和口令交给本机工作台服务核对；通过后服务端发登录凭据（HttpOnly cookie），再进入工作台
+function need(input,message){input.focus();hint.textContent=message;return false}
+function check(){
+  const reg=form==='register';
+  if(reg&&role==='operator'&&!code.value.trim())return need(code,'请填写同公司管理员给你的邀请码。');
+  if(!user.value.trim())return need(user,'请输入你的账号。');
+  if(!key.value)return need(key,'请输入口令。');
+  if(reg&&key.value.length<6)return need(key,'口令至少 6 个字符。');
+  if(reg&&key.value!==key2.value)return need(key2,'两次输入的口令不一致。');
+  return true;
+}
+// 账号和口令交给本机工作台服务核对；通过后服务端发登录凭据（HttpOnly cookie），再进入工作台
 card.onsubmit=async e=>{
   e.preventDefault();
-  if(busy)return;
-  if(!user.value.trim()){user.focus();return}
-  if(!key.value){key.focus();return}
-  busy=true;
+  if(busy||!check())return;
+  busy=true;go.disabled=true;
+  const reg=form==='register';
+  const body={user:user.value.trim(),key:key.value,role,...(reg&&role==='operator'?{code:code.value.trim()}:{})};
   let res,data={};
   try{
-    res=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:user.value.trim(),key:key.value})});
+    res=await fetch(reg?'/register':'/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     data=await res.json().catch(()=>({}));
-  }catch{busy=false;hint.textContent='连不上本机工作台服务，请确认它还在运行。';return}
-  busy=false;
-  if(!res.ok){denied(data.error||'登录失败，请再试一次。');return}
-  try{localStorage.setItem('freightpilot.reviewer',data.user)}catch{}
-  key.value='';
-  document.getElementById('state').textContent='ACCESS GRANTED';
-  document.getElementById('gname').textContent=data.user+' · 正在打开工作台';
-  document.getElementById('granted').classList.add('show');
-  setSub('验证通过，欢迎回来。','ACCESS GRANTED. WELCOME BACK.');
+  }catch{busy=false;go.disabled=false;hint.textContent='连不上本机工作台服务，请确认它还在运行。';return}
+  busy=false;go.disabled=false;
+  if(!res.ok){
+    denied(data.error||'没有成功，请再试一次。');
+    (/邀请码/.test(data.error||'')?code:/用户名|账号/.test(data.error||'')&&reg?user:key).select();
+    return;
+  }
+  try{localStorage.setItem('freightpilot.reviewer',data.user);localStorage.setItem('freightpilot.role',data.role)}catch{}
+  key.value='';key2.value='';code.value='';
+  const name=data.roleName||NAMES[data.role]||'';
+  $('state').textContent='ACCESS GRANTED';
+  $('role-dd').textContent=name;
+  $('gtitle').textContent=(reg?'欢迎加入，':'欢迎回来，')+name;
+  $('gname').textContent=data.user+' · 正在打开工作台';
+  $('granted').classList.add('show');
+  setSub('权限通过，'+(reg?'欢迎加入，':'欢迎回来，')+name+'。','ACCESS GRANTED. WELCOME '+(reg?'ABOARD':'BACK')+', '+(data.role==='admin'?'ADMIN':'OPERATOR')+'.');
   mode='warp';warpT=0;   // 地球散成光点飞出去
   setTimeout(()=>location.replace('/'),reduce?200:1400);
 };
-key.oninput=()=>{if(card.classList.contains('denied')){card.classList.remove('denied');document.getElementById('state').textContent='SESSION LOCKED';hint.textContent='';
-  setSub('核对人，请出示口令。','OPERATOR, PRESENT YOUR ACCESS KEY.')}};
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){key.value='';key.oninput()}});
-setTimeout(()=>(user.value?key:user).focus(),1800);
+for(const input of [key,key2,code,user])input.addEventListener('input',()=>{if(card.classList.contains('denied')){calm();sub()}else hint.textContent=''});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){key.value='';key2.value='';calm();sub()}});
+setTimeout(()=>(form==='register'&&role==='operator'?code:user.value?key:user).focus(),1800);
 </script>
 </body>
 </html>

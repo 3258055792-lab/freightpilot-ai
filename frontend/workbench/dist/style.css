@@ -531,4 +531,15 @@ html[data-theme=night] .globe-stage{background:radial-gradient(ellipse at 50% 45
 .globe-bar{height:4px;border-radius:2px;background:var(--line);margin-top:6px;overflow:hidden}
 .globe-bar i{display:block;height:100%;background:var(--clay)}
 @media (max-width:900px){.globe-wrap{grid-template-columns:1fr}.globe-side{border-left:0;border-top:1px solid var(--line);max-height:none}}
+/* 账号管理页 */
+.invite-form{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.invite-form label{display:grid;gap:6px;font-size:13px;color:var(--muted)}
+.perm-cell{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+.perm{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap;cursor:pointer}
+.perm-cell small{flex-basis:100%;margin:0}
+.invite-result{margin-top:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.invite-result[hidden]{display:none}
+.invite-result code{font:700 20px/1 ui-monospace,"SF Mono",Menlo,Consolas,monospace;letter-spacing:.14em;padding:10px 14px;border:1px dashed var(--clay);color:var(--ink)}
+.invite-result p{flex-basis:100%;margin:0}
+.signed-in .role{font-size:11px;color:var(--muted);margin-left:6px}
 
