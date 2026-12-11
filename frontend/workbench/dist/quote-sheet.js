@@ -22,6 +22,46 @@ export function sheetInput(values) {
   return out;
 }
 
+// 预览只认最新的一次（Pachat #1436）：每次点预览记下表单修订号和请求序号，回包时两者都还是最新才显示。
+// 回包前改了表单（比如客户 A 改成 B），或者后面又点了一次预览，这个回包就作废，不显示、也不给打印和下载。
+export function createPreview({send, render, clear, say, refuse}) {
+  let revision = 0, seq = 0, waiting = 0, last = null;
+  const latest = ticket => ticket.revision === revision && ticket.seq === seq;
+  return {
+    get last() { return last; },
+    edit() {
+      revision++;
+      if (!last && !waiting) return;
+      last = null;
+      clear();
+      say('表单改过了，请重新生成预览后再打印或下载。');
+    },
+    async preview(input) {
+      const ticket = {revision, seq: ++seq};
+      waiting++;
+      last = null;
+      clear();
+      say('正在生成…');
+      let response, body;
+      try {
+        response = await send(input);
+        body = await response.json();
+      } catch (error) {
+        if (latest(ticket)) say(error.message || '生成失败');
+        return null;
+      } finally {
+        waiting--;
+      }
+      if (!latest(ticket)) return null;
+      if (!response.ok) { say(refuse(body) || '生成失败'); return null; }
+      last = body;
+      render(body);
+      say('已生成预览。核对无误后打印或下载，自己发给客户。');
+      return body;
+    },
+  };
+}
+
 const CARGO = {weight_kg: ['实重', 'kg'], volume_m3: ['体积', 'm³'], pieces: ['件数', '件']};
 
 // 报价单正文（打印的就是这一块）：只有给客户看的内容，没有成本、加价和来源
@@ -74,7 +114,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   const form = document.querySelector('#qs-form');
   const status = document.querySelector('#qs-status');
   const result = document.querySelector('#qs-result');
-  let request = null, last = null;
+  let request = null;
   try { request = JSON.parse(localStorage.getItem(REQUEST_KEY) || 'null'); } catch {}
   if (!request?.book || !request?.card || !request?.shipment) {
     document.querySelector('#qs-missing').hidden = false;
@@ -97,34 +137,22 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   });
   const call = () => post({card: request.card, shipment: request.shipment, date: request.date, sheet: sheetInput(values())});
 
-  // 预览之后表单有任何改动，旧预览连同打印、下载一起收起来，必须重新预览（Pachat #1419）
-  const stale = () => {
-    if (!last) return;
-    last = null;
-    result.hidden = true;
-    document.querySelector('#qs-sheet').replaceChildren();
-    status.textContent = '表单改过了，请重新生成预览后再打印或下载。';
-  };
-  form.addEventListener('input', stale);
-  form.addEventListener('change', stale);
-
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    status.textContent = '正在生成…';
-    result.hidden = true;
-    try {
-      const response = await call();
-      const body = await response.json();
-      if (!response.ok) {
-        // 系统算不了的费项、没写有效期的运价：要人勾选确认后才能生成
-        if (/另计/.test(body.error)) {
-          document.querySelector('#qs-pending-row').hidden = false;
-          document.querySelector('#qs-pending-text').textContent = body.error.replace(/，请确认.*$/, '') + '：我确认在报价单上写成「另计」';
-        }
-        if (/人工确认运价仍然有效/.test(body.error)) document.querySelector('#qs-validity-row').hidden = false;
-        throw Error(body.error || '生成失败');
+  // 预览之后表单有任何改动，旧预览连同打印、下载一起收起来，必须重新预览（Pachat #1419）；还在等的回包也作废（#1436）
+  const flow = createPreview({
+    send: () => call(),
+    clear: () => { result.hidden = true; document.querySelector('#qs-sheet').replaceChildren(); },
+    say: text => { status.textContent = text; },
+    // 系统算不了的费项、没写有效期的运价：要人勾选确认后才能生成
+    refuse: body => {
+      const error = String(body?.error || '');
+      if (/另计/.test(error)) {
+        document.querySelector('#qs-pending-row').hidden = false;
+        document.querySelector('#qs-pending-text').textContent = error.replace(/，请确认.*$/, '') + '：我确认在报价单上写成「另计」';
       }
-      last = body;
+      if (/人工确认运价仍然有效/.test(error)) document.querySelector('#qs-validity-row').hidden = false;
+      return error;
+    },
+    render: body => {
       for (const [name, key] of Object.entries(REMEMBER)) localStorage.setItem(key, form.elements[name].value.trim());
       document.querySelector('#qs-sheet').replaceChildren(...renderSheet(document, body.sheet));
       const internal = body.internal;
@@ -135,14 +163,15 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
         el('p', '来源：' + internal.file + ' · 运价卡 ' + internal.card + ' · 运价簿 ' + internal.book),
         ...internal.warnings.map(w => el('p', w)));
       result.hidden = false;
-      status.textContent = '已生成预览。核对无误后打印或下载，自己发给客户。';
-    } catch (error) {
-      status.textContent = error.message;
-    }
+    },
   });
+  form.addEventListener('input', () => flow.edit());
+  form.addEventListener('change', () => flow.edit());
+  form.addEventListener('submit', event => { event.preventDefault(); flow.preview(); });
 
   document.querySelector('#qs-print').addEventListener('click', () => window.print());
   document.querySelector('#qs-xlsx').addEventListener('click', async () => {
+    const last = flow.last;
     if (!last) return;
     try {
       // 服务端按单号取预览时存下的那一份生成 Excel，不再读表单
