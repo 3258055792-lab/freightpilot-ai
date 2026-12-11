@@ -735,7 +735,7 @@ async function action(a){
   const selection=++restoreSelection,originView=view,expected=storedText;pendingRestore=null;
   const saved=await readArchive();
   if(!saved)throw Error('还没有本机存档');
-  const data=checkBackup(JSON.parse(saved.text));
+  const data=checkBackup(JSON.parse(saved.text),{fromArchive:true});
   if(selection!==restoreSelection || view!==originView)return;
   requireCurrentStorage(expected);
   pendingRestore={name:'本机存档（第 '+saved.version+' 版，'+date(saved.savedAt)+' 保存）',data,expected,archiveVersion:saved.version};render();return;
@@ -748,8 +748,9 @@ async function action(a){
  case 'confirm-restore':{
   if(!pendingRestore)return;
   const {data:next,expected,archiveVersion}=pendingRestore;
-  if(archiveVersion!==undefined){setArchiveBase(archiveVersion);archiveConflict=false;}
-  try{await persist(next,expected);}
+  // 载入本机存档只改本浏览器，不回写共享存档；记下载入的是第几版，之后的保存按这一版校验
+  const fromArchive=archiveVersion!==undefined;
+  try{await persist(next,expected,!fromArchive);if(fromArchive){setArchiveBase(archiveVersion);archiveConflict=false;}}
   catch(error){
    if(error instanceof StorageConflict){pendingRestore=null;restoreSelection++;render();}
    toast('恢复失败：'+error.message);return;
@@ -849,15 +850,16 @@ async function readBackup(event){
   if(selection===restoreSelection && view===originView){render();toast('恢复失败：'+error.message);}
  }
 }
-// 核对一份备份（文件或本机存档）的结构，旧版后端草稿转成只读归档
-function checkBackup(data){
+// 核对一份备份（文件或本机存档）的结构
+// 本机存档来自同一个工作台服务，里面的后端草稿仍然有效，原样保留；外来的备份文件才转成只读归档
+function checkBackup(data,{fromArchive=false}={}){
   if(data?.schema!==1 || !Array.isArray(data.cases) || !Array.isArray(data.rules) || typeof data.actor!=='string')throw Error('备份格式错误');
   data.rules.forEach(validateRule);
   for(const c of data.cases){
    if(typeof c?.id!=='string' || !c.id || !c.fields || !Array.isArray(c.logs) || !Array.isArray(c.events) || !['未申请','待审批','已确认','已拒绝'].includes(c.approval))throw Error('案例结构错误');
    if(c.approval!=='未申请' && (!c.locked || !c.snapshot))throw Error('锁定版本缺少快照');
    if(c.archivedDrafts!==undefined && (!Array.isArray(c.archivedDrafts) || c.archivedDrafts.some(entry=>typeof entry?.source!=='string' || !entry.draft?.input)))throw Error('草稿归档结构错误');
-   if(c.serverDraft){
+   if(c.serverDraft && !fromArchive){
     archiveDraft(c,c.serverDraft,'导入的浏览器备份');
     delete c.serverDraft;
    }
