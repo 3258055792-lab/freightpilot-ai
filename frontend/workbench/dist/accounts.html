@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>账号管理 · FreightPilot</title>
+  <script>try{var t=localStorage.getItem('freightpilot-theme');if(t!=='day'&&t!=='night')t=matchMedia('(prefers-color-scheme: light)').matches?'day':'night';document.documentElement.dataset.theme=t}catch(e){}</script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+  <aside class="sidebar" data-page="accounts"><a href="index.html">返回工作台首页</a></aside>
+  <main class="main content">
+    <h1>账号管理</h1>
+    <p class="muted">只有管理员能打开这一页。同事凭你生成的邀请码在登录页注册，邀请码决定角色；改角色、删账号马上生效，对方不用重新登录。</p>
+    <section class="card spaced">
+      <div class="card-head"><h2>生成邀请码</h2><span class="badge neutral">7 天内有效 · 只能用一次</span></div>
+      <div class="card-body">
+        <form id="invite-form" class="invite-form">
+          <label>角色<select id="invite-role">
+            <option value="operator">操作员：询价、确认运价、报价、货箱监控</option>
+            <option value="viewer">只读：只能查看和查询，不能确认或修改</option>
+            <option value="admin">管理员：全部功能，管账号和设置</option>
+          </select></label>
+          <button class="primary">生成邀请码</button>
+        </form>
+        <div id="invite-result" class="invite-result" hidden>
+          <code id="invite-code"></code>
+          <button type="button" id="invite-copy">复制</button>
+          <p class="muted" id="invite-note"></p>
+        </div>
+        <p role="status" aria-live="polite" id="status" class="muted"></p>
+      </div>
+    </section>
+    <section class="card spaced">
+      <div class="card-head"><h2>账号</h2><span class="badge neutral" id="count"></span></div>
+      <div class="table-wrap"><table><thead><tr><th>账号</th><th>角色</th><th>最近设置口令</th><th></th></tr></thead><tbody id="accounts"></tbody></table></div>
+    </section>
+    <section class="card spaced">
+      <div class="card-head"><h2>还没用的邀请码</h2></div>
+      <div class="table-wrap"><table><thead><tr><th>角色</th><th>生成人</th><th>到期</th><th></th></tr></thead><tbody id="invites"></tbody></table></div>
+    </section>
+  </main>
+  </div>
+  <script type="module" src="nav.js"></script>
+  <script type="module" src="accounts.js"></script>
+</body>
+</html>

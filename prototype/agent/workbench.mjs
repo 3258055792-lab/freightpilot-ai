@@ -13,7 +13,7 @@ import {lookupSop} from './sop.mjs';
 import {caseIntake} from './case-intake.mjs';
 import {rateStore} from './rate-store-client.mjs';
 import {runRateInquiry,rateQuoteReceipt} from './rate-inquiry.mjs';
-import {defaultOperatorsFile,readOperators,verifyOperator} from './operators.mjs';
+import {ROLES,createInvite,defaultOperatorsFile,listAccounts,readOperators,register,removeOperator,revokeInvite,roleOf,setRole,verifyOperator} from './operators.mjs';
 import {checkWatch,defaultWatchFile,newWatch,publicWatch,readWatchStore,writeWatchStore} from './shipment-watch.mjs';
 
 const systemPython=process.platform==='win32'?'python':'python3';
@@ -33,19 +33,46 @@ files.set('rates.js', 'text/javascript');
 files.set('rates-review.js', 'text/javascript');
 files.set('nav.js', 'text/javascript');
 files.set('login.html', 'text/html');
+files.set('accounts.html', 'text/html');
+files.set('accounts.js', 'text/javascript');
 const SESSION_IDLE=12*60*60*1000;
 const escapeAttr=v=>String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 function cookies(req){
   return Object.fromEntries((req.headers.cookie||'').split(';').map(c=>c.trim().split('=')).filter(c=>c.length===2));
 }
 // 登录会话只在内存里：服务重启后需要重新登录。
+// 角色每次请求都从账号文件读：管理员改了角色或删了账号，马上生效。
 function currentUser(req,auth){
   if(!auth)return undefined;
   const token=cookies(req)[auth.cookie];
   const session=token&&auth.sessions.get(token);
   if(!session||session.seen+SESSION_IDLE<Date.now()){if(session)auth.sessions.delete(token);return null;}
+  const users=readOperators(auth.file);
+  if(!Object.hasOwn(users,session.user)){auth.sessions.delete(token);return null;}
   session.seen=Date.now();
-  return session.user;
+  return {name:session.user,role:roleOf(users[session.user])};
+}
+function startSession(res,auth,name){
+  const token=randomBytes(32).toString('hex');
+  auth.sessions.set(token,{user:name,seen:Date.now()});
+  res.setHeader('Set-Cookie',auth.cookie+'='+token+'; Path=/; HttpOnly; SameSite=Strict');
+}
+// 连续输错（登录口令或注册邀请码）5 次，锁 60 秒
+function failed(auth,now,json,message){
+  auth.failures++;
+  if(auth.failures>=5){auth.failures=0;auth.lockedUntil=now+60*1000;return json(429,{error:'连续输错 5 次，请 60 秒后再试'});}
+  return json(401,{error:message});
+}
+// 权限：只读账号只能看（GET）；账号管理、数据来源设置、模型设置只有管理员能改
+const ADMIN_ONLY=[/^\/accounts(\/|$)/,/^\/tracking-probe$/,/^\/model-probe$/];
+// 只读账号也能用的查询：查箱货、查操作规范、按运价表试算（都不改数据）
+const VIEWER_READS=[/^\/container-tracking$/,/^\/sop-lookup$/,/^\/rate-books\/\d{1,9}\/quote$/];
+const ADMIN_WRITE=[/^\/tracking-settings$/,/^\/model-settings$/];
+function forbidden(role,method,path){
+  if(role==='admin')return null;
+  if(ADMIN_ONLY.some(r=>r.test(path))||(method!=='GET'&&ADMIN_WRITE.some(r=>r.test(path))))return '只有管理员能做这个操作。';
+  if(role==='viewer'&&method!=='GET'&&!VIEWER_READS.some(r=>r.test(path)))return '只读账号只能查看，不能修改。需要的话请找管理员调整权限。';
+  return null;
 }
 async function handleLogin(req,res,{origin,auth},json){
   const path=new URL(req.url,origin).pathname;
@@ -60,20 +87,44 @@ async function handleLogin(req,res,{origin,auth},json){
     const now=Date.now();
     if(auth.lockedUntil>now)return json(429,{error:'连续输错，请 '+Math.ceil((auth.lockedUntil-now)/1000)+' 秒后再试'});
     const {user,key}=await payload(req,origin,4000);
-    if(!Object.keys(readOperators(auth.file)).length)return json(503,{error:'还没有账号。请在终端运行 npm run workbench:user -- add 名字'});
+    if(!Object.keys(readOperators(auth.file)).length)return json(503,{error:'还没有账号。请先注册，第一个账号是管理员。',setup:true});
     const name=verifyOperator(auth.file,user,key);
-    if(!name){
-      auth.failures++;
-      if(auth.failures>=5){auth.failures=0;auth.lockedUntil=now+60*1000;return json(429,{error:'连续输错 5 次，请 60 秒后再试'});}
-      return json(401,{error:'用户名或口令不对'});
-    }
+    if(!name)return failed(auth,now,json,'用户名或口令不对');
     auth.failures=0;
-    const token=randomBytes(32).toString('hex');
-    auth.sessions.set(token,{user:name,seen:now});
-    res.setHeader('Set-Cookie',auth.cookie+'='+token+'; Path=/; HttpOnly; SameSite=Strict');
-    return json(200,{user:name});
+    startSession(res,auth,name);
+    const role=roleOf(readOperators(auth.file)[name]);
+    return json(200,{user:name,role,roleName:ROLES[role]});
+  }
+  if(path==='/register'&&req.method==='POST'){
+    const now=Date.now();
+    if(auth.lockedUntil>now)return json(429,{error:'连续输错，请 '+Math.ceil((auth.lockedUntil-now)/1000)+' 秒后再试'});
+    const {code,user,key}=await payload(req,origin,4000);
+    let made;
+    try{made=register(auth.file,{code,name:user,key},now);}
+    catch(error){return /邀请码/.test(error.message)?failed(auth,now,json,error.message):json(400,{error:error.message});}
+    auth.failures=0;
+    startSession(res,auth,made.user);
+    return json(200,{user:made.user,role:made.role,roleName:ROLES[made.role]});
   }
   return json(405,{error:'请求无效'});
+}
+// 账号管理（只有管理员能进来，见 forbidden）
+async function handleAccounts(req,res,{origin,auth,me},path,json){
+  const list=()=>({me,roles:ROLES,...listAccounts(auth.file)});
+  if(path==='/accounts'&&req.method==='GET')return json(200,list());
+  if(req.method!=='POST')return json(405,{error:'请求无效'});
+  const input=await payload(req,origin);
+  try{
+    if(path==='/accounts/invites'){const invite=createInvite(auth.file,input.role,me);return json(200,{invite,...list()});}
+    if(path==='/accounts/invites/revoke'){revokeInvite(auth.file,input.id);return json(200,list());}
+    if(path==='/accounts/role'){setRole(auth.file,input.user,input.role);return json(200,list());}
+    if(path==='/accounts/remove'){
+      if(input.user===me)return json(400,{error:'不能删除自己的账号'});
+      if(!removeOperator(auth.file,input.user,{keepAdmin:true}))return json(404,{error:'没有这个账号'});
+      return json(200,list());
+    }
+  }catch(error){return json(400,{error:error.message});}
+  return json(404,{error:'不存在'});
 }
 function snapshot(job) {
   const {id,status,detail,choices}=job;
@@ -203,11 +254,13 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
     const url=new URL(req.url,origin);
     const path=url.pathname;
-    const user=currentUser(req,auth);
+    const who=currentUser(req,auth);
+    const user=who?.name;
     if(auth){
-      if(path==='/login'||path==='/logout'){
+      if(path==='/auth-status'&&req.method==='GET')return json(200,{hasUsers:Object.keys(readOperators(auth.file)).length>0,signedIn:Boolean(who)});
+      if(path==='/login'||path==='/logout'||path==='/register'){
         if(req.method==='POST')return await handleLogin(req,res,{origin,auth},json);
-        if(path==='/login'&&req.method==='GET'){
+        if((path==='/login'||path==='/register')&&req.method==='GET'){
           if(user){res.writeHead(302,{Location:'/'});return res.end();}
           const page=await readFile(new URL('../../frontend/workbench/dist/login.html',import.meta.url));
           res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(page);
@@ -219,6 +272,11 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
         if(req.method==='GET'&&(file.endsWith('.html')||path==='/training')){res.writeHead(302,{Location:'/login'});return res.end();}
         return json(401,{error:'请先登录'});
       }
+      if(path==='/accounts.html'&&who.role!=='admin'){res.writeHead(302,{Location:'/'});return res.end();}
+      const denied=forbidden(who.role,req.method,path);
+      if(denied)return json(403,{error:denied});
+      if(path==='/me'&&req.method==='GET')return json(200,{user:who.name,role:who.role,roleName:ROLES[who.role]});
+      if(path==='/accounts'||path.startsWith('/accounts/'))return await handleAccounts(req,res,{origin,auth,me:who.name},path,json);
     }
     // A source passed at startup wins; otherwise the one saved on the tracking page is read,
     // only by the tracking routes, so a damaged settings file cannot take down other pages.
@@ -331,8 +389,8 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       body=body.replace('</head>','<meta name="container-tracking" content="enabled"'+example+'></head>');
     }
     if(file==='tracking.html' && watcher)body=body.replace('</head>','<meta name="shipment-watch" content="enabled"></head>');
-    if(file==='tracking.html' && editableTracking)body=body.replace('</head>','<meta name="tracking-settings" content="enabled"></head>');
-    if(user&&file.endsWith('.html'))body=body.replace('</head>','<meta name="workbench-user" content="'+escapeAttr(user)+'"></head>');
+    if(file==='tracking.html' && editableTracking && (!who||who.role==='admin'))body=body.replace('</head>','<meta name="tracking-settings" content="enabled"></head>');
+    if(who&&file.endsWith('.html'))body=body.replace('</head>','<meta name="workbench-user" content="'+escapeAttr(who.name)+'"><meta name="workbench-role" content="'+who.role+'"></head>');
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
   }catch(error){if(!res.destroyed)json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}

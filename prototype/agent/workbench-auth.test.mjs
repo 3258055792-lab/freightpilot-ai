@@ -1,23 +1,23 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {projectPython} from '../harness/freight-plugin.mjs';
-import {addOperator, readOperators, verifyOperator} from './operators.mjs';
+import {addOperator, createInvite, readOperators, roleOf, verifyOperator} from './operators.mjs';
 import {startWorkbench} from './workbench.mjs';
 
 const python = process.env.FREIGHT_PYTHON || (existsSync(projectPython) ? projectPython : (process.platform === 'win32' ? 'python' : 'python3'));
 const prototype = fileURLToPath(new URL('..', import.meta.url));
 const template = fileURLToPath(new URL('../../data/sample/rate-model/import-template.json', import.meta.url));
 
-async function start(t, {users = {'核对员甲': 'synthetic-key-1'}, rates = false} = {}) {
+async function start(t, {users = {'核对员甲': 'synthetic-key-1'}, roles = {}, rates = false} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'fp-auth-'));
   const operatorsFile = join(dir, 'operators.json');
-  for (const [name, key] of Object.entries(users)) addOperator(operatorsFile, name, key);
+  for (const [name, key] of Object.entries(users)) addOperator(operatorsFile, name, key, roles[name]);
   let rateDb;
   if (rates) {
     rateDb = join(dir, 'rates.db');
@@ -79,7 +79,7 @@ test('without a session pages redirect to the login page and data routes answer 
   assert.equal((await w.request('/inquiries', {method: 'POST', body: {prompt: 'x'}})).status, 401);
   const page = await w.request('/login');
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /口令 · ACCESS KEY/);
+  assert.match(await page.text(), /账号 · USERNAME/);
   assert.equal((await w.request('/login.html')).status, 302);
 });
 
@@ -90,7 +90,7 @@ test('signing in sets an HttpOnly cookie, shows the user in pages, and signing o
   assert.equal(wrong.headers.get('set-cookie'), null);
   const res = await w.login('核对员甲', 'synthetic-key-1');
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), {user: '核对员甲'});
+  assert.deepEqual(await res.json(), {user: '核对员甲', role: 'admin', roleName: '管理员'});
   const set = res.headers.get('set-cookie');
   assert.match(set, new RegExp('^fp_session_' + w.port + '=[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Strict$'));
   const home = await w.request('/');
@@ -124,11 +124,111 @@ test('login needs the same origin and locks for a minute after five wrong keys',
   assert.match((await locked.json()).error, /秒后再试/);
 });
 
-test('with no accounts yet the login explains how to create one', async t => {
+test('with no accounts yet the login asks for the first account, which registers without a code as admin', async t => {
   const w = await start(t, {users: {}});
+  assert.deepEqual(await (await w.request('/auth-status')).json(), {hasUsers: false, signedIn: false});
   const res = await w.login('谁', 'whatever-key');
   assert.equal(res.status, 503);
-  assert.match((await res.json()).error, /npm run workbench:user -- add/);
+  assert.equal((await res.json()).setup, true);
+  const first = await w.request('/register', {method: 'POST', body: {user: '机主', key: 'synthetic-key-9'}});
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), {user: '机主', role: 'admin', roleName: '管理员'});
+  w.setCookie(first.headers.get('set-cookie').split(';')[0]);
+  assert.equal((await w.request('/index.html')).status, 200, 'registering signs you in');
+  w.setCookie('');
+  const second = await w.request('/register', {method: 'POST', body: {user: '路人', key: 'synthetic-key-8'}});
+  assert.equal(second.status, 401, 'once an account exists, registering needs an invite');
+  assert.match((await second.json()).error, /邀请码/);
+});
+
+test('an invite code registers one account with its role, once, and is stored only as a hash', async t => {
+  const w = await start(t);
+  await w.login('核对员甲', 'synthetic-key-1');
+  const made = await w.request('/accounts/invites', {method: 'POST', body: {role: 'operator'}});
+  assert.equal(made.status, 200);
+  const {invite, invites} = await made.json();
+  assert.match(invite.code, /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+  assert.equal(invites.length, 1);
+  assert.doesNotMatch(readFileSync(w.operatorsFile, 'utf8'), new RegExp(invite.code.replace(/-/g, '-?')));
+  w.setCookie('');
+  const used = await w.request('/register', {method: 'POST', body: {code: invite.code.toLowerCase().replace(/-/g, ' '), user: '操作员乙', key: 'synthetic-key-2'}});
+  assert.equal(used.status, 200, 'codes are read case- and separator-insensitively');
+  assert.equal((await used.json()).role, 'operator');
+  const again = await w.request('/register', {method: 'POST', body: {code: invite.code, user: '操作员丙', key: 'synthetic-key-3'}});
+  assert.equal(again.status, 401, 'a code works only once');
+  const taken = createInvite(w.operatorsFile, 'viewer', '核对员甲');
+  const clash = await w.request('/register', {method: 'POST', body: {code: taken.code, user: '核对员甲', key: 'synthetic-key-4'}});
+  assert.equal(clash.status, 400, 'an existing name cannot be taken over');
+  assert.equal(verifyOperator(w.operatorsFile, '核对员甲', 'synthetic-key-1'), '核对员甲');
+  const expired = createInvite(w.operatorsFile, 'viewer', '核对员甲', Date.now() - 8 * 86400000);
+  assert.equal((await w.request('/register', {method: 'POST', body: {code: expired.code, user: '迟到的人', key: 'synthetic-key-5'}})).status, 401, 'codes expire after 7 days');
+});
+
+test('wrong invite codes count toward the five-try lock', async t => {
+  const w = await start(t);
+  for (let i = 0; i < 4; i++) assert.equal((await w.request('/register', {method: 'POST', body: {code: 'AAAA-AAAA-AAA' + i, user: '猜码' + i, key: 'synthetic-key-1'}})).status, 401);
+  assert.equal((await w.request('/register', {method: 'POST', body: {code: 'AAAA-AAAA-AAAA', user: '猜码', key: 'synthetic-key-1'}})).status, 429);
+  assert.equal((await w.login('核对员甲', 'synthetic-key-1')).status, 429, 'login waits out the same lock');
+});
+
+test('read-only accounts only look, operators cannot manage accounts or data sources, admins can', async t => {
+  const users = {'管理员甲': 'synthetic-key-1', '操作员乙': 'synthetic-key-2', '只读丙': 'synthetic-key-3'};
+  const w = await start(t, {users, roles: {'操作员乙': 'operator', '只读丙': 'viewer'}});
+  const as = async name => { w.setCookie(''); await w.login(name, users[name]); };
+  await as('只读丙');
+  assert.equal((await w.request('/index.html')).status, 200);
+  assert.match(await (await w.request('/index.html')).text(), /name="workbench-role" content="viewer"/);
+  assert.deepEqual(await (await w.request('/me')).json(), {user: '只读丙', role: 'viewer', roleName: '只读'});
+  const write = await w.request('/drafts', {method: 'POST', body: {}});
+  assert.equal(write.status, 403);
+  assert.match((await write.json()).error, /只读/);
+  assert.notEqual((await w.request('/sop-lookup', {method: 'POST', body: {question: '巴西'}})).status, 403, 'lookups stay open to read-only accounts');
+  assert.equal((await w.request('/accounts')).status, 403);
+  assert.equal((await w.request('/accounts.html')).status, 302, 'the account page sends non-admins home');
+  await as('操作员乙');
+  assert.notEqual((await w.request('/drafts', {method: 'POST', body: {}})).status, 403);
+  assert.equal((await w.request('/accounts')).status, 403);
+  assert.equal((await w.request('/model-settings', {method: 'POST', body: {}})).status, 403);
+  assert.equal((await w.request('/accounts/invites', {method: 'POST', body: {role: 'admin'}})).status, 403, 'operators cannot mint invites');
+  await as('管理员甲');
+  assert.match(await (await w.request('/accounts.html')).text(), /账号管理/);
+  const list = await (await w.request('/accounts')).json();
+  assert.deepEqual(list.accounts.map(a => [a.name, a.role]), [['管理员甲', 'admin'], ['操作员乙', 'operator'], ['只读丙', 'viewer']]);
+  assert.ok(list.accounts.every(a => !('hash' in a) && !('salt' in a)), 'no hashes leave the server');
+});
+
+test('role changes and removals apply to open sessions at once, and the last admin stays', async t => {
+  const users = {'管理员甲': 'synthetic-key-1', '操作员乙': 'synthetic-key-2'};
+  const w = await start(t, {users, roles: {'操作员乙': 'operator'}});
+  await w.login('操作员乙', users['操作员乙']);
+  const operator = w.cookie();
+  w.setCookie('');
+  await w.login('管理员甲', users['管理员甲']);
+  const admin = w.cookie();
+  assert.equal((await w.request('/accounts/role', {method: 'POST', body: {user: '管理员甲', role: 'operator'}})).status, 400, 'the only admin cannot step down');
+  assert.equal((await w.request('/accounts/remove', {method: 'POST', body: {user: '管理员甲'}})).status, 400, 'nobody removes themselves');
+  assert.equal((await w.request('/accounts/role', {method: 'POST', body: {user: '操作员乙', role: 'viewer'}})).status, 200);
+  w.setCookie(operator);
+  assert.equal((await w.request('/drafts', {method: 'POST', body: {}})).status, 403, 'the new role applies without signing in again');
+  w.setCookie(admin);
+  assert.equal((await w.request('/accounts/remove', {method: 'POST', body: {user: '操作员乙'}})).status, 200);
+  w.setCookie(operator);
+  assert.equal((await w.request('/index.html')).status, 302, 'a removed account is signed out');
+});
+
+test('accounts made before roles count as admins, and changing a key from the terminal keeps the role', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-ops-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const file = join(dir, 'operators.json');
+  addOperator(file, '老账号', 'synthetic-key-1');
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  delete data.users['老账号'].role;
+  writeFileSync(file, JSON.stringify(data));
+  assert.equal(roleOf(readOperators(file)['老账号']), 'admin');
+  addOperator(file, '操作员乙', 'synthetic-key-2', 'operator');
+  addOperator(file, '操作员乙', 'synthetic-key-3');
+  assert.equal(readOperators(file)['操作员乙'].role, 'operator');
+  assert.equal(verifyOperator(file, '操作员乙', 'synthetic-key-3'), '操作员乙');
 });
 
 test('rate reviews are recorded under the signed-in account, not the name the page sends', async t => {

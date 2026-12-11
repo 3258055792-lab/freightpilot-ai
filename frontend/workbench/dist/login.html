@@ -12,7 +12,8 @@
 </script>
 <style>
 /* 工作台登录页：粒子地球，右上角可切换白天 / 黑夜（记在本机 localStorage freightpilot-theme，和工作台共用）。开场粒子散落全屏，再聚成地球；鼠标靠近会把粒子拨开，离开后自动归位；
-   拖动可以转动地球，点击会荡开一圈。用户名和口令由本机工作台服务核对（prototype/agent/operators.mjs）。
+   拖动可以转动地球，点击会荡开一圈。账号、口令和邀请码由本机工作台服务核对（prototype/agent/operators.mjs）。
+   同一个页面有三种模式：登录（/login）、凭邀请码注册（/register）、还没有任何账号时创建第一个管理员。
    大陆轮廓是手调的粗略色块，不是精确地图。 */
 :root{
   --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC",system-ui,sans-serif;
@@ -94,7 +95,7 @@ canvas#sky{position:fixed;left:0;top:0;display:block}
 .date{margin-top:12px;font:500 12px var(--display);letter-spacing:.3em;color:var(--text)}
 .where{margin-top:8px}
 
-.card{position:absolute;right:56px;top:calc(50% - 175px);width:520px;background:var(--card-edge),var(--card);border:1px solid var(--line2);padding:26px 28px 24px;box-shadow:var(--shadow);overflow:hidden;transition:background .5s,border-color .5s,box-shadow .5s;cursor:default}
+.card{position:absolute;right:56px;top:232px;bottom:110px;margin:auto 0;height:fit-content;width:460px;background:var(--card-edge),var(--card);border:1px solid var(--line2);padding:26px 28px 24px;box-shadow:var(--shadow);overflow:hidden;transition:background .5s,border-color .5s,box-shadow .5s;cursor:default}
 .card::before{content:"";position:absolute;left:0;top:0;width:60px;height:2px;background:var(--clay);box-shadow:0 0 12px var(--clay)}
 .card .bg{position:absolute;right:-8px;top:-6px;font:900 92px/1 var(--display);color:transparent;-webkit-text-stroke:1px var(--ghost);letter-spacing:.02em;pointer-events:none}
 .card .bg2{position:absolute;left:18px;bottom:96px;font:900 72px/1 var(--display);color:transparent;-webkit-text-stroke:1px var(--ghost);pointer-events:none}
@@ -102,46 +103,34 @@ canvas#sky{position:fixed;left:0;top:0;display:block}
 .tagrow{display:flex;gap:8px;margin-top:20px;position:relative}
 .tag2{font:600 9px/1 var(--mono);letter-spacing:.16em;border:1px solid var(--line2);color:var(--muted);padding:5px 7px;background:var(--well);box-shadow:var(--lift)}
 .tag2.state{color:var(--clay);border-color:#e2774c66;transition:color .3s,border-color .3s}
-.who{position:relative;display:flex;gap:20px;margin-top:14px}
-.avatar{width:120px;height:140px;flex:none;border:1px solid var(--line2);background:var(--avatar);position:relative;display:grid;place-items:end center;overflow:hidden;box-shadow:var(--press)}
-.avatar svg{display:block}
-.avatar .scan{position:absolute;left:0;right:0;height:30%;background:linear-gradient(#e2774c00,#e2774c33,#e2774c00);animation:scan 3s ease-in-out infinite}
-@keyframes scan{0%{top:-30%}100%{top:100%}}
-.avatar .mark{position:absolute;left:6px;bottom:6px;font:700 8px var(--mono);letter-spacing:.12em;background:var(--clay);color:var(--on-clay);padding:2px 5px;box-shadow:0 2px 5px #0004}
-.corner{position:absolute;width:10px;height:10px;border-color:var(--clay);border-style:solid}
-.c1{left:-5px;top:-5px;border-width:1px 0 0 1px}.c2{right:-5px;bottom:-5px;border-width:0 1px 1px 0}
-.id h2{margin:0;font:900 36px/1 var(--sans);color:var(--ink);letter-spacing:.04em}
-.id h2 span{display:block;font:200 13px var(--display);letter-spacing:.3em;color:var(--muted);margin-top:8px}
-dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:16px 0 0;font-size:12.5px}
-dt{color:var(--faint);font:500 10px/1.9 var(--mono);letter-spacing:.12em}
-dd{margin:0;color:var(--ink);font-weight:600}
-.user{border:0;border-bottom:1px solid var(--line2);background:none;padding:0 0 1px;width:150px;font:inherit;font-weight:600;color:var(--ink);outline:0}
-.user::placeholder{color:var(--faint);font-weight:500}
-.user:focus{border-bottom-color:var(--clay)}
-.avatar svg *{fill:var(--figure)}
-
-.keyhead{position:relative;display:flex;justify-content:space-between;align-items:center;margin-top:24px}
-.keyhead b{font:700 11px var(--display);letter-spacing:.22em;color:var(--ink);display:flex;align-items:center;gap:10px}
-.keyhead b::before{content:"";width:12px;height:2px;background:var(--clay)}
+.ctitle{position:relative;margin:18px 0 0;font:900 30px/1.1 var(--sans);color:var(--ink);letter-spacing:.04em}
+.cdesc{position:relative;margin:8px 0 0;font-size:12.5px;line-height:1.7;color:var(--muted)}
+.fields{position:relative;display:grid;gap:12px;margin-top:18px}
+.field{display:grid;gap:6px;min-width:0}
+.fields.two{grid-template-columns:1fr 1fr}
+.fields.two .wide{grid-column:1/-1}
+.field[hidden]{display:none}
+.field span{font:700 10px/1 var(--mono);letter-spacing:.16em;color:var(--faint)}
+.field input{width:100%;border:1px solid var(--line2);background:var(--well);box-shadow:var(--press);padding:12px 14px;outline:0;font:500 14px var(--sans);color:var(--ink);caret-color:var(--clay);transition:border-color .3s,box-shadow .3s}
+.field input::placeholder{color:var(--faint)}
+.field input:focus{border-color:var(--clay);box-shadow:var(--press),0 0 0 3px #e2774c22}
+#code{font-family:var(--mono);letter-spacing:.18em;text-transform:uppercase}
+.actions{position:relative;display:flex;align-items:center;justify-content:space-between;margin-top:18px}
+.go{border:0;background:var(--clay);color:var(--on-clay);padding:12px 26px;font:800 12px var(--display);letter-spacing:.2em;cursor:pointer;display:flex;align-items:center;gap:8px;box-shadow:var(--raise);transition:background .2s,box-shadow .2s,transform .15s}
+.go:hover{background:var(--glow);box-shadow:var(--raise),0 0 24px var(--glow-clay)}
+.go:active{transform:translateY(1px);box-shadow:inset 0 2px 6px #0004}
+.go:disabled{opacity:.6;cursor:wait}
+.go i{font-style:normal;transition:transform .2s}
+.go:hover i{transform:translateX(3px)}
 .attempt{font:500 9.5px var(--mono);letter-spacing:.12em;color:var(--faint);transition:color .3s}
-.keybar{position:relative;display:flex;margin-top:10px;border:1px solid var(--line2);background:var(--well);box-shadow:var(--press);transition:border-color .3s,box-shadow .3s}
-.keybar::after{content:"";position:absolute;left:0;bottom:-1px;height:2px;width:100%;background:var(--clay);box-shadow:0 0 10px var(--clay);transform:scaleX(0);transform-origin:left;transition:transform .45s var(--ease)}
-.keybar:focus-within{border-color:#4a4138;box-shadow:var(--press),0 0 30px #e2774c1a}
-html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
-.keybar:focus-within::after{transform:none}
-.keybar input{flex:1;border:0;background:none;padding:15px 16px;outline:0;font:500 14px var(--mono);letter-spacing:.2em;color:var(--ink);min-width:0;caret-color:var(--clay)}
-.keybar input::placeholder{font:500 11px var(--mono);letter-spacing:.22em;color:var(--faint)}
-.keybar button{border:0;background:var(--clay);color:var(--on-clay);padding:0 20px;font:800 11px var(--display);letter-spacing:.2em;cursor:pointer;display:flex;align-items:center;gap:8px;box-shadow:var(--raise);transition:background .2s,box-shadow .2s,transform .15s}
-.keybar button:active{transform:translateY(1px);box-shadow:inset 0 2px 6px #0004}
-.keybar button:hover{background:var(--glow);box-shadow:var(--raise),0 0 24px var(--glow-clay)}
-.keybar button i{font-style:normal;transition:transform .2s}
-.keybar button:hover i{transform:translateX(3px)}
+.switch{position:relative;margin-top:6px;padding-top:14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.switch a{color:var(--clay);font-weight:700;text-decoration:none}
+.switch a:hover{text-decoration:underline}
 .hint{position:relative;margin-top:10px;font-size:12px;color:var(--faint);min-height:19px}
 
 .card.denied{background:var(--card-edge),var(--denied);border-color:var(--denied-line);box-shadow:var(--shadow),0 0 60px #ff6a5c22}
 .card.denied::before{background:var(--red);box-shadow:0 0 12px var(--red)}
-.card.denied .keybar{border-color:var(--denied-line)}
-.card.denied .keybar::after{background:var(--red);box-shadow:0 0 10px var(--red);transform:none}
+.card.denied .field input{border-color:var(--denied-line)}
 .card.denied .state{color:var(--red);border-color:var(--red)}
 .card.denied .attempt,.card.denied .hint{color:var(--red)}
 .shake{animation:shake .4s}
@@ -170,7 +159,7 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 .theme button svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6}
 .theme button[aria-pressed=true]{background:var(--ink);color:var(--bg);box-shadow:0 2px 6px #0004,0 1px 0 #ffffff26 inset}
 .theme button:not([aria-pressed=true]):hover{color:var(--ink)}
-@media (max-width:1400px){.card{width:470px}}
+@media (max-width:1400px){.card{width:430px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition:none!important}}
 </style>
 </head>
@@ -214,39 +203,32 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
     <div class="where lbl">■ Workbench</div>
   </div>
 
-  <form class="card rise d3" id="card">
-    <div class="bg" aria-hidden="true">OPERA</div>
-    <div class="bg2" aria-hidden="true">LOGIN</div>
-    <div class="ctop"><span class="lbl">■ Section profile</span><span class="chip">FreightPilot</span></div>
-    <div class="tagrow"><span class="tag2">核对人</span><span class="tag2 state" id="state">SESSION LOCKED</span></div>
-    <div class="who">
-      <div class="avatar">
-        <span class="corner c1"></span><span class="corner c2"></span>
-        <svg width="96" height="110" viewBox="0 0 96 110"><circle cx="48" cy="38" r="22" fill="#2b2622"/><path d="M8 110 C 10 76, 30 66, 48 66 C 66 66, 86 76, 88 110 Z" fill="#2b2622"/></svg>
-        <span class="scan"></span>
-      </div>
-      <div class="id">
-        <h2>核对人<span>Operator</span></h2>
-        <dl>
-          <dt>NAME</dt><dd><input class="user" id="user" placeholder="用户名" aria-label="用户名" autocomplete="username" maxlength="32"></dd>
-          <dt>ROLE</dt><dd>运价确认 · 报价</dd>
-        </dl>
-      </div>
+  <form class="card rise d3" id="card" novalidate>
+    <div class="bg" aria-hidden="true" id="bgword">LOGIN</div>
+    <div class="ctop"><span class="lbl" id="kicker">■ Sign in</span><span class="chip">FreightPilot</span></div>
+    <div class="tagrow"><span class="tag2" id="mode-tag">账号登录</span><span class="tag2 state" id="state">SESSION LOCKED</span></div>
+    <h2 class="ctitle" id="ctitle">登录工作台</h2>
+    <p class="cdesc" id="cdesc">用你的工作台账号登录。账号的角色决定能做什么：管理员管账号和设置，操作员处理询价、报价和货箱，只读账号只能查看。</p>
+    <div class="fields">
+      <label class="field wide" data-for="register" hidden><span>邀请码 · INVITE CODE</span><input id="code" placeholder="XXXX-XXXX-XXXX" autocomplete="one-time-code" maxlength="20" spellcheck="false"></label>
+      <label class="field wide"><span>账号 · USERNAME</span><input id="user" placeholder="用户名" autocomplete="username" maxlength="32" spellcheck="false"></label>
+      <label class="field"><span id="key-label">口令 · PASSWORD</span><input id="key" type="password" placeholder="口令" autocomplete="current-password" maxlength="256"></label>
+      <label class="field" data-for="register" hidden><span>确认口令 · CONFIRM</span><input id="key2" type="password" placeholder="再输入一次" autocomplete="new-password" maxlength="256"></label>
     </div>
-    <div class="keyhead"><b>口令 · ACCESS KEY</b><span class="attempt" id="attempt">ATTEMPT 00</span></div>
-    <label class="keybar">
-      <input id="key" type="password" placeholder="ENTER ACCESS KEY" aria-label="口令" autocomplete="current-password" maxlength="256">
-      <button type="submit">登录 <i>→</i></button>
-    </label>
-    <div class="hint" id="hint"></div>
-    <div class="granted" id="granted"><div><span class="lbl">Access granted</span><b>欢迎回来</b><span class="lbl" id="gname">正在打开工作台</span><i></i></div></div>
+    <div class="actions">
+      <button type="submit" class="go" id="go">登录 <i>→</i></button>
+      <span class="attempt" id="attempt">ATTEMPT 00</span>
+    </div>
+    <div class="hint" id="hint" role="status" aria-live="polite"></div>
+    <div class="switch" id="switch"><span id="switch-text">新同事？凭管理员给的邀请码</span> <a href="/register" id="switch-link">注册账号</a></div>
+    <div class="granted" id="granted"><div><span class="lbl">Access granted</span><b id="gtitle">欢迎回来</b><span class="lbl" id="gname">正在打开工作台</span><i></i></div></div>
   </form>
 
   <div class="foot rise d5"><em>POWERED BY <b>FREIGHTPILOT</b></em></div>
 
   <div class="subtitle rise d5">
-    <b id="sub-cn">核对人，请出示口令。</b>
-    <small id="sub-en">OPERATOR, PRESENT YOUR ACCESS KEY.</small>
+    <b id="sub-cn">请登录你的工作台账号。</b>
+    <small id="sub-en">SIGN IN TO YOUR WORKBENCH ACCOUNT.</small>
   </div>
 </div>
 
@@ -459,53 +441,91 @@ function tick(){const d=new Date(),p=n=>String(n).padStart(2,'0');
   document.getElementById('ss').textContent=p(d.getSeconds());
   document.getElementById('date').textContent=WD[d.getDay()]+' · '+p(d.getDate())+' '+MO[d.getMonth()]+' '+d.getFullYear();}
 tick();setInterval(tick,1000);
-const lines=['LINK · ESTABLISHED','RATE DB · OPENED','PARTICLES · ASSEMBLING GLOBE','ROUTES · LOADED','QUOTE ENGINE · READY','AWAITING OPERATOR KEY'];
+const lines=['LINK · ESTABLISHED','RATE DB · OPENED','PARTICLES · ASSEMBLING GLOBE','ROUTES · LOADED','QUOTE ENGINE · READY','AWAITING SIGN-IN'];
 const ul=document.getElementById('log');
 lines.forEach((t,i)=>{const li=document.createElement('li');li.textContent='· '+t;li.style.animationDelay=(2+i*.3)+'s';ul.appendChild(li)});
 
-const card=document.getElementById('card'),key=document.getElementById('key'),user=document.getElementById('user'),hint=document.getElementById('hint');
-try{user.value=localStorage.getItem('freightpilot.reviewer')||''}catch{}
-let tries=0;
-function setSub(cn,en){document.getElementById('sub-cn').textContent=cn;document.getElementById('sub-en').textContent=en}
-let busy=false;
+const $=id=>document.getElementById(id);
+const card=$('card'),key=$('key'),key2=$('key2'),code=$('code'),user=$('user'),hint=$('hint'),go=$('go');
+// 表单模式 form：login 登录；register 凭邀请码注册；setup 还没有任何账号，创建第一个管理员（不需要邀请码）
+let form=location.pathname==='/register'?'register':'login';
+const TEXT={
+  login:{tag:'账号登录',kicker:'■ Sign in',bg:'LOGIN',title:'登录工作台',go:'登录',
+    desc:'用你的工作台账号登录。账号的角色决定能做什么：管理员管账号和设置，操作员处理询价、报价和货箱，只读账号只能查看。',
+    sw:['新同事？凭管理员给的邀请码','注册账号','/register'],sub:['请登录你的工作台账号。','SIGN IN TO YOUR WORKBENCH ACCOUNT.']},
+  register:{tag:'注册账号',kicker:'■ Register',bg:'JOIN',title:'注册账号',go:'注册并登录',
+    desc:'邀请码由管理员在「账号管理」里生成，7 天内有效、只能用一次，你的角色由邀请码决定。',
+    sw:['已经有账号？','返回登录','/login'],sub:['凭邀请码注册新账号。','REGISTER WITH AN INVITE CODE.']},
+  setup:{tag:'首次使用',kicker:'■ First run',bg:'SETUP',title:'创建管理员账号',go:'创建并登录',
+    desc:'这台电脑上的工作台还没有任何账号。先创建一个管理员：之后由管理员生成邀请码，同事凭邀请码注册。',
+    sw:['','',''],sub:['先创建第一个管理员账号。','CREATE THE FIRST ADMIN ACCOUNT.']}};
+function setSub(cn,en){$('sub-cn').textContent=cn;$('sub-en').textContent=en}
+function paint(){
+  const t=TEXT[form],reg=form!=='login';
+  document.title=(form==='login'?'登录':t.title)+' · FreightPilot';
+  $('mode-tag').textContent=t.tag;$('kicker').textContent=t.kicker;$('bgword').textContent=t.bg;
+  $('ctitle').textContent=t.title;$('cdesc').textContent=t.desc;go.innerHTML=t.go+' <i>→</i>';
+  card.querySelector('.fields').classList.toggle('two',reg);
+  card.querySelectorAll('[data-for=register]').forEach(f=>f.hidden=!reg||(f.contains(code)&&form==='setup'));
+  key.autocomplete=reg?'new-password':'current-password';key.placeholder=reg?'至少 6 个字符':'口令';
+  $('switch').hidden=form==='setup';$('switch-text').textContent=t.sw[0];$('switch-link').textContent=t.sw[1];$('switch-link').href=t.sw[2];
+  setSub(...t.sub);
+  hint.textContent='';card.classList.remove('denied');$('state').textContent='SESSION LOCKED';
+}
+$('switch-link').onclick=e=>{e.preventDefault();form=form==='login'?'register':'login';history.replaceState(null,'',TEXT[form==='login'?'register':'login'].sw[2]);paint();(form==='register'?code:user).focus()};
+try{if(form==='login')user.value=localStorage.getItem('freightpilot.reviewer')||''}catch{}
+paint();
+// 还没有账号时直接进入「创建管理员」
+fetch('/auth-status',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(s=>{if(s&&!s.hasUsers){form='setup';history.replaceState(null,'','/register');paint()}}).catch(()=>{});
+
+let tries=0,busy=false;
 function denied(message){
   tries++;
   card.classList.add('denied');
   card.classList.remove('rise','shake');void card.offsetWidth;card.classList.add('shake');
-  document.getElementById('state').textContent='ACCESS DENIED';
-  document.getElementById('attempt').textContent='ATTEMPT '+String(tries).padStart(2,'0');
+  $('state').textContent='ACCESS DENIED';
+  $('attempt').textContent='ATTEMPT '+String(tries).padStart(2,'0');
   hint.textContent=message;
-  setSub('口令不正确，请重新输入。','ACCESS KEY REJECTED. TRY AGAIN.');
+  setSub(form==='login'?'账号或口令不正确，请重新输入。':'没有注册成功，请看卡片上的提示。',form==='login'?'ACCESS DENIED. TRY AGAIN.':'REGISTRATION FAILED.');
   flash=1;shock(CX,CY,14);   // 地球闪红并震散一下
-  key.select();
 }
-// 用户名和口令交给本机工作台服务核对；通过后服务端发登录凭据（HttpOnly cookie），再进入工作台
+function need(input,message){input.focus();hint.textContent=message;return false}
+function check(){
+  if(form==='register'&&!code.value.trim())return need(code,'请填写管理员给你的邀请码。');
+  if(!user.value.trim())return need(user,'请填写账号（用户名）。');
+  if(!key.value)return need(key,'请填写口令。');
+  if(form!=='login'){
+    if(key.value.length<6)return need(key,'口令至少 6 个字符。');
+    if(key.value!==key2.value)return need(key2,'两次输入的口令不一致。');
+  }
+  return true;
+}
+// 账号和口令交给本机工作台服务核对；通过后服务端发登录凭据（HttpOnly cookie），再进入工作台
 card.onsubmit=async e=>{
   e.preventDefault();
-  if(busy)return;
-  if(!user.value.trim()){user.focus();return}
-  if(!key.value){key.focus();return}
-  busy=true;
+  if(busy||!check())return;
+  busy=true;go.disabled=true;
+  const body=form==='login'?{user:user.value.trim(),key:key.value}:{user:user.value.trim(),key:key.value,...(form==='register'?{code:code.value.trim()}:{})};
   let res,data={};
   try{
-    res=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:user.value.trim(),key:key.value})});
+    res=await fetch(form==='login'?'/login':'/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     data=await res.json().catch(()=>({}));
-  }catch{busy=false;hint.textContent='连不上本机工作台服务，请确认它还在运行。';return}
-  busy=false;
-  if(!res.ok){denied(data.error||'登录失败，请再试一次。');return}
+  }catch{busy=false;go.disabled=false;hint.textContent='连不上本机工作台服务，请确认它还在运行。';return}
+  busy=false;go.disabled=false;
+  if(res.status===503&&data.setup){form='setup';history.replaceState(null,'','/register');paint();hint.textContent=data.error;return}
+  if(!res.ok){denied(data.error||'没有成功，请再试一次。');(form==='login'?key:form==='register'&&/邀请码/.test(data.error||'')?code:user).select();return}
   try{localStorage.setItem('freightpilot.reviewer',data.user)}catch{}
-  key.value='';
-  document.getElementById('state').textContent='ACCESS GRANTED';
-  document.getElementById('gname').textContent=data.user+' · 正在打开工作台';
-  document.getElementById('granted').classList.add('show');
-  setSub('验证通过，欢迎回来。','ACCESS GRANTED. WELCOME BACK.');
+  key.value='';key2.value='';code.value='';
+  $('state').textContent='ACCESS GRANTED';
+  $('gtitle').textContent=form==='login'?'欢迎回来':'账号已创建';
+  $('gname').textContent=data.user+' · '+(data.roleName||'')+' · 正在打开工作台';
+  $('granted').classList.add('show');
+  setSub(form==='login'?'验证通过，欢迎回来。':'注册完成，欢迎加入。','ACCESS GRANTED.');
   mode='warp';warpT=0;   // 地球散成光点飞出去
   setTimeout(()=>location.replace('/'),reduce?200:1400);
 };
-key.oninput=()=>{if(card.classList.contains('denied')){card.classList.remove('denied');document.getElementById('state').textContent='SESSION LOCKED';hint.textContent='';
-  setSub('核对人，请出示口令。','OPERATOR, PRESENT YOUR ACCESS KEY.')}};
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){key.value='';key.oninput()}});
-setTimeout(()=>(user.value?key:user).focus(),1800);
+for(const input of [key,key2,code,user])input.addEventListener('input',()=>{if(card.classList.contains('denied')){card.classList.remove('denied');$('state').textContent='SESSION LOCKED';setSub(...TEXT[form]?.sub||TEXT.login.sub)}hint.textContent=''});
+setTimeout(()=>(form==='register'?code:user.value?key:user).focus(),1800);
 </script>
 </body>
 </html>
