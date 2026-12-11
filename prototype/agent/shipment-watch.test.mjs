@@ -126,6 +126,18 @@ test('rolled: a load record naming another vessel without a voyage asks to check
   assert.deepEqual(exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('LOADED', {vessel: '甲船'}))]}), [], 'the same vessel without a voyage is fine');
 });
 
+// Pachat #1415：船级到港时间补出来的节点不能把「归属不明」变成「已证实是本船」
+test('rolled: a ship-level arrival filled in after an unlabelled departure does not prove the box was on this ship', () => {
+  const unclear = exceptionsFor({ata: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('DEPARTED'))]});
+  assert.deepEqual(kinds(unclear), ['load-unclear']);
+  assert.equal(unclear[0].customerDraft, '');
+  const snap = snapshotOf(order({ata: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('DEPARTED'))]}));
+  assert.equal(snap.containers[0].events.find(e => e.code === 'ARRIVED')?.inferred, true, 'the arrival is still shown, marked as inferred');
+  const next = exceptionsFor({ata: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('DEPARTED', V2))]});
+  assert.deepEqual(kinds(next), ['rolled']);
+  assert.deepEqual(exceptionsFor({ata: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('DEPARTED', V1))]}), []);
+});
+
 test('complete events of this voyage raise nothing', () => {
   assert.deepEqual(exceptionsFor({cutoff: iso(now - 30 * H), atd: iso(now - 2 * H),
     containers: [boxWith('BOX0000001', ev('EMPTY_PICKUP'), ev('GATE_IN'), ev('LOADED', V1), ev('DEPARTED', V1))]}), []);
