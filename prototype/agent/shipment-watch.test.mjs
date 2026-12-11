@@ -36,6 +36,103 @@ test('rolled: vessel departed while a gated-in box was not loaded', () => {
   assert.doesNotMatch(rolled.detail, /BOX0000002/);
 });
 
+// Pachat #1403：缺早期节点时，只有本航次的后续实际动态能证明走过了；下一班船、预计时间不算；说不准就标待核实
+const ev = (code, extra = {}) => ({code, at: iso(now - H), place: '港口', ...extra});
+const boxWith = (number, ...events) => ({number, type: '40HQ', events});
+const V1 = {vessel: '甲船', voyage: 'V1'}, V2 = {vessel: '乙船', voyage: 'V2'};
+const exceptionsFor = extra => exceptionReports(null, snapshotOf(order(extra)), now);
+
+test('cutoff: a later actual event of this voyage proves the box was in port', () => {
+  assert.deepEqual(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('DISCHARGED', V1))]}), [], 'only an actual discharge on this voyage');
+  assert.deepEqual(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('DEPARTED', V1))]}), [], 'only a departure on this voyage');
+  assert.deepEqual(exceptionsFor({cutoff: iso(now + 3 * H), containers: [boxWith('BOX0000001', ev('LOADED'))]}), [], 'loaded counts as in port');
+});
+
+test('cutoff: a later event without a voyage is flagged for checking, not reported as missed', () => {
+  const list = exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('DISCHARGED'))]});
+  assert.deepEqual(kinds(list), ['cutoff-unclear']);
+  assert.equal(list[0].level, 'warn');
+  assert.match(list[0].title, /待核实是否进港/);
+  assert.equal(list[0].customerDraft, '', 'no customer message before it is checked');
+});
+
+test('cutoff: events of the next vessel or estimated events do not hide a missed cutoff', () => {
+  assert.deepEqual(kinds(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('DEPARTED', V2))]})), ['cutoff-moved'], 'the next vessel is reported as a possible re-booking, not hidden');
+  assert.deepEqual(kinds(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('DEPARTED', {...V1, estimated: true}))]})), ['cutoff-missed']);
+  assert.deepEqual(kinds(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('ARRIVED', {...V1, actual: false}))]})), ['cutoff-missed']);
+});
+
+test('rolled: gate-in plus a same-voyage discharge means the load record is only missing', () => {
+  const list = exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('DISCHARGED', V1))]});
+  assert.deepEqual(list, []);
+});
+
+test('rolled: gate-in plus a later event without a voyage asks to check, without a customer draft', () => {
+  const list = exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('DISCHARGED'))]});
+  assert.deepEqual(kinds(list), ['load-unclear']);
+  assert.equal(list[0].level, 'warn');
+  assert.match(list[0].title, /待核实是否装船/);
+  assert.equal(list[0].customerDraft, '');
+});
+
+test('rolled: a load on the next vessel is a real roll, even with the next ship already sailing', () => {
+  const loadedElsewhere = exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('LOADED', V2))]});
+  assert.deepEqual(kinds(loadedElsewhere), ['rolled'], 'loaded onto the next vessel is not loaded onto this one');
+  const moved = exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('DEPARTED', V2), ev('ARRIVED', V2))]});
+  assert.deepEqual(kinds(moved), ['rolled']);
+  assert.match(moved[0].title, /被甩柜.*别的船/);
+});
+
+test('rolled: gate-in with nothing after it warns, and the customer draft asks rather than asserts', () => {
+  const [rolled] = exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'))]});
+  assert.equal(rolled.level, 'critical');
+  assert.match(rolled.detail, /也可能只是装船记录还没更新/);
+  assert.doesNotMatch(rolled.customerDraft, /未能装上/);
+  assert.match(rolled.customerDraft, /正在向船公司核实/);
+});
+
+test('second-leg events after a transshipment are not mistaken for another vessel', () => {
+  const list = exceptionsFor({atd: iso(now - 2 * H), transshipments: [{port: '新加坡', ata: iso(now - H)}],
+    containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('ARRIVED', {vessel: '丙船', voyage: 'V9'}))]});
+  assert.deepEqual(kinds(list), ['load-unclear']);
+});
+
+// Pachat #1408：Codex 的 13 组里漏报的 3 组。下一航次的动态证明不了走过本船的节点，但它本身就是异常证据
+test('cutoff: no gate-in here and only a load on the next voyage reports a possible re-booking', () => {
+  const list = exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('LOADED', V2))]});
+  assert.deepEqual(kinds(list), ['cutoff-moved']);
+  assert.equal(list[0].level, 'critical');
+  assert.match(list[0].title, /已改配或未赶上本船，待核实/);
+  assert.equal(list[0].customerDraft, '');
+});
+
+test('rolled: a ship-level arrival counts as sailed, so a box that left on the next voyage is still reported', () => {
+  const [rolled, ...rest] = exceptionsFor({ata: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('DEPARTED', V2))]});
+  assert.deepEqual(rest, []);
+  assert.equal(rolled.key.split(':')[0], 'rolled');
+  assert.match(rolled.title, /疑似被甩柜/);
+  assert.match(rolled.detail, /已于 .* 到港/);
+  assert.match(rolled.customerDraft, /正在向船公司核实/);
+  assert.doesNotMatch(rolled.customerDraft, /未提供/);
+});
+
+test('rolled: a load record naming another vessel without a voyage asks to check the vessel', () => {
+  const list = exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('LOADED', {vessel: '乙船'}))]});
+  assert.deepEqual(kinds(list), ['load-vessel']);
+  assert.equal(list[0].level, 'warn');
+  assert.match(list[0].title, /船名不符，待核实/);
+  assert.match(list[0].detail, /乙船/);
+  assert.equal(list[0].customerDraft, '');
+  assert.deepEqual(exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('LOADED', {vessel: '甲船'}))]}), [], 'the same vessel without a voyage is fine');
+});
+
+test('complete events of this voyage raise nothing', () => {
+  assert.deepEqual(exceptionsFor({cutoff: iso(now - 30 * H), atd: iso(now - 2 * H),
+    containers: [boxWith('BOX0000001', ev('EMPTY_PICKUP'), ev('GATE_IN'), ev('LOADED', V1), ev('DEPARTED', V1))]}), []);
+  assert.deepEqual(exceptionsFor({cutoff: iso(now - 30 * H), etd: iso(now - 2 * H),
+    containers: [boxWith('BOX0000001', ev('GATE_IN'))]}), [], 'only an estimated departure (ETD) passed, no actual ATD');
+});
+
 test('vessel change is one critical report that already covers the new dates', () => {
   const prev = snapshotOf(order());
   const cur = snapshotOf(order({vessel: '乙船', voyage: 'V2', etd: iso(now + 9 * 24 * H), eta: iso(now + 40 * 24 * H)}));
