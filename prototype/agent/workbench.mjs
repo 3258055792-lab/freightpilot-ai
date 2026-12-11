@@ -14,6 +14,7 @@ import {caseIntake} from './case-intake.mjs';
 import {rateStore} from './rate-store-client.mjs';
 import {runRateInquiry,rateQuoteReceipt} from './rate-inquiry.mjs';
 import {PERMS,ROLES,createInvite,defaultOperatorsFile,listAccounts,permsOf,readOperators,register,removeManaged,revokeInvite,roleOf,setPerms,verifyOperator} from './operators.mjs';
+import {MAX_BYTES as ARCHIVE_MAX,defaultArchiveDir,readArchive,writeArchive} from './case-archive.mjs';
 import {checkWatch,defaultWatchFile,newWatch,publicWatch,readWatchStore,writeWatchStore} from './shipment-watch.mjs';
 
 const systemPython=process.platform==='win32'?'python':'python3';
@@ -68,7 +69,7 @@ function failed(auth,now,json,message){
 const ADMIN_ONLY=[/^\/accounts(\/|$)/,/^\/tracking-probe$/,/^\/model-probe$/];
 const ADMIN_WRITE=[/^\/tracking-settings$/,/^\/model-settings$/];
 const OPEN_READS=[/^\/container-tracking$/,/^\/sop-lookup$/,/^\/rate-books\/\d{1,9}\/quote$/];
-const NEEDS=[[/^\/(inquiries(\/.*)?|drafts|case-intake)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
+const NEEDS=[[/^\/(inquiries(\/.*)?|drafts|case-intake|case-archive)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
 function forbidden(who,method,path){
   if(who.role==='admin')return null;
   if(ADMIN_ONLY.some(r=>r.test(path))||(method!=='GET'&&ADMIN_WRITE.some(r=>r.test(path))))return '只有管理员能做这个操作。';
@@ -249,7 +250,7 @@ async function handleWatch(req,res,{origin,watcher,getSource,user},json){
   }
   return json(404,{error:'不存在'});
 }
-async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,rateDb,auth,watcher}) {
+async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,rateDb,auth,watcher,archiveDir}) {
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
@@ -283,6 +284,13 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     // only by the tracking routes, so a damaged settings file cannot take down other pages.
     const currentTracking=()=>fixedSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
     const editableTracking=!fixedSource && Boolean(trackingFile);
+    // 案例存档：页面每次保存后交一份，浏览器里没有记录时取回（见 case-archive.mjs）
+    if(path==='/case-archive'){
+      if(!archiveDir)return json(404,{error:'本次启动未开放案例存档'});
+      if(req.method==='GET'){const saved=readArchive(archiveDir);return saved?json(200,saved):json(404,{error:'还没有存档'});}
+      if(req.method==='POST'){const {text}=await payload(req,origin,ARCHIVE_MAX+1000);return json(200,writeArchive(archiveDir,text,user||''));}
+      return json(405,{error:'请求无效'});
+    }
     if(path==='/watches'||path.startsWith('/watches/')||path==='/reports/read'){
       if(!watcher)return json(404,{error:'本次启动未开放货箱监控'});
       return await handleWatch(req,res,{origin,watcher,getSource:currentTracking,user},json);
@@ -398,8 +406,9 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
 }
 
 // operatorsFile：给了就要求登录（命令行入口都会给）；不给只用于测试。
+// archiveDir：给了就把页面交来的案例记录存到这个目录（命令行入口都会给）。
 // watchFile：给了就开放货箱监控，并每隔 watchSeconds 秒查一遍监控中的提单。
-export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsFile, watchFile, watchSeconds=Number(process.env.FREIGHT_WATCH_MINUTES || 30)*60, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
+export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsFile, watchFile, archiveDir, watchSeconds=Number(process.env.FREIGHT_WATCH_MINUTES || 30)*60, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
   if (trackingSource != null && typeof trackingSource.searchByBill !== 'function') {
     throw TypeError('箱货跟踪来源配置无效。');
   }
@@ -408,7 +417,7 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
   const auth=operatorsFile?{file:operatorsFile,sessions:new Map(),failures:0,lockedUntil:0,cookie:'fp_session'}:undefined;
   const getSource=()=>trackingSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
   const watcher=watchFile?createWatcher(watchFile,getSource):undefined;
-  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,rateDb,auth,watcher}));
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,rateDb,auth,watcher,archiveDir}));
   if(watcher&&watchSeconds>0){
     const timer=setInterval(()=>watcher.checkAll().catch(()=>{}),watchSeconds*1000);
     timer.unref();
@@ -425,6 +434,6 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const trackingSource=process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
   const server=startWorkbench({trackingSource,trackingFile:defaultTrackingFile,operatorsFile:process.env.FREIGHT_OPERATORS||defaultOperatorsFile,
-    watchFile:process.env.FREIGHT_WATCH_FILE||defaultWatchFile});
+    watchFile:process.env.FREIGHT_WATCH_FILE||defaultWatchFile,archiveDir:process.env.FREIGHT_CASE_ARCHIVE||defaultArchiveDir});
   server.once('listening',()=>console.log('工作台 http://127.0.0.1:'+server.address().port));
 }

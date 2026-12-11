@@ -34,7 +34,10 @@ for (const watch of readWatchStore(watchFile).watches) {
   const created = Date.parse(watch.createdAt);
   if (watch.status === 'active' && !(watch.bill in startTimes)) startTimes[watch.bill] = created;
 }
-const server = startWorkbench({rateDb, trackingFile, operatorsFile, trackingSource: shipmentDemoSource({startTimes}), watchFile,
+// 演示的案例存档也放在演示目录里；--reset 一并清空
+const archiveDir = join(directory, 'cases');
+if (process.argv.includes('--reset')) rmSync(archiveDir, {recursive: true, force: true});
+const server = startWorkbench({rateDb, trackingFile, operatorsFile, trackingSource: shipmentDemoSource({startTimes}), watchFile, archiveDir,
   watchSeconds: Number(process.env.FREIGHT_DEMO_WATCH_SECONDS) || 10});
 server.once('listening', () => {
   console.log('演示工作台（合成运价） http://127.0.0.1:' + server.address().port);

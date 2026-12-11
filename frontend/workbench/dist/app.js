@@ -42,6 +42,31 @@ async function persist(next=state,expected){
  };
  if(globalThis.navigator?.locks)await navigator.locks.request(KEY,write);
  else write();
+ archive(text);
+}
+// 案例存档：登录后的工作台每次保存成功，再交一份给本机服务存到磁盘（见 prototype/agent/case-archive.mjs）。
+// 浏览器存储被清掉时，打开工作台就从这份存档恢复。静态打开（没有登录）时不存档。
+const archived=()=>Boolean(globalThis.document?.querySelector('meta[name="workbench-user"]'));
+let archiveWarned=false,restoring=Promise.resolve();
+function archive(text){
+ if(!archived())return;
+ // 先等开页时的恢复检查做完，免得一份空记录先把存档顶掉
+ restoring.then(()=>fetch('/case-archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text}),cache:'no-store'}))
+  .then(r=>{if(r.ok){archiveWarned=false;return;}if(r.status!==403&&r.status!==404)throw Error();})
+  .catch(()=>{if(!archiveWarned){archiveWarned=true;toast('记录已存在浏览器里，但没能存到本机磁盘。请导出备份，并检查工作台服务。');}});
+}
+async function restoreArchive(){
+ if(!archived()||storedText!==null)return;
+ try{
+  const r=await fetch('/case-archive',{cache:'no-store'});
+  if(!r.ok)return;
+  const saved=await r.json(),next=JSON.parse(saved.text);
+  if(next?.schema!==1||!Array.isArray(next.cases)||storedText!==null)return;
+  await persist(next,null);
+  state=next;active=next.cases[0]?.id;
+  for(const c of state.cases){restoreOpenException(c);syncRestoredForm(c,c.serverDraft);}
+  render();toast('浏览器里没有记录，已从本机存档恢复（'+date(saved.savedAt)+' 保存）。');
+ }catch{}
 }
 const toast=t=>{$('#toast').textContent=t;$('#toast').style.display='block';clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('#toast').style.display='none',4500)};
 const badge=s=>`<span class="badge ${/^无异常$/.test(s)?'ok':/拒绝|异常|不支持|停止/.test(s)?'bad':/已批准|已生成/.test(s)?'ok':/待|人工询价|候选|草稿|未/.test(s)?'warn':/确认|已生成|可直接/.test(s)?'ok':'neutral'}">${esc(s)}</span>`;
@@ -801,4 +826,6 @@ for(const c of state.cases){
  restoreOpenException(c);
  syncRestoredForm(c,c.serverDraft);
 }
+// 浏览器里没有记录时从本机存档取回（异步，取回后重绘）
+restoring=restoreArchive();
 render();
