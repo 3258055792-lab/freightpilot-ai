@@ -124,7 +124,8 @@ async function start(t, options = {}) {
 }
 
 test('watch routes start, check, read and stop a watch, and keep the file private', async t => {
-  let clock = now;
+  // 路由按真实时间判断截关，合成数据源也要从真实的现在开始，不能用固定日期（否则过了那天就会误判「已过截关」）
+  let clock = Date.now();
   const w = await start(t, {trackingSource: shipmentDemoSource({stepSeconds: 20, clock: () => clock})});
   const page = await (await w.get('/tracking.html')).text();
   assert.match(page, /<meta name="shipment-watch" content="enabled">/);
