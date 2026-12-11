@@ -98,10 +98,10 @@ async function handleLogin(req,res,{origin,auth},json){
   if(path==='/register'&&req.method==='POST'){
     const now=Date.now();
     if(auth.lockedUntil>now)return json(429,{error:'连续输错，请 '+Math.ceil((auth.lockedUntil-now)/1000)+' 秒后再试'});
-    const {code,user,key}=await payload(req,origin,4000);
+    const {code,user,key,role}=await payload(req,origin,4000);
     let made;
-    try{made=register(auth.file,{code,name:user,key},now);}
-    catch(error){return /邀请码/.test(error.message)?failed(auth,now,json,error.message):json(400,{error:error.message});}
+    try{made=register(auth.file,{code,name:user,key,role},now);}
+    catch(error){return /邀请码不对/.test(error.message)?failed(auth,now,json,error.message):json(400,{error:error.message});}
     auth.failures=0;
     startSession(res,auth,made.user);
     return json(200,{user:made.user,role:made.role,roleName:ROLES[made.role]});

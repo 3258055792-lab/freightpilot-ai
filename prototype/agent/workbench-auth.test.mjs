@@ -164,6 +164,25 @@ test('an invite code registers one account with its role, once, and is stored on
   assert.equal((await w.request('/register', {method: 'POST', body: {code: expired.code, user: '迟到的人', key: 'synthetic-key-5'}})).status, 401, 'codes expire after 7 days');
 });
 
+test('the role picked on the register page must match the invite code, and the first account must be admin', async t => {
+  const w = await start(t);
+  const operatorCode = createInvite(w.operatorsFile, 'operator', '核对员甲').code;
+  const asAdmin = await w.request('/register', {method: 'POST', body: {code: operatorCode, role: 'admin', user: '想当管理员', key: 'synthetic-key-2'}});
+  assert.equal(asAdmin.status, 400);
+  assert.match((await asAdmin.json()).error, /「操作员」用的，不能注册「管理员」/);
+  const right = await w.request('/register', {method: 'POST', body: {code: operatorCode, role: 'operator', user: '操作员乙', key: 'synthetic-key-2'}});
+  assert.equal(right.status, 200, 'a mismatch does not use up the code');
+  assert.equal((await right.json()).role, 'operator');
+  const adminCode = createInvite(w.operatorsFile, 'admin', '核对员甲').code;
+  const admin = await w.request('/register', {method: 'POST', body: {code: adminCode, role: 'admin', user: '管理员丙', key: 'synthetic-key-3'}});
+  assert.deepEqual(await admin.json(), {user: '管理员丙', role: 'admin', roleName: '管理员'});
+
+  const empty = await start(t, {users: {}});
+  const first = await empty.request('/register', {method: 'POST', body: {role: 'operator', user: '机主', key: 'synthetic-key-9'}});
+  assert.equal(first.status, 400);
+  assert.match((await first.json()).error, /第一个账号只能是管理员/);
+});
+
 test('wrong invite codes count toward the five-try lock', async t => {
   const w = await start(t);
   for (let i = 0; i < 4; i++) assert.equal((await w.request('/register', {method: 'POST', body: {code: 'AAAA-AAAA-AAA' + i, user: '猜码' + i, key: 'synthetic-key-1'}})).status, 401);

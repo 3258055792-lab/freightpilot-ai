@@ -39,7 +39,7 @@ $('#invite-form').addEventListener('submit', async event => {
   const data = await run(() => call('/accounts/invites', {role: $('#invite-role').value}));
   if (!data) return;
   $('#invite-code').textContent = data.invite.code;
-  $('#invite-note').textContent = `角色：${roles[data.invite.role]}。${when(data.invite.expires)} 前有效，只能用一次。邀请码只显示这一次，关掉页面就看不到了；请当面或用内部渠道发给同事，让对方在登录页点「注册账号」。`;
+  $('#invite-note').textContent = `角色：${roles[data.invite.role]}。${when(data.invite.expires)} 前有效，只能用一次。邀请码只显示这一次，关掉页面就看不到了；请当面或用内部渠道发给同事，让对方在登录页点「注册账号」，选「${roles[data.invite.role]}」再填邀请码。`;
   $('#invite-result').hidden = false;
 });
 $('#invite-copy').addEventListener('click', async () => {

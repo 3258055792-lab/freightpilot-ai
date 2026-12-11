@@ -122,16 +122,21 @@ export function revokeInvite(file, id) {
   return true;
 }
 
-// 注册：还没有任何账号时不需要邀请码，成为管理员；之后要一张有效的邀请码，角色由邀请码决定
-export function register(file, {code, name, key}, now = Date.now()) {
+// 注册：还没有任何账号时不需要邀请码，成为管理员；之后要一张有效的邀请码。
+// 注册页上选的角色（role）要和邀请码的角色一致：管理员的码只能注册管理员，操作员的码只能注册操作员。
+export function register(file, {code, name, key, role: wanted}, now = Date.now()) {
   const user = cleanName(name);
   const data = readData(file);
+  if (wanted !== undefined) cleanRole(wanted);
   let role = 'admin', hash;
   if (Object.keys(data.users).length) {
     hash = codeHash(code || '');
     const invite = Object.hasOwn(data.invites, hash) ? data.invites[hash] : null;
     if (!invite || !(invite.expires > now)) throw Error('邀请码不对或已过期，请找管理员重新发一个');
     role = cleanRole(invite.role);
+    if (wanted !== undefined && wanted !== role) throw Error('这个邀请码是注册「' + ROLES[role] + '」用的，不能注册「' + ROLES[wanted] + '」。请改选「' + ROLES[role] + '」，或找管理员要对应角色的邀请码');
+  } else if (wanted !== undefined && wanted !== 'admin') {
+    throw Error('还没有任何账号，第一个账号只能是管理员');
   }
   if (Object.hasOwn(data.users, user)) throw Error('这个用户名已经有人用了，换一个吧');
   data.users[user] = record(key, role);
