@@ -61,6 +61,7 @@ function watchCard(w, onStop) {
   if (w.note) card.append(el('p', '备注：' + w.note, 'tiny'));
   if (w.status === 'active') {
     const stop = el('button', '停止监控');
+    stop.dataset.need = 'watch';
     stop.type = 'button';
     stop.onclick = () => onStop(w);
     card.append(stop);
@@ -90,6 +91,7 @@ function reportItem(r, onRead) {
   }
   if (!r.read) {
     const read = el('button', '标为已读', 'link');
+    read.dataset.need = 'watch';
     read.type = 'button';
     read.onclick = () => onRead([r.id]);
     li.append(read);

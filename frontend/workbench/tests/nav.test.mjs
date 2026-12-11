@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {navHTML} from '../dist/nav.js';
+import {navHTML,NEEDS} from '../dist/nav.js';
+import {PERMS} from '../../../prototype/agent/operators.mjs';
 
 const groups=html=>[...html.matchAll(/class="nav-group([^"]*)" data-group="([^"]+)"/g)].map(m=>({name:m[2],open:m[1].includes('open')}));
 
@@ -37,5 +38,16 @@ test('every page loads the shared sidebar before its own script', () => {
     const nav=html.indexOf('src="nav.js"'),own=html.indexOf(page==='index'?'src="app.js"':'src="'+page+'.js"');
     assert.ok(nav>0&&nav<own,page);
     if(page!=='index')assert.match(html,new RegExp('<aside class="sidebar" data-page="'+page+'">'));
+  }
+});
+
+test('greyed-out entries cover every permission item and point at real controls', () => {
+  // 页面上的授权项要和服务端的一致，不然收回授权后有入口没变灰
+  assert.deepEqual(Object.keys(NEEDS).sort(),Object.keys(PERMS).sort());
+  const pages=['app.js','index.html','rates.html','tracking.html','tracking-watch.js'].map(f=>readFileSync(new URL('../dist/'+f,import.meta.url),'utf8')).join('\n');
+  for (const {sel} of Object.values(NEEDS)) {
+    for (const id of sel.match(/#[\w-]+/g)||[]) assert.match(pages,new RegExp('id="'+id.slice(1)+'"'),id);
+    for (const [,action] of sel.matchAll(/data-action="([^"]+)"/g)) assert.match(pages,new RegExp("btn\\('[^']+','"+action+"'"),action);
+    for (const [,need] of sel.matchAll(/data-need="([^"]+)"/g)) assert.match(pages,new RegExp("dataset.need = '"+need+"'"),need);
   }
 });
