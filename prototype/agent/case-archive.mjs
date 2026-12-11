@@ -5,8 +5,9 @@
 //   latest.json：最新一份
 //   history/：之前的版本，保留最近 KEEP 份，存错了可以手工找回
 // 打开工作台时，如果浏览器里没有记录，就从 latest.json 恢复。
+// 文件内容就是工作台记录本身，和「导出备份」一样，可以直接在首页「本机数据」里导入。
 // 默认目录在 ~/FreightPilot-private/workbench/cases，不进仓库。
-import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
@@ -18,13 +19,13 @@ export const MAX_BYTES = 8 * 1024 * 1024;
 const latestFile = dir => join(dir, 'latest.json');
 
 export function readArchive(dir) {
-  let saved;
-  try {saved = JSON.parse(readFileSync(latestFile(dir), 'utf8'));}
+  let text, savedAt;
+  try {text = readFileSync(latestFile(dir), 'utf8'); savedAt = statSync(latestFile(dir)).mtime.toISOString();}
   catch (error) {if (error.code === 'ENOENT') return null; throw Error('本机存档读不出来：' + error.message);}
-  return {savedAt: saved.savedAt, by: saved.by, text: JSON.stringify(saved.state)};
+  return {savedAt, text};
 }
 
-export function writeArchive(dir, text, by, now = Date.now()) {
+export function writeArchive(dir, text, now = Date.now()) {
   if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_BYTES) throw Error('存档内容无效或过大');
   let state;
   try {state = JSON.parse(text);} catch {throw Error('存档内容不是有效的工作台记录');}
@@ -34,13 +35,14 @@ export function writeArchive(dir, text, by, now = Date.now()) {
   const savedAt = new Date(now).toISOString();
   if (existsSync(latest)) {
     const before = readArchive(dir);
-    if (before?.text === JSON.stringify(state)) return {savedAt: before.savedAt, unchanged: true};
-    renameSync(latest, join(history, (before?.savedAt || savedAt).replace(/[:.]/g, '-') + '.json'));
+    if (before.text === JSON.stringify(state)) return {savedAt: before.savedAt, unchanged: true};
+    renameSync(latest, join(history, before.savedAt.replace(/[:.]/g, '-') + '.json'));
     const old = readdirSync(history).filter(name => name.endsWith('.json')).sort();
     for (const name of old.slice(0, Math.max(0, old.length - KEEP))) rmSync(join(history, name));
   }
   const temp = latest + '.' + process.pid + '.tmp';
-  writeFileSync(temp, JSON.stringify({savedAt, by, state}), {mode: 0o600});
+  writeFileSync(temp, JSON.stringify(state), {mode: 0o600});
+  utimesSync(temp, new Date(now), new Date(now));
   renameSync(temp, latest);
   return {savedAt};
 }

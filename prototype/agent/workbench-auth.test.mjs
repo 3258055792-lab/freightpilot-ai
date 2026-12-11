@@ -272,13 +272,15 @@ test('case archive keeps the latest copy and a bounded history', t => {
   const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   assert.equal(readArchive(dir), null);
-  assert.throws(() => writeArchive(dir, '{"cases":[]}', '甲'), /不是有效的工作台记录/);
-  assert.throws(() => writeArchive(dir, 'not json', '甲'), /不是有效的工作台记录/);
+  assert.throws(() => writeArchive(dir, '{"cases":[]}'), /不是有效的工作台记录/);
+  assert.throws(() => writeArchive(dir, 'not json'), /不是有效的工作台记录/);
   const start = Date.UTC(2026, 11, 11);
-  for (let i = 0; i < KEEP + 5; i++) writeArchive(dir, record('案例' + i), '甲', start + i * 1000);
+  for (let i = 0; i < KEEP + 5; i++) writeArchive(dir, record('案例' + i), start + i * 1000);
   assert.equal(JSON.parse(readArchive(dir).text).cases[0].name, '案例' + (KEEP + 4));
   assert.equal(readdirSync(join(dir, 'history')).length, KEEP, 'older copies are pruned');
-  assert.equal(writeArchive(dir, record('案例' + (KEEP + 4)), '甲', start + 99e6).unchanged, true, 'an identical save adds no history');
+  const oldest = readdirSync(join(dir, 'history')).sort()[0];
+  assert.equal(JSON.parse(readFileSync(join(dir, 'history', oldest), 'utf8')).cases[0].name, '案例4', 'history files are plain records, importable as backups');
+  assert.equal(writeArchive(dir, record('案例' + (KEEP + 4)), start + 99e6).unchanged, true, 'an identical save adds no history');
   if (process.platform !== 'win32') assert.equal(statSync(join(dir, 'latest.json')).mode & 0o777, 0o600);
 });
 
@@ -290,7 +292,7 @@ test('signed-in pages save cases to the archive and read them back; operators ne
   assert.equal((await w.request('/case-archive', {method: 'POST', body: {text: record('合成案例一')}})).status, 200);
   const saved = await (await w.request('/case-archive')).json();
   assert.equal(JSON.parse(saved.text).cases[0].name, '合成案例一');
-  assert.equal(saved.by, '管理员甲');
+  assert.ok(Date.parse(saved.savedAt));
   assert.equal((await w.request('/case-archive', {method: 'POST', body: {text: '{"schema":2}'}})).status, 400);
 
   await w.request('/logout', {method: 'POST', body: {}});

@@ -288,7 +288,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     if(path==='/case-archive'){
       if(!archiveDir)return json(404,{error:'本次启动未开放案例存档'});
       if(req.method==='GET'){const saved=readArchive(archiveDir);return saved?json(200,saved):json(404,{error:'还没有存档'});}
-      if(req.method==='POST'){const {text}=await payload(req,origin,ARCHIVE_MAX+1000);return json(200,writeArchive(archiveDir,text,user||''));}
+      if(req.method==='POST'){const {text}=await payload(req,origin,ARCHIVE_MAX+1000);return json(200,writeArchive(archiveDir,text));}
       return json(405,{error:'请求无效'});
     }
     if(path==='/watches'||path.startsWith('/watches/')||path==='/reports/read'){
