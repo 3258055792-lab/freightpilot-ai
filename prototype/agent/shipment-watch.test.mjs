@@ -57,7 +57,7 @@ test('cutoff: a later event without a voyage is flagged for checking, not report
 });
 
 test('cutoff: events of the next vessel or estimated events do not hide a missed cutoff', () => {
-  assert.deepEqual(kinds(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('DEPARTED', V2))]})), ['cutoff-missed']);
+  assert.deepEqual(kinds(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('DEPARTED', V2))]})), ['cutoff-moved'], 'the next vessel is reported as a possible re-booking, not hidden');
   assert.deepEqual(kinds(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('DEPARTED', {...V1, estimated: true}))]})), ['cutoff-missed']);
   assert.deepEqual(kinds(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('ARRIVED', {...V1, actual: false}))]})), ['cutoff-missed']);
 });
@@ -95,6 +95,35 @@ test('second-leg events after a transshipment are not mistaken for another vesse
   const list = exceptionsFor({atd: iso(now - 2 * H), transshipments: [{port: '新加坡', ata: iso(now - H)}],
     containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('ARRIVED', {vessel: '丙船', voyage: 'V9'}))]});
   assert.deepEqual(kinds(list), ['load-unclear']);
+});
+
+// Pachat #1408：Codex 的 13 组里漏报的 3 组。下一航次的动态证明不了走过本船的节点，但它本身就是异常证据
+test('cutoff: no gate-in here and only a load on the next voyage reports a possible re-booking', () => {
+  const list = exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('LOADED', V2))]});
+  assert.deepEqual(kinds(list), ['cutoff-moved']);
+  assert.equal(list[0].level, 'critical');
+  assert.match(list[0].title, /已改配或未赶上本船，待核实/);
+  assert.equal(list[0].customerDraft, '');
+});
+
+test('rolled: a ship-level arrival counts as sailed, so a box that left on the next voyage is still reported', () => {
+  const [rolled, ...rest] = exceptionsFor({ata: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('DEPARTED', V2))]});
+  assert.deepEqual(rest, []);
+  assert.equal(rolled.key.split(':')[0], 'rolled');
+  assert.match(rolled.title, /疑似被甩柜/);
+  assert.match(rolled.detail, /已于 .* 到港/);
+  assert.match(rolled.customerDraft, /正在向船公司核实/);
+  assert.doesNotMatch(rolled.customerDraft, /未提供/);
+});
+
+test('rolled: a load record naming another vessel without a voyage asks to check the vessel', () => {
+  const list = exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('LOADED', {vessel: '乙船'}))]});
+  assert.deepEqual(kinds(list), ['load-vessel']);
+  assert.equal(list[0].level, 'warn');
+  assert.match(list[0].title, /船名不符，待核实/);
+  assert.match(list[0].detail, /乙船/);
+  assert.equal(list[0].customerDraft, '');
+  assert.deepEqual(exceptionsFor({atd: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('GATE_IN'), ev('LOADED', {vessel: '甲船'}))]}), [], 'the same vessel without a voyage is fine');
 });
 
 test('complete events of this voyage raise nothing', () => {

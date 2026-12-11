@@ -64,7 +64,8 @@ export function snapshotOf(order) {
     const has = code => box.events.some(e => e.code === code);
     const own = {vessel: shipment.vessel, voyage: shipment.voyage};
     if (shipment.atd && loadedOn(box, shipment) && !has('DEPARTED')) box.events.push({code: 'DEPARTED', at: shipment.atd, place: shipment.loadingPort, ...own});
-    if (shipment.ata && has('DEPARTED') && !has('ARRIVED')) box.events.push({code: 'ARRIVED', at: shipment.ata, place: shipment.dischargePort, ...own});
+    // 船级的到港时间只补给跟着本船开出去的箱子；跟别的船走的不补，免得被当成本航次的证据
+    if (shipment.ata && box.events.some(e => e.code === 'DEPARTED' && sameShip(e, shipment)) && !has('ARRIVED')) box.events.push({code: 'ARRIVED', at: shipment.ata, place: shipment.dischargePort, ...own});
     box.events.sort((a, b) => STAGE_INDEX[a.code] - STAGE_INDEX[b.code]);
     box.stage = box.events.length ? box.events[box.events.length - 1].code : '';
   }
@@ -72,9 +73,10 @@ export function snapshotOf(order) {
 }
 
 const has = (box, code) => box.events.some(e => e.code === code);
-// 装上了这票的船：装船记录没写航次，或者航次和这票一致。装的是别的船不算。
+// 装上了这票的船：装船记录的船名、航次和这票不冲突（没写的不算冲突）。装的是别的船不算。
+const sameShip = (e, snap) => (!e.voyage || !snap.voyage || e.voyage === snap.voyage) && (!e.vessel || !snap.vessel || e.vessel === snap.vessel);
 function loadedOn(box, snap) {
-  return box.events.some(e => e.code === 'LOADED' && (!e.voyage || !snap.voyage || (e.voyage === snap.voyage && (!e.vessel || !snap.vessel || e.vessel === snap.vessel))));
+  return box.events.some(e => e.code === 'LOADED' && sameShip(e, snap));
 }
 // 箱子缺了某个节点（比如没有进港、没有装船记录），后面却有别的实际动态时，看这些动态能不能证明它其实走过了这个节点：
 //   'same'    有本航次（船名航次和这票一致）的后续动态：节点肯定走过了，只是记录缺了
@@ -147,9 +149,16 @@ export function exceptionReports(prev, cur, now, watch = {}) {
   const out = [];
   const cutoff = cur.cutoff || watch.cutoff || '';
   // 没有进港记录的箱子：后面有本航次的实际动态就算进过港；后面的动态航次不明的，另列「待核实」，不说死
-  const noGateIn = cur.containers.filter(b => !has(b, 'GATE_IN') && !has(b, 'LOADED'));
-  const notIn = noGateIn.filter(b => ['none', 'other'].includes(laterEvidence(b, 'GATE_IN', cur)));
+  // 后面的动态属于别的船或航次（比如只有下一航次的装船记录）：没赶上本船或已改配，单独报
+  const noGateIn = cur.containers.filter(b => !has(b, 'GATE_IN') && !loadedOn(b, cur));
+  const notIn = noGateIn.filter(b => laterEvidence(b, 'GATE_IN', cur) === 'none');
+  const movedIn = noGateIn.filter(b => laterEvidence(b, 'GATE_IN', cur) === 'other');
   const unclearIn = noGateIn.filter(b => laterEvidence(b, 'GATE_IN', cur) === 'unknown');
+  if (cutoff && movedIn.length && ms(cutoff) < now) {
+    out.push(report('critical', 'exception', 'cutoff-moved:' + cutoff + ':' + boxList(movedIn), `${cur.bill} 已改配或未赶上本船，待核实：${movedIn.length} 个箱子`,
+      `截关时间 ${fmt(cutoff)} 已过。${boxList(movedIn)} 没有本船（${shipLine(cur)}）的进港记录，之后的动态属于别的船名航次，可能没赶上本船，或已经改配到别的船。`,
+      ['向船司或订舱代理核实这些箱子现在配的是哪班船、原因是什么', '确认新船期和费用后再通知客户']));
+  }
   if (cutoff && unclearIn.length && ms(cutoff) < now) {
     out.push(report('warn', 'exception', 'cutoff-unclear:' + cutoff + ':' + boxList(unclearIn), `${cur.bill} 待核实是否进港：${unclearIn.length} 个箱子缺进港记录`,
       `截关时间 ${fmt(cutoff)} 已过。${boxList(unclearIn)} 没有进港记录，但之后有其他动态，动态里没有写明船名航次，可能只是缺了进港记录，也可能走的是别的船。`,
@@ -242,31 +251,45 @@ export function exceptionReports(prev, cur, now, watch = {}) {
       `您好，提单 ${cur.bill} 的货物遇到${hold.type}，我们正在配合处理，可能会影响原定时效，处理进展会及时告知您。`));
   }
   // 8. 开船了但箱子没装船（甩柜）
-  const departed = cur.atd && ms(cur.atd) <= now;
+  // 有实际开船时间，或者已经有实际到港时间（到港了肯定开过船），都算船已开
+  const departed = (cur.atd && ms(cur.atd) <= now) || (cur.ata && ms(cur.ata) <= now);
+  const sailed = cur.atd ? `${shipLine(cur)} 已于 ${fmt(cur.atd)} 开船` : `${shipLine(cur)} 已于 ${fmt(cur.ata)} 到港`;
   if (departed) {
     // 进了港、没有装船记录的箱子，按后面的动态分开看：
     //   本航次的后续动态（离港、卸船…）→ 已经装上了，只是缺装船记录，不报
     //   别的船或航次的动态 → 被甩到了别的船，报甩柜
     //   后面什么都没有 → 可能被甩柜，也可能只是装船记录还没更新：报警，但给客户的草稿用询问的语气
     //   后续动态航次不明 → 只提示「待核实是否装船」，不写客户草稿
+    //   装船记录写的是别的船名、没写航次 → 船名不符，待核实
     const missing = cur.containers.filter(b => has(b, 'GATE_IN') && !loadedOn(b, cur));
-    const by = kind => missing.filter(b => laterEvidence(b, 'LOADED', cur) === kind);
-    const moved = by('other'), silent = by('none'), unclear = by('unknown');
+    const kindOf = b => {
+      const loads = b.events.filter(e => e.code === 'LOADED');
+      if (loads.some(e => e.voyage && cur.voyage)) return 'other';
+      if (loads.length) return 'mismatch';
+      return laterEvidence(b, 'LOADED', cur);
+    };
+    const by = kind => missing.filter(b => kindOf(b) === kind);
+    const moved = by('other'), silent = by('none'), unclear = by('unknown'), mismatch = by('mismatch');
+    if (mismatch.length) {
+      out.push(report('warn', 'exception', 'load-vessel:' + cur.vessel + '/' + cur.voyage + ':' + boxList(mismatch), `${cur.bill} 船名不符，待核实：${mismatch.length} 个箱子`,
+        `${sailed}。${boxList(mismatch)} 的装船记录写的是别的船名（${[...new Set(mismatch.flatMap(b => b.events.filter(e => e.code === 'LOADED').map(e => e.vessel)))].join('、')}），没有航次号，说不准是装错了船、改配了，还是数据写错。`,
+        ['向船司核实这些箱子实际装的是哪班船', '核实前先不要通知客户']));
+    }
     if (moved.length) {
-      out.push(report('critical', 'exception', 'rolled:' + cur.vessel + '/' + cur.voyage + ':' + boxList(moved), `${cur.bill} 被甩柜：${moved.length} 个箱子出现在别的船上`,
-        `${shipLine(cur)} 已于 ${fmt(cur.atd)} 开船。${boxList(moved)} 没有装上本船的记录，之后的动态属于别的船名航次。`,
-        ['向船司确认甩柜原因（超订、超重、放行晚、危险品资料）', '核对新船的船期和截关、到港时间', '通知客户新船期，确认是否接受'],
-        `您好，提单 ${cur.bill} 的部分货柜（${boxList(moved)}）被船公司安排到了其他船次，我们正在向船公司确认原因和新船期，确认后马上通知您。`));
+      out.push(report('critical', 'exception', 'rolled:' + cur.vessel + '/' + cur.voyage + ':' + boxList(moved), `${cur.bill} 疑似被甩柜：${moved.length} 个箱子出现在别的船上`,
+        `${sailed}。${boxList(moved)} 没有装上本船的记录，之后的动态属于别的船名航次。`,
+        ['向船司核实是否甩柜、原因（超订、超重、放行晚、危险品资料）', '核对新船的船期和截关、到港时间', '核实后通知客户新船期，确认是否接受'],
+        `您好，我们看到提单 ${cur.bill} 的部分货柜（${boxList(moved)}）的动态显示在其他船次，正在向船公司核实是否已改配及原因，确认后马上告知您。`));
     }
     if (silent.length) {
       out.push(report('critical', 'exception', 'rolled:' + cur.vessel + '/' + cur.voyage + ':' + boxList(silent), `${cur.bill} 可能被甩柜：船已开，${silent.length} 个箱子没有装船记录`,
-        `${shipLine(cur)} 已于 ${fmt(cur.atd)} 开船，但 ${boxList(silent)} 只有进港记录、没有装船记录。可能被甩柜，也可能只是装船记录还没更新。`,
+        `${sailed}，但 ${boxList(silent)} 只有进港记录、没有装船记录。可能被甩柜，也可能只是装船记录还没更新。`,
         ['向船司核实这些箱子是否已装船；没装上的话问清原因（超订、超重、放行晚、危险品资料）', '确认被甩的话，要求船司安排最近一班船并给出新船期', '核实之后再通知客户'],
-        `您好，提单 ${cur.bill} 的船已于 ${fmt(cur.atd)} 开航，目前部分货柜（${boxList(silent)}）暂时还没有装船记录，我们正在向船公司核实是否已经装船，有结果马上告知您。`));
+        `您好，提单 ${cur.bill} 的船${cur.atd ? '已于 ' + fmt(cur.atd) + ' 开航' : '已经开航'}，目前部分货柜（${boxList(silent)}）暂时还没有装船记录，我们正在向船公司核实是否已经装船，有结果马上告知您。`));
     }
     if (unclear.length) {
       out.push(report('warn', 'exception', 'load-unclear:' + cur.vessel + '/' + cur.voyage + ':' + boxList(unclear), `${cur.bill} 待核实是否装船：${unclear.length} 个箱子缺装船记录`,
-        `${shipLine(cur)} 已于 ${fmt(cur.atd)} 开船。${boxList(unclear)} 没有装船记录，但之后有其他动态，动态里没有写明船名航次，说不准装的是不是这班船。`,
+        `${sailed}。${boxList(unclear)} 没有装船记录，但之后有其他动态，动态里没有写明船名航次，说不准装的是不是这班船。`,
         ['向船司核实这些箱子装的是哪一班船', '核实前先不要通知客户']));
     }
   }
