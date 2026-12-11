@@ -8,13 +8,14 @@ Rules:
   from the rounded lines, per currency, with no currency conversion.
 - The sheet's validity cannot run past the card's own validity, nor more than MAX_DAYS past the quote date.
 - The customer part carries no cost, no markup and no source cells; those stay in `internal` for the operator.
+- The previewed sheet is saved under its number; Excel is made from that saved copy only (rate_store.py),
+  so the preview, the printout and the Excel file are the same sheet.
 - Nothing is sent anywhere: the workbench only shows, prints or downloads it.
 
 The quote format (header, markup style, terms) is a first version for the owner to adjust.
 """
 import datetime as dt
 import io
-import re
 import secrets
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -112,12 +113,8 @@ def build(card, result, form, prepared_by, quote_date, shipment):
         totals[line['currency']] = totals.get(line['currency'], Decimal(0)) + amount
         cost[line['currency']] = cost.get(line['currency'], Decimal(0)) + base
 
-    # 下载 Excel 时沿用预览的单号，预览和 Excel 是同一份；单号只认本系统的格式和当天日期
-    number = form.get('number')
-    if number is not None and not (isinstance(number, str) and re.fullmatch('Q' + issued.strftime('%Y%m%d') + r'-[0-9A-F]{6}', number)):
-        raise SheetError(400, '报价单号无效')
     sheet = {
-        'number': number or 'Q' + issued.strftime('%Y%m%d') + '-' + secrets.token_hex(3).upper(),
+        'number': 'Q' + issued.strftime('%Y%m%d') + '-' + secrets.token_hex(3).upper(),
         'issued': issued.isoformat(),
         'valid_until': valid_until.isoformat(),
         'company': company,

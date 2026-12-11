@@ -83,18 +83,45 @@ class QuoteSheetStoreTests(unittest.TestCase):
             self.assertEqual(status, 400, sheet)
             self.assertIn(message, body['error'])
 
-    def test_xlsx_holds_the_customer_part_only(self):
-        self.confirm()
-        status, body = self.api(sheet=form(company='合成货代有限公司', terms=['条款一']), format='xlsx')
-        self.assertEqual(status, 200)
+    def xlsx_text(self, body):
         ws = load_workbook(io.BytesIO(base64.b64decode(body['xlsx']))).active
-        cells = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+        return [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+
+    def test_excel_is_the_saved_preview_and_holds_the_customer_part_only(self):
+        self.confirm()
+        status, preview = self.api(sheet=form(company='合成货代有限公司', terms=['条款一']))
+        self.assertEqual(status, 200)
+        number = preview['sheet']['number']
+        status, body = self.api(export=number, sheet=form(markup_percent='50', customer='别的客户'))
+        self.assertEqual(status, 200)
+        self.assertEqual(body['sheet'], preview['sheet'], 'the form sent with an export is ignored')
+        cells = self.xlsx_text(body)
         text = '\n'.join(cells)
-        self.assertIn('合成货代有限公司', text)
-        self.assertIn(body['sheet']['number'], text)
-        self.assertIn('1. 条款一', text)
-        self.assertIn(body['sheet']['totals']['CNY'], [format(quote_sheet.Decimal(str(c)), '.2f') for c in cells if c.replace('.', '', 1).isdigit()])
-        self.assertNotIn(body['internal']['cost_totals']['CNY'], text)
+        for expected in ('合成货代有限公司', number, '合成客户甲', '1. 条款一'):
+            self.assertIn(expected, text)
+        self.assertNotIn('别的客户', text)
+        amounts = [format(quote_sheet.Decimal(c), '.2f') for c in cells if c.replace('.', '', 1).isdigit()]
+        self.assertEqual(amounts, [l['amount'] for l in preview['sheet']['lines']] + [preview['sheet']['totals']['CNY']])
+        self.assertNotIn(preview['internal']['cost_totals']['CNY'], text)
+
+    def test_export_is_refused_for_unknown_numbers_and_after_the_rates_change(self):
+        self.confirm()
+        self.assertEqual(self.api(export='Q20261210-000000')[0], 404)
+        self.assertEqual(self.api(export=['x'])[0], 400)
+        _, preview = self.api(sheet=form())
+        self.assertEqual(self.api(export=preview['sheet']['number'], book=999)[0], 404)
+        status, _ = rate_store.handle({'op': 'review', 'book': self.number, 'action': 'return', 'cards': ['EXP-德国'], 'by': '核对人甲', 'note': '价格有误'}, self.db)
+        self.assertEqual(status, 200)
+        status, body = self.api(export=preview['sheet']['number'])
+        self.assertEqual(status, 409)
+        self.assertIn('重新预览', body['error'])
+
+    def test_the_page_cannot_choose_the_quote_number(self):
+        self.confirm()
+        _, first = self.api(sheet=form(number='Q20261210-AAAAAA'))
+        _, second = self.api(sheet=form())
+        self.assertNotEqual(first['sheet']['number'], 'Q20261210-AAAAAA')
+        self.assertNotEqual(first['sheet']['number'], second['sheet']['number'])
 
 
 class QuoteSheetRuleTests(unittest.TestCase):

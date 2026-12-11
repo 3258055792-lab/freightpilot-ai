@@ -19,7 +19,6 @@ export function sheetInput(values) {
     accept_pending: values.accept_pending === true, confirm_validity: values.confirm_validity === true,
   };
   if (terms.length) out.terms = terms;
-  if (values.number) out.number = values.number;
   return out;
 }
 
@@ -93,10 +92,21 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
     v.confirm_validity = form.elements.confirm_validity.checked;
     return v;
   };
-  const call = async (extra = {}) => fetch('/rate-books/' + request.book + '/quote-sheet', {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store',
-    body: JSON.stringify({card: request.card, shipment: request.shipment, date: request.date, sheet: sheetInput({...values(), ...extra.sheet}), ...(extra.format ? {format: extra.format} : {})}),
+  const post = body => fetch('/rate-books/' + request.book + '/quote-sheet', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store', body: JSON.stringify(body),
   });
+  const call = () => post({card: request.card, shipment: request.shipment, date: request.date, sheet: sheetInput(values())});
+
+  // 预览之后表单有任何改动，旧预览连同打印、下载一起收起来，必须重新预览（Pachat #1419）
+  const stale = () => {
+    if (!last) return;
+    last = null;
+    result.hidden = true;
+    document.querySelector('#qs-sheet').replaceChildren();
+    status.textContent = '表单改过了，请重新生成预览后再打印或下载。';
+  };
+  form.addEventListener('input', stale);
+  form.addEventListener('change', stale);
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -135,8 +145,8 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   document.querySelector('#qs-xlsx').addEventListener('click', async () => {
     if (!last) return;
     try {
-      // 用预览的报价单号，Excel 和预览是同一份
-      const response = await call({format: 'xlsx', sheet: {number: last.sheet.number}});
+      // 服务端按单号取预览时存下的那一份生成 Excel，不再读表单
+      const response = await post({export: last.sheet.number});
       if (!response.ok) throw Error((await response.json()).error || '下载失败');
       const url = URL.createObjectURL(await response.blob());
       const a = document.createElement('a');

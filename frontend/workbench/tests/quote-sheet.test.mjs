@@ -14,8 +14,7 @@ test('terms are one per line, empty means the default terms, and checkboxes are 
   assert.equal(out.accept_pending, false, 'only a real true acknowledges');
   assert.equal(out.confirm_validity, true);
   assert.equal('terms' in sheetInput({terms: '  \n '}), false);
-  assert.equal('number' in sheetInput({}), false);
-  assert.equal(sheetInput({number: 'Q20261210-ABC123'}).number, 'Q20261210-ABC123');
+  assert.equal('number' in sheetInput({number: 'Q20261210-ABC123'}), false, 'the page never picks the quote number');
 });
 
 test('the sheet is written with textContent and never sent anywhere but the local quote route', () => {
