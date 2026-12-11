@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {projectPython} from '../harness/freight-plugin.mjs';
-import {addOperator, createInvite, readOperators, register, roleOf, verifyOperator} from './operators.mjs';
+import {ArchiveConflict, KEEP, readArchive, writeArchive} from './case-archive.mjs';
+import {addOperator, createInvite, readOperators, register, roleOf, setPerms, verifyOperator} from './operators.mjs';
 import {startWorkbench} from './workbench.mjs';
 
 const python = process.env.FREIGHT_PYTHON || (existsSync(projectPython) ? projectPython : (process.platform === 'win32' ? 'python' : 'python3'));
@@ -26,7 +27,7 @@ async function start(t, {users = {'核对员甲': 'synthetic-key-1'}, roles = {}
     execFileSync(python, ['-c', 'import sys; from tests.synthetic_workbook import build; build(sys.argv[1])', xlsx], {cwd: prototype, env});
     execFileSync(python, ['rate_store.py', 'import', xlsx, template, '--db', rateDb], {cwd: prototype, env, stdio: 'ignore'});
   }
-  const server = startWorkbench({port: 0, operatorsFile, rateDb});
+  const server = startWorkbench({port: 0, operatorsFile, rateDb, archiveDir: join(dir, 'cases')});
   t.after(() => new Promise(resolve => {
     server.close(resolve);
     server.closeAllConnections();
@@ -263,4 +264,77 @@ test('rate reviews are recorded under the signed-in account, not the name the pa
   assert.equal((await res.json()).by, '核对员甲');
   const page = await (await w.request('/rates.html')).text();
   assert.match(page, /name="workbench-user" content="核对员甲"/);
+});
+
+const record = name => JSON.stringify({schema: 1, cases: [{id: name, name}], rules: [], actor: '合成操作员'});
+
+test('case archive keeps the latest copy and a bounded history, named by version', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  assert.equal(readArchive(dir), null);
+  assert.throws(() => writeArchive(dir, '{"cases":[]}', 0), /不是有效的工作台记录/);
+  assert.throws(() => writeArchive(dir, 'not json', 0), /不是有效的工作台记录/);
+  assert.throws(() => writeArchive(dir, record('甲'), undefined), /缺少存档版本/);
+  const start = Date.UTC(2026, 11, 11);
+  for (let i = 0; i < KEEP + 5; i++) assert.equal(writeArchive(dir, record('案例' + i), i, start).version, i + 1, 'same-millisecond saves still get their own version');
+  const latest = readArchive(dir);
+  assert.equal(latest.version, KEEP + 5);
+  assert.equal(JSON.parse(latest.text).cases[0].name, '案例' + (KEEP + 4));
+  assert.doesNotMatch(latest.text, /archiveVersion/);
+  const history = readdirSync(join(dir, 'history')).sort();
+  assert.equal(history.length, KEEP, 'older copies are pruned');
+  assert.equal(JSON.parse(readFileSync(join(dir, 'history', history[0]), 'utf8')).cases[0].name, '案例4', 'history files are plain records, importable as backups');
+  assert.equal(writeArchive(dir, record('案例' + (KEEP + 4)), KEEP + 5).unchanged, true, 'an identical save adds no version');
+  if (process.platform !== 'win32') assert.equal(statSync(join(dir, 'latest.json')).mode & 0o777, 0o600);
+});
+
+test('an older or out-of-order save cannot overwrite a newer archive', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeArchive(dir, record('A1'), 0);
+  // 浏览器 A 和 B 都从第 1 版开始；B 先存成功，A 晚到的保存被拒
+  assert.equal(writeArchive(dir, record('B2'), 1).version, 2);
+  assert.throws(() => writeArchive(dir, record('A2'), 1), err => err instanceof ArchiveConflict && err.version === 2);
+  // 同一页面的两次保存乱序到达：第二次（base 2）先到，第一次（base 1）晚到被拒
+  assert.equal(writeArchive(dir, record('B3'), 2).version, 3);
+  assert.throws(() => writeArchive(dir, record('B2-late'), 1), ArchiveConflict);
+  assert.equal(JSON.parse(readArchive(dir).text).cases[0].name, 'B3');
+});
+
+test('a failed write leaves the previous archive readable', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeArchive(dir, record('上一版'), 0);
+  // 临时文件的位置被一个目录占住，写盘必然失败
+  mkdirSync(join(dir, 'latest.json.' + process.pid + '.tmp'));
+  writeFileSync(join(dir, 'latest.json.' + process.pid + '.tmp', 'x'), '');
+  assert.throws(() => writeArchive(dir, record('写不进去'), 1), /仍是上一版/);
+  const saved = readArchive(dir);
+  assert.equal(saved.version, 1);
+  assert.equal(JSON.parse(saved.text).cases[0].name, '上一版');
+  assert.equal(writeArchive(dir, record('下一版'), 1).version, 2, 'the next save works again');
+});
+
+test('signed-in pages share one company archive; stale saves get 409; operators need 询价报价 to save', async t => {
+  const w = await start(t, {users: {'管理员甲': 'synthetic-key-1', '操作员乙': 'synthetic-key-2'}, roles: {'操作员乙': 'operator'}});
+  assert.equal((await w.request('/case-archive')).status, 401, 'signed-out requests are refused');
+  await w.login('管理员甲', 'synthetic-key-1');
+  assert.equal((await w.request('/case-archive')).status, 404, 'nothing archived yet');
+  const first = await w.request('/case-archive', {method: 'POST', body: {base: 0, text: record('合成案例一')}});
+  assert.deepEqual([first.status, (await first.json()).version], [200, 1]);
+  const saved = await (await w.request('/case-archive')).json();
+  assert.equal(JSON.parse(saved.text).cases[0].name, '合成案例一');
+  assert.equal(saved.version, 1);
+  assert.ok(Date.parse(saved.savedAt));
+  assert.equal((await w.request('/case-archive', {method: 'POST', body: {base: 1, text: '{"schema":2}'}})).status, 400);
+  const stale = await w.request('/case-archive', {method: 'POST', body: {base: 0, text: record('旧的')}});
+  assert.deepEqual([stale.status, (await stale.json()).version], [409, 1]);
+
+  await w.request('/logout', {method: 'POST', body: {}});
+  await w.login('操作员乙', 'synthetic-key-2');
+  assert.equal(JSON.parse((await (await w.request('/case-archive')).json()).text).cases[0].name, '合成案例一', 'one archive for the whole company');
+  assert.equal((await w.request('/case-archive', {method: 'POST', body: {base: 1, text: record('合成案例二')}})).status, 200);
+  setPerms(w.operatorsFile, '管理员甲', '操作员乙', ['watch']);
+  assert.equal((await w.request('/case-archive', {method: 'POST', body: {base: 2, text: record('合成案例三')}})).status, 403);
+  assert.equal(JSON.parse((await (await w.request('/case-archive')).json()).text).cases[0].name, '合成案例二', 'reading stays open');
 });
