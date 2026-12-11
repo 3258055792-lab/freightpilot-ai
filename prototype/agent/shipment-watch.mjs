@@ -59,10 +59,11 @@ export function snapshotOf(order) {
     holds: (Array.isArray(order?.holds) ? order.holds : []).map(h => ({type: text(h?.type), at: time(h?.at), note: text(h?.note), cleared: h?.cleared === true})).filter(h => h.type),
     containers,
   };
-  // 船级的开船 / 到港时间补到每个箱子上（已装船的箱子才算开船）
+  // 船级的开船 / 到港时间补到每个箱子上（已装船的箱子才算开船）。
+  // 补出来的节点标成 inferred：只用来显示进度，不能当作「箱子走的是本航次」的证据（Pachat #1415）。
   for (const box of containers) {
     const has = code => box.events.some(e => e.code === code);
-    const own = {vessel: shipment.vessel, voyage: shipment.voyage};
+    const own = {vessel: shipment.vessel, voyage: shipment.voyage, inferred: true};
     if (shipment.atd && loadedOn(box, shipment) && !has('DEPARTED')) box.events.push({code: 'DEPARTED', at: shipment.atd, place: shipment.loadingPort, ...own});
     // 船级的到港时间只补给跟着本船开出去的箱子；跟别的船走的不补，免得被当成本航次的证据
     if (shipment.ata && box.events.some(e => e.code === 'DEPARTED' && sameShip(e, shipment)) && !has('ARRIVED')) box.events.push({code: 'ARRIVED', at: shipment.ata, place: shipment.dischargePort, ...own});
@@ -81,7 +82,7 @@ function loadedOn(box, snap) {
 // 箱子缺了某个节点（比如没有进港、没有装船记录），后面却有别的实际动态时，看这些动态能不能证明它其实走过了这个节点：
 //   'same'    有本航次（船名航次和这票一致）的后续动态：节点肯定走过了，只是记录缺了
 //   'other'   后续动态属于别的船或航次（比如下一班船）：证明不了，反而像是被甩到了别的船
-//   'unknown' 后续动态没写航次，或者是中转后的二程：说不准，要人核实
+//   'unknown' 后续动态没写航次、只有系统按船级时间补出来的节点，或者是中转后的二程：说不准，要人核实
 //   'none'    后面没有任何动态
 // 下一班船的动态、预计时间都不能掩盖真实的甩柜（Pachat #1403）。
 export function laterEvidence(box, code, snap) {
@@ -89,7 +90,8 @@ export function laterEvidence(box, code, snap) {
   if (!later.length) return 'none';
   let other = false;
   for (const e of later) {
-    if (!e.voyage || !snap.voyage) continue;
+    // 系统按船级时间补出来的节点不是箱子自己的动态，证明不了什么
+    if (e.inferred || !e.voyage || !snap.voyage) continue;
     if (e.voyage === snap.voyage && (!e.vessel || !snap.vessel || e.vessel === snap.vessel)) return 'same';
     // 有中转时，二程的船名航次本来就和一程不同
     if (!(snap.transshipments.length && STAGE_INDEX[e.code] > STAGE_INDEX.TS_ARRIVED)) other = true;

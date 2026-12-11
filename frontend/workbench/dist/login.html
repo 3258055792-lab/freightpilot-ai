@@ -12,9 +12,9 @@
 </script>
 <style>
 /* 工作台登录页：粒子地球，右上角可切换白天 / 黑夜（记在本机 localStorage freightpilot-theme，和工作台共用）。开场粒子散落全屏，再聚成地球；鼠标靠近会把粒子拨开，离开后自动归位；
-   拖动可以转动地球，点击会荡开一圈。用户名、口令和邀请码由本机工作台服务核对（prototype/agent/operators.mjs）。
+   地球不能拖动，只自己慢慢转；鼠标经过荡开小水波，点一下荡开一圈大一点的。口令错误时地球外一道红环、中间闪「ACCESS DENIED」；登录成功后屏幕中间显示「欢迎回来，管理员 / 操作员」再进工作台。用户名、口令和邀请码由本机工作台服务核对（prototype/agent/operators.mjs）。
    卡片标题可切换管理员 / 操作员；点「注册账号」后同一张卡片变成「注册管理员 / 注册操作员」，操作员要填同公司管理员给的邀请码。
-   大陆轮廓是手调的粗略色块，不是精确地图。 */
+   大陆轮廓是凭记忆手描的多边形，比原来的椭圆细，但仍是示意，不是精确地图。 */
 :root{
   --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC",system-ui,sans-serif;
   --display:"Helvetica Neue","Segoe UI",-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
@@ -182,7 +182,6 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 .card.registering .keybar input{letter-spacing:.08em;padding:15px 12px}
 .card.registering .keybar input::placeholder{letter-spacing:.12em}
 .card.registering .avatar svg *{fill:var(--clay-deep)}
-.subtitle{position:absolute;
 .subtitle{position:absolute;left:0;right:0;bottom:30px;text-align:center;white-space:nowrap}
 .subtitle b{font-size:17px;font-weight:700;color:var(--ink);letter-spacing:.08em;text-shadow:0 0 16px var(--glow-text)}
 .subtitle small{display:block;font:500 10px var(--mono);letter-spacing:.24em;color:var(--faint);margin-top:6px}
@@ -200,6 +199,46 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 .theme button:not([aria-pressed=true]):hover{color:var(--ink)}
 @media (max-width:1400px){.card{width:470px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition:none!important}}
+
+/* ---------- 登录失败：地球外圈一道红色冲击环 + 一条红色扫描带，地球中间闪一下「口令不对」 ---------- */
+#deny{position:fixed;inset:0;pointer-events:none;z-index:4}
+#deny .ring{position:absolute;left:var(--cx);top:var(--cy);width:calc(var(--r)*2);height:calc(var(--r)*2);margin:calc(var(--r)*-1) 0 0 calc(var(--r)*-1);border-radius:50%;border:2px solid var(--red);box-shadow:0 0 30px var(--red),inset 0 0 30px #ff6a5c55;opacity:0}
+#deny .band{position:absolute;left:calc(var(--cx) - var(--r)*1.3);width:calc(var(--r)*2.6);top:calc(var(--cy) - var(--r));height:3px;background:linear-gradient(90deg,transparent,var(--red) 20%,#fff 50%,var(--red) 80%,transparent);box-shadow:0 0 18px var(--red);opacity:0}
+#deny .word{position:absolute;left:var(--cx);top:var(--cy);transform:translate(-50%,-50%);text-align:center;white-space:nowrap;opacity:0}
+#deny .word b{display:block;font:900 clamp(30px,3.4vw,48px)/1 var(--display);letter-spacing:.14em;color:var(--red);text-shadow:0 0 24px #ff6a5c88}
+#deny .word span{display:block;margin-top:10px;font:600 13px var(--sans);letter-spacing:.2em;color:var(--ink)}
+#deny.run .ring{animation:deny-ring .9s cubic-bezier(.16,1,.3,1) both}
+#deny.run .band{animation:deny-band .7s cubic-bezier(.6,0,.4,1) .05s both}
+#deny.run .word{animation:deny-word 1.5s steps(1,end) both}
+#deny.run .word b{animation:deny-glitch 1.5s linear both}
+@keyframes deny-ring{0%{opacity:.95;transform:scale(.92)}100%{opacity:0;transform:scale(1.35)}}
+@keyframes deny-band{0%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(calc(var(--r)*2))}}
+@keyframes deny-word{0%{opacity:0}6%{opacity:1}9%{opacity:.2}12%,82%{opacity:1}100%{opacity:0}}
+@keyframes deny-glitch{0%,14%,100%{transform:none;clip-path:none}4%{transform:translateX(-6px);clip-path:inset(0 0 55% 0)}8%{transform:translateX(5px);clip-path:inset(45% 0 0 0)}11%{transform:translateX(-2px)}}
+html[data-theme=day] #deny .word span{color:var(--ink)}
+
+/* ---------- 登录成功：地球散开后，屏幕中间「欢迎回来，管理员 / 操作员」 ---------- */
+#welcome{position:fixed;inset:0;z-index:60;display:grid;place-items:center;pointer-events:none;opacity:0}
+#welcome::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,color-mix(in srgb,var(--bg) 88%,transparent) 0%,var(--bg) 60%);opacity:0}
+#welcome .wbox{position:relative;text-align:center}
+#welcome .lbl2{font:600 11px var(--mono);letter-spacing:.3em;color:var(--clay);opacity:0;transform:translateY(6px)}
+#welcome .lbl2::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--clay);box-shadow:0 0 10px var(--clay);margin-right:10px;vertical-align:1px}
+#welcome h1{margin:18px 0 0;font:800 var(--fs,64px)/1.15 var(--sans);letter-spacing:.06em;color:var(--ink);white-space:nowrap}
+#welcome h1 i{font-style:normal;display:inline-block;opacity:0;transform:translateY(.35em);filter:blur(8px)}
+#welcome h1 .nm{color:var(--clay);text-shadow:0 0 30px var(--glow-clay)}
+#welcome .line{position:relative;width:min(420px,60vw);height:2px;margin:26px auto 0;background:var(--line2);overflow:hidden}
+#welcome .line::after{content:"";position:absolute;inset:0;background:var(--clay);box-shadow:0 0 12px var(--clay);transform:scaleX(0);transform-origin:left}
+#welcome .who2{margin-top:14px;font:500 13px var(--sans);letter-spacing:.16em;color:var(--muted);opacity:0}
+#welcome.show{opacity:1}
+#welcome.show::before{opacity:1;transition:opacity .6s}
+#welcome.show .lbl2{opacity:1;transform:none;transition:opacity .35s .15s,transform .35s .15s}
+#welcome.show h1 i{opacity:1;transform:none;filter:none;transition:opacity .45s cubic-bezier(.16,1,.3,1),transform .6s cubic-bezier(.16,1,.3,1),filter .5s;transition-delay:calc(.3s + var(--i)*.055s)}
+#welcome.show .line::after{transform:none;transition:transform 1.5s cubic-bezier(.6,0,.2,1) .9s}
+#welcome.show .who2{opacity:1;transition:opacity .4s .85s}
+#welcome.leave{opacity:0;transition:opacity .35s}
+@media (prefers-reduced-motion:reduce){#deny{display:none}#welcome h1 i{filter:none}}
+/* 白天：系统十字光标是白色的，在纸色背景上看不清，换成墨色十字加白描边，中心一个陶土色小点 */
+html[data-theme=day] body{cursor:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g fill='none' stroke-linecap='square'><path d='M12 2v7M12 15v7M2 12h7M15 12h7' stroke='%23fffdf9' stroke-width='4.6'/><path d='M12 2v7M12 15v7M2 12h7M15 12h7' stroke='%231f1e1b' stroke-width='2.2'/><circle cx='12' cy='12' r='1.6' fill='%23c6613f' stroke='%23fffdf9' stroke-width='1'/></g></svg>") 12 12,crosshair}
 </style>
 </head>
 <body>
@@ -213,6 +252,8 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
   <button type="button" data-set="night" aria-pressed="true"><svg viewBox="0 0 16 16"><path d="M12.5 10.2A5.5 5.5 0 0 1 5.8 3.5 5.5 5.5 0 1 0 12.5 10.2Z"/></svg>NIGHT</button>
 </div>
 
+<div id="deny" aria-hidden="true"><span class="ring"></span><span class="band"></span><div class="word"><b>ACCESS DENIED</b><span>口令不对 · 请再试一次</span></div></div>
+<div id="welcome" role="status" aria-live="polite"><div class="wbox"><div class="lbl2" id="w-lbl">ACCESS GRANTED · 权限通过</div><h1 id="w-title"></h1><div class="line"></div><div class="who2" id="w-who"></div></div></div>
 <div class="stage">
   <div class="vline"></div>
 
@@ -307,30 +348,64 @@ const THEMES={
     sp:{land:sprite(166,80,46,1),sea:sprite(138,124,106,1),route:sprite(198,90,56,1),red:sprite(200,56,44,1),hub:sprite(140,56,30,1)}}};
 let TH=THEMES[document.documentElement.dataset.theme]||THEMES.night,SP=TH.sp;
 
-// 粗略大陆：经纬度上的椭圆色块 [经度,纬度,经向半径,纬向半径]
-const BLOBS=[[-100,47,30,15],[-84,33,12,9],[-118,62,26,9],[-152,63,12,6],[-75,58,12,10],[-92,17,7,5],[-82,9,4,3],
-  [-60,-8,16,16],[-66,-32,8,14],[-72,4,8,6],[-42,73,13,8],
-  [12,49,13,8],[-4,40,5,4],[20,63,9,7],[30,55,14,7],[-2,54,3,4],
-  [18,6,20,13],[2,16,14,8],[26,-14,11,14],[44,10,6,5],[47,-19,3,5],
-  [45,26,10,8],[70,32,10,8],[90,56,44,12],[100,33,24,12],[78,19,7,8],[104,14,6,7],[118,30,8,8],[138,37,3,5],[130,60,20,8],
-  [113,-2,11,3],[138,-5,6,3],[134,-24,16,10],[147,-38,4,3],[172,-42,3,5]];
+// 大陆轮廓：凭记忆手描的经纬度多边形（[经度,纬度]…），比之前的椭圆色块细，但仍是示意，不是精确地图。
+// 多个多边形按「奇偶」叠加：黑海、里海这样的内海作为挖空的洞
+const LANDS=[
+ // 北美
+ [[-168,66],[-162,70],[-156,71.5],[-141,69.6],[-128,70],[-115,68.5],[-95,72],[-82,69],[-80,63],[-94,59],[-92,57],[-82,55],[-79,52],[-77,59],[-70,61],[-64,60],[-56,52],[-60,47],[-66,45],[-70,42],[-74,40.5],[-76,37],[-75.5,35],[-81,31],[-80,25.5],[-82.5,28],[-85,30],[-90,29.5],[-94,29.5],[-97.5,27],[-97.5,22],[-95,18.5],[-90.5,21],[-87,21.5],[-88,16],[-83.5,15],[-83.5,11],[-81.5,9],[-77.5,8.5],[-80,7.5],[-85,10],[-87.5,13],[-92,14.5],[-96,15.7],[-105,19.5],[-105.5,23],[-109,26],[-112.5,30],[-114.5,31.5],[-110,23],[-112,25],[-115,28.5],[-117,32.5],[-120.5,34.5],[-122.5,37.5],[-124,40.5],[-124,46],[-124.5,48.5],[-127,50.5],[-130.5,54.5],[-135,58],[-140,59.8],[-146,61],[-152,59],[-158,57],[-162,55],[-158,58.5],[-162,60],[-165,62.5],[-164.5,64.5]],
+ [[-73,78],[-60,82],[-35,83.5],[-20,82],[-18,77],[-20,72],[-24,69],[-32,68],[-40,65],[-43,60],[-49,61],[-52,65],[-54,69],[-58,75],[-66,76.5]],   // 格陵兰
+ [[-90,72],[-80,73.5],[-70,70.5],[-62,66.5],[-65,62],[-72,63],[-78,65],[-85,69]],                                                                   // 巴芬岛
+ [[-120,76],[-95,81],[-70,83],[-62,81.5],[-76,78],[-90,76],[-100,73],[-115,72],[-125,72]],                                                           // 北极群岛
+ [[-118,73],[-102,73],[-100,69],[-115,68.5]],
+ [[-59.3,47.6],[-56,51.6],[-53,49.5],[-52.7,47],[-55.5,47.1]],                                                                                       // 纽芬兰
+ [[-85,21.9],[-82,23.2],[-77.5,21.8],[-74.2,20.2],[-77.5,19.9],[-81,21.6]],                                                                          // 古巴
+ [[-74.4,18.4],[-72.8,19.9],[-69.5,19.6],[-68.4,18.6],[-71.4,17.6]],
+ // 南美
+ [[-77.5,8.5],[-72,12],[-64,10.7],[-60,8.5],[-52,5],[-50,0],[-44,-2.5],[-35,-5],[-35,-9],[-39,-15],[-40.5,-22],[-48,-26],[-48.5,-28.5],[-53,-34],[-57,-36],[-57.5,-38.5],[-62,-39],[-65,-42],[-66,-46],[-68,-50],[-69,-52.5],[-68,-55],[-72,-54],[-75,-50],[-74,-45],[-73.5,-40],[-73,-35],[-71.5,-30],[-70.5,-23],[-70.3,-18],[-75,-15.5],[-77,-12],[-79.5,-7],[-81,-5],[-80,-1],[-80,1],[-78.8,1.8],[-77.5,4]],
+ // 欧亚非（地中海、红海、波斯湾、哈德逊湾这类沿海岸线绕进去的海是空的）
+ [[-9,43],[-9.5,39],[-9,37],[-6,36.2],[-2,36.7],[0,38.7],[0.5,40.5],[3.2,42],[3,43.3],[6,43],[8,44],[10,44],[12.5,41.8],[15.6,40],[16,38],[17,39],[18.5,40.1],[16,41.5],[13,44],[12.4,45.5],[13.7,45.6],[15,44.5],[19,42],[19.5,40],[21,38],[23,36.5],[23.5,38],[22.5,40.5],[24,40.8],[26,40.6],[26.5,40.1],[26.2,39],[27,37],[28.5,36.7],[30.5,36.3],[32.5,36.1],[36,36.8],[35.8,35],[35,33],[34.3,31.3],[32.3,31.2],[30,31.3],[25,31.6],[20,30.8],[19.6,32],[15.5,32.3],[11,33.2],[10,36],[11,37],[9.8,37.3],[3,36.8],[-1,35.5],[-5.5,35.8],[-6.5,34],[-9.5,32.5],[-10,29.5],[-13,27.5],[-16.5,24],[-17,21],[-16.5,16.5],[-17.5,14.7],[-16.5,12.5],[-13.5,9.5],[-12,7.5],[-8,4.5],[-4,5.2],[1,6],[4.5,6.3],[6,4.3],[8.5,4.5],[9.7,3.5],[9.5,1],[9,-1],[11.8,-4.5],[12.2,-6],[13.3,-9],[12,-13.5],[11.8,-17],[14.5,-23],[15.2,-27],[16.5,-28.7],[18.4,-34],[20,-34.8],[22.5,-34],[25.6,-34],[28,-32.6],[30.5,-30],[32.5,-27],[32.8,-25.5],[35.5,-24],[35.3,-22],[34.7,-20],[36.5,-18.5],[40.5,-15],[40.5,-10.5],[39.3,-8],[39,-5],[40,-3],[41.5,-1.5],[43,0.5],[46,2.5],[48,4.5],[49.5,6.5],[51.2,10.5],[51.2,11.8],[48,11.2],[44.5,10.4],[43.3,11.5],[42.5,13],[41,14.5],[39.5,15.5],[38.4,18],[37.2,21],[35.6,23.5],[34,27],[32.6,29.9],[34.9,29.5],[36,27],[38,24],[39.2,21.5],[41,18],[42.8,15],[43.5,12.7],[45,12.8],[48.7,14],[52,15.6],[55,17.3],[57,18.8],[58.5,20.5],[59.8,22.5],[58.5,23.7],[56.3,24.9],[56.3,26.2],[54,24.2],[51.6,24.3],[51.5,26],[50,26.5],[48.5,28.5],[48,30],[50,30],[51.5,27.9],[54.5,26.6],[56.5,27.1],[57.3,25.8],[61.5,25.2],[66.5,25.4],[67.5,23.8],[70,22.2],[72.6,21.5],[73,19],[73.5,16],[74.8,12.8],[76.2,9.5],[77.5,8],[78.2,8.9],[79.9,10.3],[80.3,13.5],[80.2,15.8],[82.3,17],[84.9,19.5],[86.9,21.5],[89,21.8],[91,22.5],[92.3,20.7],[94.3,18.2],[94.5,16],[97.5,16.5],[97.8,14],[98.5,10],[98.3,8],[100.3,5.5],[101.3,2.9],[103.5,1.3],[104.2,1.5],[103.4,4.5],[102.5,6.2],[101,6.9],[100.2,8.5],[99.2,10.4],[100,13.4],[100.9,13.5],[102.5,12],[104.8,10.4],[105,8.6],[106.7,10.5],[109.2,11.6],[109.3,13.5],[108.7,15.5],[106.8,17.5],[105.7,19],[106.7,20.7],[108,21.5],[109.6,21.5],[110.3,20.3],[111,21.5],[113.5,22.3],[116.5,22.9],[119,25],[120,26.8],[121.6,28.5],[122,30],[121.5,31.5],[120.7,33],[119.3,34.8],[120.3,36],[122.5,37.2],[121,37.7],[118.9,37.4],[118,38.9],[119.4,39.8],[121,40.8],[122.3,40.5],[121.3,39],[123.5,39.8],[124.8,39.6],[125.3,37.7],[126.6,34.5],[129.3,35.1],[129.5,36.8],[128.5,38.6],[127.5,39.8],[129.7,40.9],[129.9,42.4],[133,42.8],[135.5,43.9],[138.5,47],[140.5,50],[140.7,53],[137.8,54],[135.3,54.7],[137.7,56.4],[142.2,59],[148,59.3],[152,59],[155,59.3],[156.8,61.6],[160,61.5],[163.5,62.5],[164,60],[162,58],[160,54],[156.7,51],[156,53],[156.5,57.5],[160,60.5],[166,60],[170,60],[172,61],[176,62.5],[179.9,62.3],[179.9,68.9],[176,69.8],[170,70.1],[160,69.7],[152,70.9],[143,72.7],[134,71.4],[129,72.7],[126,73.5],[118,73.6],[112.5,73.7],[110,74.5],[113,76],[105,77.6],[98,76],[89,75.5],[86.5,74],[80.5,73.6],[80.5,72],[78,72.4],[75,72.8],[72.5,71.5],[72.8,69],[69,68.8],[66.5,70],[68.5,71.9],[66,71],[61,69.8],[58,68.4],[54,68.5],[46,68],[44,68.6],[43.5,66.2],[41,66.6],[38,66.2],[33,66.6],[35,64.3],[37.5,63.8],[40,64.6],[42,66.4],[41,67.5],[34,69.3],[29,70.1],[25.5,71.1],[20,70.1],[16,68.5],[13,66.5],[12,65],[10.5,63.5],[5,61.8],[5,59],[7,58],[8.5,58.2],[10.5,59.3],[11.5,58.5],[12.5,56.3],[14.2,55.4],[16,56.2],[16.5,57.5],[18.7,60],[17.5,61.5],[17.5,62.5],[21.3,64.3],[21.5,65.3],[25,65.6],[25.4,64.9],[22.5,63.3],[21.5,62.6],[21.4,60.8],[22.9,59.9],[25.5,60.3],[29,60.2],[28,59.5],[23.5,59.2],[23.5,58],[24.4,57.9],[24.1,57.1],[21.6,57.4],[21,56.8],[21.2,55.2],[19.7,54.4],[18.5,54.8],[16.4,54.5],[14.2,53.9],[12.5,54.4],[11,54],[10.9,54.4],[10,54.8],[10,55.6],[10.6,56.5],[10.3,57.6],[8.5,57.1],[8.1,55.6],[8.7,54],[7,53.5],[5,53.3],[4.2,52],[3.3,51.3],[1.6,50.9],[0.5,49.6],[-1.3,49.6],[-1.9,48.7],[-4.7,48.4],[-4.3,47.8],[-2.2,47.1],[-1.2,46],[-1.5,44],[-1.8,43.4],[-4,43.4],[-8,43.7]],
+ [[28,41.3],[28.5,43.5],[30,45.5],[33,45],[35.5,45.3],[38,47],[39.5,47],[38,45],[37,44.5],[40,43.3],[41.5,41.5],[38,41],[35,42],[31.5,41.2]],   // 黑海（洞）
+ [[47,45],[49,46.5],[52.5,46.8],[53.3,45.3],[51,44.5],[52.8,41.8],[54,40.8],[53.8,37.4],[51,36.7],[49,37.6],[49.4,40.3],[47.5,42],[47,43.5]],       // 里海（洞）
+ [[-5.7,50],[-3,50.6],[1.4,51.2],[1.7,52.7],[0.2,53.5],[-0.5,54.5],[-1.7,55.6],[-2.1,57.7],[-3.5,58.6],[-5,58.6],[-6.2,56.8],[-5.5,55.3],[-3,54.9],[-3.3,53.3],[-4.6,53.3],[-4.2,52.2],[-5.2,51.7],[-3.2,51.4]],   // 大不列颠
+ [[-6,52],[-6.2,54],[-5.7,54.6],[-7.3,55.3],[-8.5,54.6],[-10,54],[-10.3,51.8],[-8,51.6]],                                                         // 爱尔兰
+ [[-22.5,64],[-24,65.5],[-22,66.4],[-16.5,66.5],[-13.6,65.2],[-15,64.3],[-18,63.4]],                                                              // 冰岛
+ [[11,78.5],[17,80.2],[27,80],[22,77.5],[16,76.6]],[[52,71.5],[56,75.2],[68,76.9],[60,74.5],[55,71]],                                             // 斯瓦尔巴、新地岛
+ [[49.3,-12],[50.4,-15.5],[49.5,-17.5],[47.1,-24.9],[45.2,-25.5],[43.5,-22],[44.4,-16.2],[47,-15.4]],                                             // 马达加斯加
+ [[79.8,8],[80.2,9.8],[81.8,7.5],[81.2,6.2],[80.2,6]],                                                                                              // 斯里兰卡
+ // 东亚、东南亚岛屿
+ [[130,31.3],[131.5,31.5],[132,33.8],[135,33.5],[136.8,34.3],[139.8,35],[140.8,35.7],[141,38],[142,39.5],[141.4,41.4],[140,40.7],[139.8,38.5],[138.5,37.4],[136.7,37.3],[135.5,35.6],[133,35.5],[131,34.4],[129.7,33.3]],
+ [[140,41.5],[141.5,42.6],[143.3,42],[145.6,43.3],[144.5,44],[141.9,45.5],[141.4,43.4],[140,42.8]],
+ [[142,46],[143.5,50],[142.5,54.3],[142.2,51],[141.8,46.6]],
+ [[120.1,23],[121,22],[121.9,24.7],[121.5,25.3],[120.7,24.4]],[[108.6,19.2],[110,20.1],[111,19.6],[110,18.2],[109,18.4]],
+ [[120,16],[120.5,18.5],[122.2,18.5],[122,16.2],[124,13],[121.5,13.8],[120.6,14.4]],[[122,7],[125.5,9.8],[126.5,7.2],[125.4,5.6],[124,6.4]],
+ [[109,1.5],[109.6,-1],[110.2,-3],[114.5,-4],[116.5,-2.5],[116.5,0.5],[118,1],[119,5],[117.5,7],[116,6.5],[113.5,4.3],[111,2.2]],
+ [[95.3,5.5],[97.5,5.2],[100.4,2.2],[103.8,-1],[106,-3],[105.8,-5.8],[104.5,-5.9],[102,-4],[100.5,-1.5],[98.7,1.7]],
+ [[105.2,-6.8],[106,-6],[108.5,-6.4],[111,-6.4],[112.7,-6.9],[114.5,-7.8],[114.4,-8.7],[111,-8.2],[108,-7.8],[106,-7.4]],
+ [[119.5,-5.5],[119,-3],[118.8,-2.6],[119.8,0.2],[120.5,0.9],[124,1],[125,1.5],[121.5,-0.9],[123.3,-0.9],[121.3,-1.8],[123,-4.6],[121,-3],[120.4,-5.6]],
+ [[131,-1.2],[134,-0.8],[138,-1.6],[141,-2.6],[145.8,-4.8],[147.5,-6.2],[147.7,-8],[150,-10.5],[146.5,-8.9],[143.5,-9],[141,-9.1],[138,-8.3],[138.5,-7],[137,-4.7],[134.2,-3.6],[132.3,-4],[132.6,-2.6]],
+ // 澳洲、新西兰
+ [[114.1,-21.8],[113.4,-26],[115,-30],[115,-34.3],[118,-35],[123.5,-33.9],[126,-32.3],[131,-31.5],[135,-34.6],[137.8,-32.6],[137.5,-35.6],[140,-37.5],[143.5,-38.8],[146.3,-39.1],[150,-37.5],[151.2,-33.9],[153.1,-30.3],[153.1,-25.2],[150.8,-22.5],[148.8,-20.3],[146.3,-18.5],[145.4,-15],[143.6,-14],[142.5,-10.7],[141.5,-13.6],[141.6,-17],[140.5,-17.6],[139,-16.8],[135.7,-15],[136.9,-12.3],[132.6,-11.5],[130.2,-12.3],[129.4,-14.9],[127.1,-13.8],[125.1,-14.6],[122.2,-17],[121.4,-19.4],[118.5,-20.4]],
+ [[144.7,-40.7],[148.3,-40.9],[148,-43.2],[146,-43.6],[145.2,-42.3]],
+ [[172.7,-34.5],[174.8,-36.8],[178.5,-37.7],[177,-39.3],[175,-41.4],[173.8,-39.2],[174.6,-37]],
+ [[172.7,-40.5],[174.2,-41.7],[173,-43.8],[171.2,-44.6],[169,-46.6],[166.5,-46],[168.4,-44],[171.3,-41.8]],
+ [[-65,-68],[-57,-63.3],[-60,-63.5],[-68,-67.5]]];                                                                                              // 南极半岛
+function inPoly(lon,lat,poly){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [xi,yi]=poly[i],[xj,yj]=poly[j];
+  if((yi>lat)!==(yj>lat)&&lon<(xj-xi)*(lat-yi)/(yj-yi)+xi)c=!c}return c}
 function land(lon,lat){
-  if(lat<-70)return true;
-  const wob=1+.22*Math.sin(lon*.21+lat*.13)*Math.cos(lat*.31-lon*.07);
-  for(const [a,b,ra,rb] of BLOBS){let dl=lon-a;dl=((dl+540)%360)-180;const q=(dl/ra)**2+((lat-b)/rb)**2;if(q<wob)return true}
-  return false}
+  if(lat<-68)return true;   // 南极
+  let c=false;for(const p of LANDS)if(inPoly(lon,lat,p))c=!c;return c}
 function vec(lon,lat,r=1){return[r*Math.cos(lat*D)*Math.sin(lon*D),r*Math.sin(lat*D),r*Math.cos(lat*D)*Math.cos(lon*D)]}
 
 // 粒子数据
 const P=[];  // {kind, h:[x,y,z]|null, px,py,vx,vy, delay, size, a}
 const K={LAND:0,SEA:1,ROUTE:2,STAR:3,HUB:4};
 (function build(){
-  const N=reduce?4500:7000,ga=Math.PI*(3-Math.sqrt(5));
+  const N=reduce?9000:17000,ga=Math.PI*(3-Math.sqrt(5));
   for(let i=0;i<N;i++){const y=1-2*(i+.5)/N,r=Math.sqrt(1-y*y),t=ga*i;
     const x=Math.cos(t)*r,z=Math.sin(t)*r,lat=Math.asin(y)/D,lon=Math.atan2(x,z)/D;
     const L=land(lon,lat);
-    if(!L&&Math.random()>.11)continue;
-    P.push({kind:L?K.LAND:K.SEA,h:[x,y,z],size:L?(2.2+Math.random()*1.6):(1.6+Math.random()),a:L?.8+Math.random()*.2:.35});
+    if(!L&&Math.random()>.08)continue;
+    P.push({kind:L?K.LAND:K.SEA,h:[x,y,z],size:L?(1.45+Math.random()*.9):(1.1+Math.random()*.6),a:L?.78+Math.random()*.22:.32});
   }
 })();
 
@@ -342,10 +417,10 @@ function slerp(a,b,t){const d=Math.acos(Math.max(-1,Math.min(1,a[0]*b[0]+a[1]*b[
 const RT=ROUTES.map(([a,b])=>({a:vec(...HUBS[a]),b:vec(...HUBS[b]),len:0}));
 function arc(rt,t){const p=slerp(rt.a,rt.b,t),lift=1+.16*Math.sin(Math.PI*t);return[p[0]*lift,p[1]*lift,p[2]*lift]}
 RT.forEach((rt,ri)=>{
-  for(let j=0;j<46;j++)P.push({kind:K.ROUTE,route:ri,t:j/45,h:arc(rt,j/45),size:1.6,a:.32});           // 静态虚线
-  for(let c=0;c<2;c++)for(let j=0;j<16;j++)P.push({kind:K.ROUTE,route:ri,comet:c,tail:j,size:4.2-j*.2,a:1-j/16}); // 流动的光点
+  for(let j=0;j<90;j++)P.push({kind:K.ROUTE,route:ri,t:j/89,h:arc(rt,j/89),size:1.2,a:.3});           // 静态虚线
+  for(let c=0;c<2;c++)for(let j=0;j<24;j++)P.push({kind:K.ROUTE,route:ri,comet:c,tail:j,size:3.4-j*.12,a:1-j/24}); // 流动的光点
 });
-Object.keys(HUBS).forEach(k=>P.push({kind:K.HUB,h:vec(...HUBS[k]),hub:k,size:6,a:1}));
+Object.keys(HUBS).forEach(k=>P.push({kind:K.HUB,h:vec(...HUBS[k]),hub:k,size:5,a:1}));
 
 // 静态背景：暗角、细网格、几道细线和稀疏的微尘，只在尺寸变化时画一次
 function drawBg(){const b=document.getElementById('bg'),d=Math.min(1.5,devicePixelRatio||1);b.width=W*d;b.height=H*d;const x=b.getContext('2d');x.setTransform(d,0,0,d,0,0);
@@ -369,7 +444,7 @@ function drawBg(){const b=document.getElementById('bg'),d=Math.min(1.5,devicePix
 function layout(){
   DPR=lowQ?.8:1;W=innerWidth;H=innerHeight;
   const cardW=W<=1400?470:520,left=W<1100?0:340,right=W<1100?W:W-56-cardW;
-  CX=(left+right)/2;CY=H/2;R=Math.max(160,Math.min(H*.36,(right-left)/2+30));
+  CX=(left+right)/2;CY=H/2;R=Math.max(180,Math.min(H*.45,(right-left)/2+110));   // 地球边缘可以稍微伸到卡片后面
   // 只在地球附近画（之前是整屏重画，是卡顿的主因）
   const B=Math.ceil(R*2.6);OX=Math.round(CX-B/2);OY=Math.round(CY-B/2);
   cv.width=Math.round(B*DPR);cv.height=Math.round(B*DPR);cv.style.width=cv.style.height=B+'px';
@@ -391,27 +466,30 @@ addEventListener('resize',layout);
 
 // 交互状态
 let mx=-9999,my=-9999,lmx=0,lmy=0,mspeed=0,inside=false;
-let ry=-112*D,rx=.38,ryVel=0,drag=null,flash=0,mode='live',warpT=0;
+let ry=-112*D,rx=.38,ryVel=0,drag=null,lastRip={x:-9999,y:-9999},flash=0,mode='live',warpT=0;
 const tiltTarget={v:.38};
 addEventListener('pointermove',e=>{mx=e.clientX;my=e.clientY;inside=true;
   if(drag){const dx=e.clientX-drag.x;ryVel=dx*.004;ry+=dx*.004;tiltTarget.v=Math.max(-.2,Math.min(.9,tiltTarget.v+(e.clientY-drag.y)*.003));drag.x=e.clientX;drag.y=e.clientY}});
 document.addEventListener('pointerleave',()=>{inside=false;mx=my=-9999});
-cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,t:performance.now(),sx:e.clientX,sy:e.clientY};cv.setPointerCapture(e.pointerId)});
-cv.addEventListener('pointerup',e=>{
-  if(drag&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)<4)shock(e.clientX,e.clientY,9);
-  drag=null});
+// 不能拖动地球（快速甩动会转得发抖），只会自己慢慢转；点一下荡开一圈水波
+cv.addEventListener('pointerdown',e=>ripple(e.clientX,e.clientY,7));
 
-function shock(x,y,power){for(const p of P){const dx=p.px-x,dy=p.py-y,d=Math.hypot(dx,dy)+1;if(d>R*1.6)continue;
-  const f=power*(1-d/(R*1.6));p.vx+=dx/d*f*(.6+Math.random()*.8);p.vy+=dy/d*f*(.6+Math.random()*.8)}}
+// 水波：从一点向外扩散的一圈起伏，几个像素的幅度，边走边衰减。只是显示上的偏移，粒子不会被打散
+const RIPS=[];
+function ripple(x,y,amp){if(reduce)return;RIPS.push({x,y,amp,t0:performance.now()/1000});if(RIPS.length>8)RIPS.shift()}
+function shock(x,y,power){ripple(x,y,Math.min(10,power*.7))}
 
 // 每帧
 let last=performance.now(),T0=last,time=0,slow=0;
 function frame(now){
   const t0w=performance.now(),dt=Math.min(.05,(now-last)/1000),F=Math.min(3,dt*60)||1;last=now;time=(now-T0)/1000;
   mspeed=mspeed*.85+Math.hypot(mx-lmx,my-lmy)*.15;lmx=mx;lmy=my;
+  // 鼠标在地球上移动时，每走一小段荡开一圈小水波
+  if(inside&&mode==='live'&&Math.hypot(mx-CX,my-CY)<R*1.1&&Math.hypot(mx-lastRip.x,my-lastRip.y)>36){ripple(mx,my,2.2);lastRip={x:mx,y:my}}
+  const nowS=now/1000;for(let i=RIPS.length-1;i>=0;i--)if(nowS-RIPS[i].t0>2.2)RIPS.splice(i,1);
   if(!drag){ryVel*=Math.pow(.95,F);ry+=dt*(reduce?.02:.09)+ryVel*F}
   // 鼠标位置让地球微微倾斜，像在看它
-  const wantTilt=tiltTarget.v+(inside&&!drag?(my-CY)/H*.25:0);rx+=(wantTilt-rx)*Math.min(1,.04*F);
+  const wantTilt=tiltTarget.v+(inside&&!drag?(my-CY)/H*.12:0);rx+=(wantTilt-rx)*Math.min(1,.04*F);
   const cy=Math.cos(ry),sy=Math.sin(ry),cx=Math.cos(rx),sx=Math.sin(rx);
   function proj(v,out){const x1=v[0]*cy+v[2]*sy,z1=-v[0]*sy+v[2]*cy,y2=v[1]*cx-z1*sx,z2=v[1]*sx+z1*cx;
     out[0]=CX+x1*R;out[1]=CY-y2*R;out[2]=z2;return out}
@@ -424,7 +502,7 @@ function frame(now){
   ctx.drawImage(HALO,CX-HALO.width/2,CY-HALO.height/2);
 
   ctx.globalAlpha=1;ctx.globalCompositeOperation=TH.comp;
-  const rr=115+Math.min(90,mspeed*2),rr2=rr*rr,push=1.6+Math.min(3,mspeed*.08);
+  const rr=70,rr2=rr*rr,push=.18;   // 鼠标附近只轻轻让开一点，不再按速度加大
   const tmp=[0,0,0];
   if(flash>0)flash=Math.max(0,flash-dt*1.1);
   if(mode==='warp')warpT+=dt;
@@ -435,7 +513,7 @@ function frame(now){
     {
       let v=p.h;
       if(p.kind===K.ROUTE){const rt=RT[p.route];
-        if(p.comet!==undefined){const head=((time*.16+p.comet*.5+p.route*.27)%1);let t=head-p.tail*.011;if(t<0){vis=0;t=0}v=arc(rt,t)}
+        if(p.comet!==undefined){const head=((time*.16+p.comet*.5+p.route*.27)%1);let t=head-p.tail*.0075;if(t<0){vis=0;t=0}v=arc(rt,t)}
         }
       proj(v,tmp);tx=tmp[0];ty=tmp[1];z=tmp[2];
     }
@@ -446,9 +524,13 @@ function frame(now){
     p.vx+=(tx-p.px)*k*F;p.vy+=(ty-p.py)*k*F;
     // 鼠标附近的粒子被推开
     const dx=p.px-mx,dy=p.py-my,d2=dx*dx+dy*dy;
-    if(d2<rr2&&mode==='live'){const d=Math.sqrt(d2)+.1;let f=(1-d/rr)*push;f*=F;p.vx+=dx/d*f+(-dy/d)*f*.35;p.vy+=dy/d*f+(dx/d)*f*.35}
+    if(d2<rr2&&mode==='live'){const d=Math.sqrt(d2)+.1;const f=(1-d/rr)*push*F;p.vx+=dx/d*f;p.vy+=dy/d*f}
     const damp=p.kind===K.ROUTE?DR:DN;p.vx*=damp;p.vy*=damp;p.px+=p.vx*F;p.py+=p.vy*F;
     if(!vis)continue;
+    // 水波偏移：波峰以每秒 260px 向外走，宽 26px，幅度随时间和距离衰减
+    let ox=0,oy=0;
+    for(let j=0;j<RIPS.length;j++){const w=RIPS[j],ex=p.px-w.x,ey=p.py-w.y,dd=Math.sqrt(ex*ex+ey*ey)+.1,age=nowS-w.t0,ph=(dd-age*260)/26;
+      if(ph>-3&&ph<3){const amp=w.amp*Math.exp(-age*1.6)*Math.exp(-dd/(R*1.4))*Math.sin(ph*Math.PI/3)*Math.cos(ph*Math.PI/6);ox+=ex/dd*amp;oy+=ey/dd*amp}}
     if(z<=0&&(p.kind===K.SEA||(p.kind===K.LAND&&i%3)))continue;
     if(lowQ&&p.kind===K.SEA&&i%2)continue;
 
@@ -462,10 +544,10 @@ function frame(now){
       case K.HUB:sp=SP.hub;a*=front?1:.1;s*=1+.25*Math.sin(time*3);break;
     }
     // 被拨开的粒子更亮
-    const sp2=Math.min(1,(p.vx*p.vx+p.vy*p.vy)*.02);a=Math.min(1,a+sp2*.5);
+    const sp2=Math.min(1,(p.vx*p.vx+p.vy*p.vy)*.05+(ox*ox+oy*oy)*.02);a=Math.min(1,a+sp2*.4);
     if(mode==='warp')a*=Math.max(0,1-warpT*.7);
     if(a<.02)continue;
-    s*=3.2;ctx.globalAlpha=a*TH.alpha;ctx.drawImage(sp,p.px-s/2,p.py-s/2,s,s);
+    s*=3.2;ctx.globalAlpha=a*TH.alpha;ctx.drawImage(sp,p.px+ox-s/2,p.py+oy-s/2,s,s);
   }
   // 自动降画质：持续掉帧就降到 1 倍分辨率并减少海洋点
   const work=performance.now()-t0w;window.__work=(window.__work||work)*.95+work*.05;
@@ -562,7 +644,11 @@ function denied(message){
   $('attempt').textContent='ATTEMPT '+String(tries).padStart(2,'0');
   hint.textContent=message;
   setSub(form==='login'?'没有通过，请看卡片上的提示。':'没有注册成功，请看卡片上的提示。',form==='login'?'ACCESS KEY REJECTED. TRY AGAIN.':'REGISTRATION FAILED.');
-  flash=1;shock(CX,CY,14);   // 地球闪红并震散一下
+  flash=1;shock(CX,CY,14);   // 地球闪红，荡开一圈水波
+  // 地球外一道红色冲击环、一条从上往下扫过的红线，中间闪一下「ACCESS DENIED」
+  const dn=$('deny');dn.style.setProperty('--cx',CX+'px');dn.style.setProperty('--cy',CY+'px');dn.style.setProperty('--r',R+'px');
+  dn.querySelector('.word span').textContent=form==='login'?'口令不对 · 请再试一次':'没有注册成功 · 请看卡片上的提示';
+  dn.classList.remove('run');void dn.offsetWidth;dn.classList.add('run');
 }
 function need(input,message){input.focus();hint.textContent=message;return false}
 function check(){
@@ -599,11 +685,25 @@ card.onsubmit=async e=>{
   $('role-dd').textContent=name;
   $('gtitle').textContent=(reg?'欢迎加入，':'欢迎回来，')+name;
   $('gname').textContent=data.user+' · 正在打开工作台';
-  $('granted').classList.add('show');
+  // 卡片上原来的「欢迎回来」浮层不再用，由屏幕中间的欢迎动画代替
   setSub('权限通过，'+(reg?'欢迎加入，':'欢迎回来，')+name+'。','ACCESS GRANTED. WELCOME '+(reg?'ABOARD':'BACK')+', '+(data.role==='admin'?'ADMIN':'OPERATOR')+'.');
   mode='warp';warpT=0;   // 地球散成光点飞出去
-  setTimeout(()=>location.replace('/'),reduce?200:1400);
+  welcome(name,reg);
+  setTimeout(()=>{$('welcome').classList.add('leave');setTimeout(()=>location.replace('/'),350)},reduce?900:3000);   // 欢迎动画走完进工作台
 };
+// 欢迎回来，管理员 / 操作员：逐字浮现，角色名是橙色
+function welcome(user,reg){   // user 这里是角色名：只分「管理员」「操作员」两种
+  const w=$('welcome'),h=$('w-title'),head=reg?'欢迎加入，':'欢迎回来，';
+  h.textContent='';let i=0;
+  for(const ch of head){const e=document.createElement('i');e.textContent=ch;e.style.setProperty('--i',i++);h.appendChild(e)}
+  const nm=document.createElement('span');nm.className='nm';
+  for(const ch of user){const e=document.createElement('i');e.textContent=ch;e.style.setProperty('--i',i++);nm.appendChild(e)}
+  h.appendChild(nm);
+  const len=[...head+user].reduce((n,c)=>n+(/[\u0000-\u00ff]/.test(c)?.6:1),0);
+  w.style.setProperty('--fs',Math.max(30,Math.min(72,innerWidth*.8/len))+'px');
+  $('w-who').textContent='正在打开工作台';
+  setTimeout(()=>w.classList.add('show'),reduce?0:450);
+}
 for(const input of [key,key2,code,user])input.addEventListener('input',()=>{if(card.classList.contains('denied')){calm();sub()}else hint.textContent=''});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){key.value='';key2.value='';calm();sub()}});
 setTimeout(()=>(form==='register'&&role==='operator'?code:user.value?key:user).focus(),1800);
