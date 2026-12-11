@@ -120,3 +120,62 @@ async function readAlerts(){
   }catch{}
 }
 if(signedInUser){readAlerts();setInterval(()=>{if(!document.hidden)readAlerts()},60000);}
+
+// 授权和登录状态。页面开着的时候，管理员可能收回某项授权，或者注销这个账号：
+// 每 30 秒、以及切回这个标签页时，向服务端读一次 /me。
+// 没有授权的入口变灰，点了只提示，不打开；账号被注销（/me 返回 401）就回登录页。
+// 这里只是让页面跟上，真正的拦截在服务端。
+export const NEEDS={
+  quotes:{name:'询价报价',sel:'[data-action="new"],[data-action="clone"],#local-inquiry'},
+  rates:{name:'运价确认',sel:'#confirm-selected,#return-selected,#pick-book'},
+  watch:{name:'货箱监控',sel:'#watch-form button[type="submit"],#watch-check,#reports-read,[data-need="watch"]'}
+};
+let lacking=[];
+function lackFor(el){
+  for(const key of lacking){const hit=el.closest?.(NEEDS[key].sel);if(hit)return key;}
+  return null;
+}
+function note(text){
+  let box=document.getElementById('toast');
+  if(!box){box=document.createElement('div');box.id='toast';box.setAttribute('role','status');box.setAttribute('aria-live','polite');document.body.append(box);}
+  box.textContent=text;box.style.display='block';
+  clearTimeout(note.timer);note.timer=setTimeout(()=>{box.style.display='none'},4000);
+}
+const lackText=key=>'需要管理员授权「'+NEEDS[key].name+'」，现在只能查看。';
+function paintPerms(){
+  let style=document.getElementById('perm-style');
+  if(!style){style=document.createElement('style');style.id='perm-style';document.head.append(style);}
+  style.textContent=lacking.map(key=>':is('+NEEDS[key].sel+'){opacity:.45;cursor:not-allowed}').join('\n');
+}
+function signedOut(){location.href='/login';}
+async function readMe(){
+  try{
+    const r=await fetch('/me',{cache:'no-store'});
+    if(r.status===401)return signedOut();
+    if(!r.ok)return;
+    const me=await r.json();
+    const perms=Array.isArray(me.perms)?me.perms:Object.keys(NEEDS);
+    const next=Object.keys(NEEDS).filter(key=>!perms.includes(key));
+    if(next.join()!==lacking.join()){lacking=next;paintPerms();}
+  }catch{}
+}
+if(signedInUser&&typeof document!=='undefined'){
+  document.addEventListener('click',event=>{
+    const key=lackFor(event.target);
+    if(!key)return;
+    event.preventDefault();event.stopImmediatePropagation();note(lackText(key));
+  },true);
+  document.addEventListener('submit',event=>{
+    if(event.target.id==='watch-form'&&lacking.includes('watch')){event.preventDefault();event.stopImmediatePropagation();note(lackText('watch'));}
+  },true);
+  // 任何一个请求被拒为「请先登录」，就再核对一次，确实退出了就回登录页
+  const plainFetch=globalThis.fetch.bind(globalThis);
+  globalThis.fetch=async(...args)=>{
+    const response=await plainFetch(...args);
+    if(response.status===401&&!String(args[0]).endsWith('/me'))readMe();
+    return response;
+  };
+  readMe();
+  setInterval(()=>{if(!document.hidden)readMe()},30000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)readMe()});
+}
