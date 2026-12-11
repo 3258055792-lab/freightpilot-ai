@@ -23,7 +23,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import base64
+
 import import_rates
+import quote_sheet
 import rate_model
 
 DEFAULT_DB = Path.home() / 'FreightPilot-private' / 'workbench' / 'rates.db'
@@ -236,6 +239,25 @@ def quote(connection, number, payload):
         raise StoreError(400, f'货物信息有误：{error}')
 
 
+def make_quote_sheet(connection, number, payload):
+    """Price the shipment again on a confirmed card and build the customer quote sheet (quote_sheet.py)."""
+    result = quote(connection, number, payload)
+    card_id = payload['card']
+    card = next(c for c in json.loads(load_book(connection, number)['book_json'])['cards'] if c['id'] == card_id)
+    facts = {'book': number, 'card': card_id, 'country': card['destination']['country'],
+             'mode_label': MODES.get(card.get('mode'), card.get('mode')), 'transit': (card.get('transit') or {}).get('text'),
+             'validity': card.get('validity') or {}}
+    day = payload.get('date') or dt.date.today().isoformat()
+    by = text(payload['by'], '报价人', 64) if payload.get('by') else ''
+    try:
+        built = quote_sheet.build(facts, result, payload.get('sheet'), by, day, payload['shipment'])
+    except quote_sheet.SheetError as error:
+        raise StoreError(error.status, error.message)
+    if payload.get('format') == 'xlsx':
+        built['xlsx'] = base64.b64encode(quote_sheet.to_xlsx(built['sheet'])).decode('ascii')
+    return built
+
+
 MODES = {'express': '快递', 'air': '空运', 'sea': '海运', 'truck': '卡派', 'rail': '铁路', 'other': '其他'}
 
 
@@ -311,6 +333,8 @@ def handle(request, path=None):
                 return 200, review(connection, number, request)
             if op == 'quote':
                 return 200, quote(connection, number, request)
+            if op == 'quote_sheet':
+                return 200, make_quote_sheet(connection, number, request)
             raise StoreError(400, '未知操作')
         finally:
             connection.close()

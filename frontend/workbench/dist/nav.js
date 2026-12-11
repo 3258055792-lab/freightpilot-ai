@@ -126,7 +126,7 @@ if(signedInUser){readAlerts();setInterval(()=>{if(!document.hidden)readAlerts()}
 // 没有授权的入口变灰，点了只提示，不打开；账号被注销（/me 返回 401）就回登录页。
 // 这里只是让页面跟上，真正的拦截在服务端。
 export const NEEDS={
-  quotes:{name:'询价报价',sel:'[data-action="new"],[data-action="clone"],#local-inquiry'},
+  quotes:{name:'询价报价',sel:'[data-action="new"],[data-action="clone"],#local-inquiry,#make-quote-sheet,#qs-preview,#qs-xlsx'},
   rates:{name:'运价确认',sel:'#confirm-selected,#return-selected,#pick-book'},
   watch:{name:'货箱监控',sel:'#watch-form button[type="submit"],#watch-check,#reports-read,[data-need="watch"]'}
 };
