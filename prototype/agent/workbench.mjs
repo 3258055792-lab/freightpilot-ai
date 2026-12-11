@@ -14,7 +14,7 @@ import {caseIntake} from './case-intake.mjs';
 import {rateStore} from './rate-store-client.mjs';
 import {runRateInquiry,rateQuoteReceipt} from './rate-inquiry.mjs';
 import {PERMS,ROLES,createInvite,defaultOperatorsFile,listAccounts,permsOf,readOperators,register,removeManaged,revokeInvite,roleOf,setPerms,verifyOperator} from './operators.mjs';
-import {MAX_BYTES as ARCHIVE_MAX,defaultArchiveDir,readArchive,writeArchive} from './case-archive.mjs';
+import {ArchiveConflict,MAX_BYTES as ARCHIVE_MAX,defaultArchiveDir,readArchive,writeArchive} from './case-archive.mjs';
 import {checkWatch,defaultWatchFile,newWatch,publicWatch,readWatchStore,writeWatchStore} from './shipment-watch.mjs';
 
 const systemPython=process.platform==='win32'?'python':'python3';
@@ -284,11 +284,15 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     // only by the tracking routes, so a damaged settings file cannot take down other pages.
     const currentTracking=()=>fixedSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
     const editableTracking=!fixedSource && Boolean(trackingFile);
-    // 案例存档：页面每次保存后交一份，浏览器里没有记录时取回（见 case-archive.mjs）
+    // 案例存档：页面每次保存后交一份，浏览器里没有记录时取回（见 case-archive.mjs）。一家公司共用一份。
     if(path==='/case-archive'){
       if(!archiveDir)return json(404,{error:'本次启动未开放案例存档'});
       if(req.method==='GET'){const saved=readArchive(archiveDir);return saved?json(200,saved):json(404,{error:'还没有存档'});}
-      if(req.method==='POST'){const {text}=await payload(req,origin,ARCHIVE_MAX+1000);return json(200,writeArchive(archiveDir,text));}
+      if(req.method==='POST'){
+        const {text,base}=await payload(req,origin,ARCHIVE_MAX+1000);
+        try{return json(200,writeArchive(archiveDir,text,base));}
+        catch(error){if(error instanceof ArchiveConflict)return json(409,{error:error.message,version:error.version});throw error;}
+      }
       return json(405,{error:'请求无效'});
     }
     if(path==='/watches'||path.startsWith('/watches/')||path==='/reports/read'){
