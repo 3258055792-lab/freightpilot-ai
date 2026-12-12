@@ -43,20 +43,31 @@ function customerQuestion(ask) {
 function followup(prompt, text, routes) {
   const extracted = extract(prompt);
   const {fields} = extracted;
+  const {countries, transport, cargo, locationDetail} = statedRoute(prompt, routes);
+  // A gap in our confirmed card coverage is not a gap in the customer's input.
+  // Compare the destination and service together, even when both exist separately.
+  const uncovered = countries.size === 1 && transport.size <= 1 && !routes.some(r =>
+    countries.has(region(r.country)) && (!transport.size || transport.has(r.mode)));
+  const checkLocation = !countries.size && locationDetail;
   const hint = typeof text === 'string' ? text.slice(0, 400) : '';
   const ask = [];
-  if (!fields.country && /目的国|目的地|到哪个国家|destination/i.test(hint)
+  if (!fields.country && !countries.size && !checkLocation && /目的国|目的地|到哪个国家|destination/i.test(hint)
     && !routes.some(r => prompt.includes(r.country))) ask.push('目的国');
-  if (!fields.category && /货类|货物类别|货物类型|category/i.test(hint)
+  if (!uncovered && !checkLocation && !fields.category && !cargo.size && /货类|货物类别|货物类型|category/i.test(hint)
     && !routes.some(r => r.categories.some(c => prompt.includes(c)))) ask.push('货类');
   if (!fields.weight) ask.push('整票总毛重');
   if (!fields.volume && /体积|方数|cbm|volume/i.test(hint)) ask.push('总体积');
   if (/件数|箱数|cartons?|pieces?/i.test(hint) && !pieceEvidence(prompt, extracted).fields.boxes) ask.push('件数');
+  if (uncovered || checkLocation) {
+    const cause = uncovered ? '按原文线路未匹配到已确认的运价卡' : '原文含目的地信息，线路待核实';
+    const reason = '本次未试算。' + cause + '，请操作员核对运价库或转人工询价。';
+    return ask.length ? {reason, question: customerQuestion(ask)} : {reason};
+  }
   // Do not ask for personal location information solely on a model's suggestion.
   // Mixed routes can wait for a specific card to require a recipient zone.
   const matching=routes.filter(r=>prompt.includes(r.country)&&prompt.includes(r.mode_label));
   if (matching.length && matching.every(r=>r.requires_postcode) && !recipientPostcode(prompt)) ask.push('收件邮编');
-  if (/运输方式|运输模式|transport mode/i.test(hint)
+  if (!transport.size && /运输方式|运输模式|transport mode/i.test(hint)
     && !routes.some(r => prompt.includes(r.mode_label))) ask.push('运输方式');
   if (!ask.length) return {reason: '本次未试算。请操作员核对目的国、运输方式及货类是否有对应的已确认运价卡。'};
   return {
@@ -145,6 +156,7 @@ for (const locale of ['zh-CN', 'en', 'pt']) {
   }
 }
 const region = text => regions.get(text) ?? regions.get(text.toLowerCase());
+const chineseRegions = [...regions.keys()].filter(label => /^\p{Script=Han}{2,}$/u.test(label));
 const modes = new Map([
   ['air', ['空运', 'air', 'air freight', 'aéreo', 'aereo']],
   ['sea', ['海运', 'sea', 'sea freight', 'ocean', 'ocean freight', 'marítimo', 'maritimo']],
@@ -153,11 +165,14 @@ const modes = new Map([
 
 // Only explicit, unambiguous facts can veto a card. In particular, finding
 // a country somewhere in a sentence does not make it the destination.
-function checkRoute(prompt, routes, card, args) {
+function statedRoute(prompt, routes) {
   const countries = new Set(), transport = new Set(), cargo = new Set();
+  let locationDetail = false;
   const categories = new Set(['普货', '带电', ...routes.flatMap(r => r.categories)]);
   const addCountry = (value, revised = false) => {
     const code = region(value);
+    // “巴西圣保罗” is a clue for a human, never a verified destination for pricing.
+    if (!code && chineseRegions.some(label => value.startsWith(label))) locationDetail = true;
     if (revised) countries.clear();
     if (code) countries.add(code);
   };
@@ -178,7 +193,13 @@ function checkRoute(prompt, routes, card, args) {
     const category = text.replace(/^(?:货物类别|货类|货物类型|(?:cargo )?category|tipo de carga)\s*[:=为是]?\s*/i, '');
     addCategory(category);
     const mode = text.replace(/^(?:运输方式|运输模式|transport mode|mode of transport|modal(?: de transporte)?|modo de transporte)\s*[:=为是]?\s*/i, '');
-    addMode(mode.replace(/^(?:只走|走|用|选择|选|采用|by )/i, ''));
+    const revisedMode = /^(?:已经|已|现)?(?:改为|改成|改走)\s*(.+)$/.exec(mode);
+    if (revisedMode && modes.has(revisedMode[1].toLowerCase())) {
+      transport.clear();
+      addMode(revisedMode[1]);
+    } else {
+      addMode(mode.replace(/^(?:只走|走|用|选择|选|采用|by )/i, ''));
+    }
     // A short route such as “美国空运带电货” names the destination. In
     // “德国空运到美国” only the endpoint on the right is the destination.
     const short = /^(.+?)(空运|海运|卡派|快递|铁路)(.*)$/.exec(text);
@@ -192,6 +213,11 @@ function checkRoute(prompt, routes, card, args) {
       if (leg) addMode(leg[1]);
     }
   }
+  return {countries, transport, cargo, locationDetail};
+}
+
+function checkRoute(prompt, routes, card, args) {
+  const {countries, transport, cargo} = statedRoute(prompt, routes);
   const verify = [];
   for (const [label, stated, proposed] of [
     ['目的国', countries, region(card.country)], ['运输方式', transport, card.mode], ['货类', cargo, args.category],
