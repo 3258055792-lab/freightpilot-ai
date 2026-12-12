@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {addDays, createPreview, sheetInput} from '../dist/quote-sheet.js';
 
 test('validity defaults count calendar days across month ends', () => {
@@ -88,4 +89,70 @@ test('the page wires the form through the latest-only preview flow', () => {
   assert.match(source, /form\.addEventListener\('submit', event => \{ event\.preventDefault\(\); flow\.preview\(\); \}\)/);
   assert.match(source, /form\.addEventListener\('input', \(\) => flow\.edit\(\)\)/);
   assert.match(source, /const last = flow\.last;/, 'Excel download reads the shown preview only');
+});
+
+function quotePage() {
+  const pending = [], nodes = new Map(), window = new EventTarget();
+  const session = new Map([['freightpilot.quoteTrial', JSON.stringify({book:1, id:'test'})]]);
+  const node = () => Object.assign(new EventTarget(), {
+    hidden:true, children:[], replaceChildren(...children){this.children=children;},
+    append(){}, prepend(){}, createTHead:node, createTBody:node, createTFoot:node, insertRow:node,
+  });
+  const el = id => {
+    if (!nodes.has(id)) nodes.set(id,node());
+    return nodes.get(id);
+  };
+  const form = el('form');
+  form.elements = {company:node(), valid_until:node(), accept_pending:node(), confirm_validity:node()};
+  form.reset = () => {form.elements.company.value='';};
+  const document = {querySelector:s=>el(s.slice(4)), createElement:node, body:{classList:{remove(){}}}};
+  const source = readFileSync(new URL('../dist/quote-sheet.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/localStorage\.(getItem|setItem)/);
+  runInNewContext(source.replace(/^export /gm,''), {
+    window, document, FormData:class extends Map { constructor(){super();} },
+    sessionStorage:{getItem:k=>session.get(k), removeItem:k=>session.delete(k)},
+    fetch:()=>new Promise(resolve=>pending.push(resolve)),
+  });
+  async function reply(body,status=200) {
+    pending.shift()({ok:status===200,status,json:async()=>body});
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  return {form, el, reply, session, window};
+}
+
+test('session end clears the rendered sheet, and a revoked tab cannot revive a delayed preview',async()=>{
+  const preview = {sheet:{number:'Q-test',customer:'合成客户',route:{},lines:[],extra:[],terms:[],totals:{CNY:'10'}},
+    internal:{cost_totals:{CNY:'8'},warnings:[],markup_percent:'25'}};
+  for (const ended of ['freightpilot:session-ended','freightpilot:quotes-revoked']) {
+    const {form,el,window,reply,session}=quotePage();
+    await reply({shipment:{weight_kg:'7'},date:'2026-12-12'});
+    form.elements.company.value='合成抬头';
+    form.dispatchEvent(new Event('submit'));
+    if (ended==='freightpilot:session-ended') {
+      await reply(preview);
+      assert.equal(el('result').hidden,false);
+      assert.ok(el('internal').children.length);
+    }
+    window.dispatchEvent(new Event(ended));
+    if (ended==='freightpilot:quotes-revoked') await reply(preview);
+    assert.equal(form.hidden,true);
+    assert.equal(form.elements.company.value,'');
+    assert.equal(el('result').hidden,true);
+    assert.equal(el('sheet').children.length,0);
+    assert.equal(el('internal').children.length,0);
+    assert.equal(el('source').textContent,'');
+    assert.equal(session.has('freightpilot.quoteTrial'),false);
+  }
+});
+
+test('a history restore rechecks the trial before showing customer details again',async()=>{
+  const {form,window,reply}=quotePage();
+  await reply({shipment:{},date:'2026-12-12'});
+  form.elements.company.value='原抬头';
+  assert.equal(form.hidden,false);
+  for (const type of ['pagehide','pageshow']) window.dispatchEvent(Object.assign(new Event(type),{persisted:true}));
+  assert.equal(form.hidden,true);
+  await reply({error:'已切换账号'},409);
+  assert.equal(form.hidden,true);
+  assert.equal(form.elements.company.value,'');
 });

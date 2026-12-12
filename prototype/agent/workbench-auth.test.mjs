@@ -110,6 +110,46 @@ test('customer sheets use the original trial, session and live card approval thr
   }
 });
 
+test('a customer trial stays private across account changes, permission withdrawal and logout', async t => {
+  const users = {'管理员甲': 'synthetic-key-1', '报价员乙': 'synthetic-key-2'};
+  const w = await start(t, {users, roles: {'报价员乙':'operator'}, rates:'current'});
+  const post = (path, body) => w.request('/rate-books/1/' + path, {method:'POST', body});
+  const card = 'EXP-德国';
+  const shipment = {destination_country:'德国', category:'普货', weight_kg:'12', volume_m3:'0.06'};
+  const sheet = {customer:'合成客户', valid_until:new Date().toLocaleDateString('sv-SE')};
+  await w.login('报价员乙', users['报价员乙']);
+  const operator = w.cookie();
+  assert.equal((await post('reviews', {action:'confirm', cards:[card]})).status, 200);
+  const trialId = (await (await post('quote', {card, shipment})).json()).trial.id;
+  const preview = await (await post('quote-sheet', {trialId, sheet})).json();
+  const excel = {trialId, export:preview.sheet.number};
+  const approve = {...excel, decision:'approve'};
+  const assertDenied = async status => {
+    for (const body of [{trialId, inspect:true}, {trialId, sheet}, approve, {...excel, validate_only:true}, excel]) {
+      const response = await post('quote-sheet', body);
+      assert.equal(response.status, status);
+      assert.deepEqual(Object.keys(await response.json()), ['error']);
+    }
+  };
+  w.setCookie('');
+  await w.login('管理员甲', users['管理员甲']);
+  const admin = w.cookie();
+  await assertDenied(409);
+  w.setCookie(operator);
+  assert.equal((await post('quote-sheet', approve)).status, 200);
+  assert.equal((await post('quote-sheet', excel)).status, 200);
+  w.setCookie(admin);
+  await assertDenied(409);
+  w.setCookie(operator);
+  setPerms(w.operatorsFile, '管理员甲', '报价员乙', ['watch']);
+  await assertDenied(403);
+  setPerms(w.operatorsFile, '管理员甲', '报价员乙', ['quotes']);
+  assert.equal((await w.request('/logout', {method:'POST', body:{}})).status, 200);
+  await assertDenied(401);
+  await w.login('报价员乙', users['报价员乙']);
+  await assertDenied(409);
+});
+
 test('operator file keeps only a salted scrypt hash, readable by the owner only', t => {
   const dir = mkdtempSync(join(tmpdir(), 'fp-ops-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));

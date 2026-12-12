@@ -63,8 +63,15 @@ export function bindNav(root=document){
   bindTheme(root);
   root.querySelectorAll('[data-logout]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
-    try{await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}catch{}
-    location.replace('/login');
+    try{
+      const response=await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      if(!response.ok||(await response.json()).ok!==true)throw Error();
+    }catch{
+      b.disabled=false;
+      note('未能确认退出，请检查连接后重试。');
+      return;
+    }
+    signedOut(true);
   });
 }
 
@@ -147,19 +154,49 @@ function paintPerms(){
   if(!style){style=document.createElement('style');style.id='perm-style';document.head.append(style);}
   style.textContent=lacking.map(key=>':is('+NEEDS[key].sel+'){opacity:.45;cursor:not-allowed}').join('\n');
 }
-function signedOut(){location.href='/login';}
+const logoutNotice='freightpilot.session-ended';
+let logoutChannel,sessionEnded=false;
+function signedOut(announce=false){
+  if(sessionEnded)return;
+  sessionEnded=true;
+  try{sessionStorage.removeItem('freightpilot.quoteTrial');}catch{}
+  window.dispatchEvent(new Event('freightpilot:session-ended'));
+  if(announce){
+    // Only an acknowledged local logout sends a signal. Receivers never echo it.
+    try{
+      if(logoutChannel)logoutChannel.postMessage('logout');
+      else {localStorage.setItem(logoutNotice,'1');localStorage.removeItem(logoutNotice);}
+    }catch{/* /me also checks when a tab becomes visible again. */}
+  }
+  location.replace('/login');
+}
 async function readMe(){
   try{
     const r=await fetch('/me',{cache:'no-store'});
     if(r.status===401)return signedOut();
     if(!r.ok)return;
     const me=await r.json();
+    if(typeof me.user==='string'&&me.user!==signedInUser)return signedOut();
     const perms=Array.isArray(me.perms)?me.perms:Object.keys(NEEDS);
     const next=Object.keys(NEEDS).filter(key=>!perms.includes(key));
-    if(next.join()!==lacking.join()){lacking=next;paintPerms();}
+    if(next.join()!==lacking.join()){
+      if(next.includes('quotes')&&!lacking.includes('quotes'))window.dispatchEvent(new Event('freightpilot:quotes-revoked'));
+      lacking=next;
+      paintPerms();
+    }
   }catch{}
 }
 if(signedInUser&&typeof document!=='undefined'){
+  // Older versions remembered contact details and markup across all accounts on this browser.
+  for(const key of ['freightpilot.quoteCompany','freightpilot.quoteContact','freightpilot.quoteMarkup']){
+    try{localStorage.removeItem(key);}catch{}
+  }
+  try{
+    logoutChannel=new BroadcastChannel(logoutNotice);
+    logoutChannel.onmessage=event=>{if(event.data==='logout')signedOut();};
+  }catch{/* Fall back to a short-lived storage event. */}
+  window.addEventListener('storage',event=>{if(event.key===logoutNotice&&event.newValue==='1')signedOut();});
+  window.addEventListener('pageshow',event=>{if(event.persisted)readMe();});
   document.addEventListener('click',event=>{
     const key=lackFor(event.target);
     if(!key)return;

@@ -2,7 +2,6 @@
 // 这里只填客户、加价、有效期和条款；价格由服务端运价库重新算（/rate-books/N/quote-sheet），页面传的不算数。
 // 报价单里的值一律用 textContent 写入。系统不发送报价单，由人核对后自己发。
 export const REQUEST_KEY = 'freightpilot.quoteTrial';
-const REMEMBER = {company: 'freightpilot.quoteCompany', contact: 'freightpilot.quoteContact', markup_percent: 'freightpilot.quoteMarkup'};
 
 export function addDays(iso, days) {
   const d = new Date(iso + 'T00:00:00Z');
@@ -119,8 +118,10 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   const exports = document.querySelector('#qs-export');
   let approved = null;
   const missing = document.querySelector('#qs-missing');
-  let trial;
+  let trial, inspection = 0;
   try { trial = JSON.parse(sessionStorage.getItem(REQUEST_KEY)); } catch {}
+  form.autocomplete = form.elements.company.autocomplete = 'off';
+  form.reset();
 
   const values = () => {
     const v = Object.fromEntries(new FormData(form));
@@ -128,28 +129,38 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
     v.confirm_validity = form.elements.confirm_validity.checked;
     return v;
   };
-  const post = body => fetch('/rate-books/' + trial.book + '/quote-sheet', {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store', body: JSON.stringify(body),
-  });
-  async function loadTrial() {
+  async function post(body) {
+    const response = await fetch('/rate-books/' + trial.book + '/quote-sheet', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store', body: JSON.stringify(body),
+    });
+    if (response.status === 401 || response.status === 403) discard();
+    return response;
+  }
+  async function loadTrial(restored = false) {
     if (!Number.isSafeInteger(trial?.book) || !trial.id) { missing.hidden = false; return; }
+    const ticket = ++inspection;
     try {
       const response = await post({trialId: trial.id, inspect: true});
       const request = await response.json();
-      if (!response.ok) throw Error(request.error || '无法读取试算，请重新试算。');
+      if (!trial || ticket !== inspection) return;
+      if (!response.ok) {
+        if (response.status === 409) discard();
+        missing.prepend((request.error || '无法读取试算，请重新试算。') + ' ');
+        missing.hidden = false;
+        return;
+      }
       const cargo = Object.entries(request.shipment).filter(([k]) => Object.hasOwn(CARGO, k)).map(([k, v]) => CARGO[k][0] + ' ' + v + ' ' + CARGO[k][1]).join('，');
       document.querySelector('#qs-source').textContent = '运价簿 ' + request.book + ' · 运价卡 ' + request.card + ' · 报价日 ' + request.date + (cargo ? ' · ' + cargo : '');
-      form.elements.valid_until.value = addDays(request.date, 7);
-      try {
-        for (const [name, key] of Object.entries(REMEMBER)) { const v = localStorage.getItem(key); if (v) form.elements[name].value = v; }
-      } catch { /* 记忆抬头是可选的。 */ }
+      if (!restored) form.elements.valid_until.value = addDays(request.date, 7);
       form.hidden = false;
+      result.hidden = !flow.last;
+      missing.hidden = true;
     } catch (error) {
+      if (!trial || ticket !== inspection) return;
       missing.prepend(error.message + ' ');
       missing.hidden = false;
     }
   }
-  loadTrial();
 
   // 预览之后表单有任何改动，旧预览连同打印、下载一起收起来，必须重新预览（Pachat #1419）；还在等的回包也作废（#1436）
   const flow = createPreview({
@@ -176,7 +187,6 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
       return error;
     },
     render: body => {
-      try { for (const [name, key] of Object.entries(REMEMBER)) localStorage.setItem(key, form.elements[name].value.trim()); } catch {}
       document.querySelector('#qs-sheet').replaceChildren(...renderSheet(document, body.sheet));
       const internal = body.internal;
       const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
@@ -187,9 +197,33 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
         ...internal.warnings.map(w => el('p', w)));
       const totals = Object.entries(body.sheet.totals).map(([c,a]) => a + ' ' + c).join(' + ');
       decision.textContent = '待核对 · ' + body.sheet.customer + ' · ' + totals + ' · 有效期至 ' + body.sheet.valid_until + ' · ' + body.sheet.number;
-      result.hidden = false;
+      result.hidden = form.hidden;
     },
   });
+  function discard() {
+    if (!trial) return;
+    try {
+      if (JSON.parse(sessionStorage.getItem(REQUEST_KEY))?.id === trial.id) sessionStorage.removeItem(REQUEST_KEY);
+    } catch {}
+    trial = null;
+    flow.edit(); // Ignore late previews, decisions and downloads.
+    form.reset();
+    form.hidden = result.hidden = true;
+    status.textContent = document.querySelector('#qs-source').textContent = '';
+    document.querySelector('#qs-pending-text').textContent = '';
+    missing.hidden = false;
+  }
+  window.addEventListener('freightpilot:session-ended', discard);
+  window.addEventListener('freightpilot:quotes-revoked', discard);
+  // A restored history entry can contain the previous operator's entire rendered quote.
+  window.addEventListener('pagehide', event => {
+    if (event.persisted) {
+      inspection++;
+      form.hidden = result.hidden = true;
+    }
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted && trial) loadTrial(true); });
+  loadTrial();
   form.addEventListener('input', () => flow.edit());
   form.addEventListener('change', () => flow.edit());
   form.elements.valid_until.addEventListener('input', () => { form.elements.confirm_validity.checked = false; });
@@ -238,7 +272,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
         return;
       }
       const data = print ? await response.json() : await response.blob();
-      if (flow.last !== last) return;
+      if (flow.last !== last || form.hidden) return;
       if (print) {
         if (data.sheet?.number !== last.sheet.number) throw Error('报价单号不符，请重新预览。');
         document.querySelector('#qs-sheet').replaceChildren(...renderSheet(document, data.sheet));
