@@ -68,7 +68,7 @@ export function renderSheet(doc, sheet) {
   const el = (tag, text, cls) => { const e = doc.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
   const parts = [];
   parts.push(el('h2', sheet.company || '报价单'));
-  parts.push(el('p', '报价单 Quotation', 'quote-sub'));
+  parts.push(el('p', sheet.notice || '报价单 Quotation', 'quote-sub'));
   const meta = el('dl', undefined, 'quote-meta');
   const pairs = [['报价单号', sheet.number], ['客户', sheet.customer], ['报价日', sheet.issued], ['有效期至', sheet.valid_until]];
   if (sheet.prepared_by) pairs.push(['报价人', sheet.prepared_by]);

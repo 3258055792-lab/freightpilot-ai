@@ -372,12 +372,16 @@ def make_quote_sheet(connection, number, payload):
     day = payload.get('date') or today.isoformat()
     result = quote(connection, number, {**payload, 'date': day})
     card_id = result['card']
-    card = next(c for c in json.loads(load_book(connection, number)['book_json'])['cards'] if c['id'] == card_id)
+    source = load_book(connection, number)
+    card = next(c for c in json.loads(source['book_json'])['cards'] if c['id'] == card_id)
     facts = {'book': number, 'card': card_id, 'country': card['destination']['country'],
              'mode_label': MODES.get(card.get('mode'), card.get('mode')), 'transit': (card.get('transit') or {}).get('text'),
              'validity': card.get('validity') or {}}
     by = text(payload['by'], '报价人', 64) if payload.get('by') else ''
     built = quote_sheet.build(facts, result, payload.get('sheet'), by, day, payload['shipment'])
+    # A demo file may leave the UI. The source controls this permanent disclosure.
+    if any(source[key].upper().startswith(('SYN-', 'DEMO-')) for key in ('book_id', 'template')):
+        built['sheet']['notice'] = '合成演示 · 非正式报价'
     require_current_sheet(built['sheet'], today)
     request = {'card': card_id, 'shipment': payload['shipment'], 'date': day,
                'review_id': result['review_id'], 'require_decision': payload.get('require_decision', False)}

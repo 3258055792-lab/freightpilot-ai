@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -296,6 +297,20 @@ class QuoteSheetStoreTests(unittest.TestCase):
         amounts = [format(quote_sheet.Decimal(c), '.2f') for c in cells if c.replace('.', '', 1).isdigit()]
         self.assertEqual(amounts, [l['amount'] for l in preview['sheet']['lines']] + [preview['sheet']['totals']['CNY']])
         self.assertNotIn(preview['internal']['cost_totals']['CNY'], text)
+
+    def test_synthetic_source_notice_survives_export_without_a_user_note(self):
+        self.confirm()
+        for prefix in ('SYN-', 'DEMO-', 'OTHER-'):
+            with closing(sqlite3.connect(self.db)) as db, db:
+                db.execute('UPDATE books SET book_id=?, template=? WHERE id=?',
+                           (prefix+'EXAMPLE', 'TEMPLATE', self.number))
+            status, preview = self.api(sheet=form(note=''))
+            self.assertEqual(status, 200)
+            expected = '合成演示 · 非正式报价' if prefix != 'OTHER-' else None
+            self.assertEqual(preview['sheet'].get('notice'), expected)
+            _, exported = self.api(export=preview['sheet']['number'])
+            ws = load_workbook(io.BytesIO(base64.b64decode(exported['xlsx']))).active
+            self.assertEqual(ws['A2'].value, expected or '报价单 Quotation')
 
     def test_excel_preserves_text_even_when_it_looks_like_a_formula_or_error(self):
         self.confirm()

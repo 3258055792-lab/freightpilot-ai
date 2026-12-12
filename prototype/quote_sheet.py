@@ -179,7 +179,7 @@ def to_xlsx(sheet):
         row += 1
 
     put(sheet['company'] or '报价单', font=Font(bold=True, size=14))
-    put('报价单 Quotation', font=bold)
+    put(sheet.get('notice') or '报价单 Quotation', font=bold)
     put('报价单号', sheet['number'])
     put('客户', sheet['customer'])
     put('报价日', sheet['issued'])
