@@ -7,6 +7,8 @@ import {demoTrackingSource} from './tracking-demo-source.mjs';
 import {defaultTrackingFile,readTracking,publicTracking,formTracking,saveTracking,sourceFor,probeTracking} from './tracking-settings.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {lookupSop} from './sop.mjs';
@@ -274,7 +276,8 @@ async function handleWatch(req,res,{origin,watcher,getSource,user},json){
   }
   return json(404,{error:'不存在'});
 }
-async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir}) {
+async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir,localMode}) {
+  if(localMode)res.setHeader('Content-Security-Policy',"connect-src 'self'; form-action 'self'; object-src 'none'; base-uri 'self'");
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
@@ -467,6 +470,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     const file=path==='/'?'index.html':path.slice(1);
     if(req.method!=='GET'||!files.has(file)||file==='login.html')return json(404,{error:'不存在'});
     let body=await readFile(new URL('../../frontend/workbench/dist/'+file,import.meta.url),'utf8');
+    if(localMode&&file.endsWith('.html'))body=body.replace('</head>','<meta name="local-mode" content="'+localMode+'"></head>');
     const trackingSource=file==='tracking.html' ? currentTracking() : undefined;
     if(trackingSource) {
       const example=trackingSource.exampleBill&&(trackingSource===demoTrackingSource||trackingSource.watchBills) ? ' data-demo-bill="'+trackingSource.exampleBill+'"'+(trackingSource.watchBills?' data-watch-bills="'+trackingSource.watchBills.join(' ')+'"':'') : '';
@@ -493,7 +497,8 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
   const auth=operatorsFile?{file:operatorsFile,sessions:new Map(),failures:0,lockedUntil:0,cookie:'fp_session'}:undefined;
   const getSource=()=>trackingSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
   const watcher=watchFile?createWatcher(watchFile,getSource):undefined;
-  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir}));
+  const localMode=process.env.FREIGHT_MODEL_LOCAL_ONLY==='1' && !trackingFile ? (trackingSource?'demo':'pilot') : '';
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir,localMode}));
   if(watcher&&watchSeconds>0){
     const timer=setInterval(()=>watcher.checkAll().catch(()=>{}),watchSeconds*1000);
     timer.unref();
@@ -508,8 +513,16 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  const trackingSource=process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
-  const server=startWorkbench({trackingSource,trackingFile:defaultTrackingFile,operatorsFile:process.env.FREIGHT_OPERATORS||defaultOperatorsFile,
-    watchFile:process.env.FREIGHT_WATCH_FILE||defaultWatchFile,archiveDir:process.env.FREIGHT_CASE_ARCHIVE||defaultArchiveDir});
-  server.once('listening',()=>console.log('工作台 http://127.0.0.1:'+server.address().port));
+  const pilot=process.argv.slice(2).includes('--local-pilot');
+  if(pilot){
+    process.env.FREIGHT_MODEL_LOCAL_ONLY='1';
+    process.env.FREIGHT_MODEL_FILE=process.env.FREIGHT_PILOT_MODEL_FILE||join(homedir(),'.freightpilot','pilot-model.json');
+    process.env.FREIGHT_PORT||='4189';
+  }
+  const trackingSource=!pilot&&process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
+  const server=startWorkbench({trackingSource,trackingFile:pilot?undefined:defaultTrackingFile,
+    operatorsFile:process.env.FREIGHT_OPERATORS||defaultOperatorsFile,
+    watchFile:pilot?undefined:process.env.FREIGHT_WATCH_FILE||defaultWatchFile,
+    archiveDir:process.env.FREIGHT_CASE_ARCHIVE||defaultArchiveDir});
+  server.once('listening',()=>console.log((pilot?'本机试点 · 已关闭外部模型、联网跟踪和汇率查询':'工作台')+' http://127.0.0.1:'+server.address().port));
 }

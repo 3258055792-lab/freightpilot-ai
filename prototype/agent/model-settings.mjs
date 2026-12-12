@@ -14,7 +14,7 @@ export function validate(config) {
   try {url=new URL(config.baseUrl);} catch {throw Error('API 地址格式无效');}
   const local = ['127.0.0.1','localhost','[::1]'].includes(url.hostname);
   if (localOnly() && (config.mode !== 'local' || !local))
-    throw Error('演示模式只允许本机模型地址（127.0.0.1、localhost 或 [::1]）');
+    throw Error('当前模式只允许本机模型地址（127.0.0.1、localhost 或 [::1]）');
   if (config.mode === 'local' && (!local || !['http:','https:'].includes(url.protocol)))
     throw Error('Only a local model endpoint is supported in local mode');
   if (!['local','external'].includes(config.mode) || (config.mode === 'external' && url.protocol !== 'https:'))

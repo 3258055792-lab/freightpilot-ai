@@ -17,7 +17,9 @@
         <label>原币种<select id="base"></select></label>
         <label>目标币种<select id="quote"></select></label>
         <label>金额<input id="amount" type="number" min="0" step="any" value="100" required></label>
+        <label hidden id="manual-label">换算汇率<input disabled id="manual-rate" type="number" min="0" step="any" placeholder="每单位原币可换多少目标币" required></label>
       </div>
+      <p id="rate-mode"></p>
       <button type="submit" class="primary spaced">查询并换算</button>
       <div role="status" aria-live="polite">
         <p id="result" class="price"></p>

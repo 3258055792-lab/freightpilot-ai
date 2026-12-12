@@ -8,6 +8,7 @@
     "agent": "node prototype/agent/run.mjs",
     "inquiry": "node prototype/agent/inquiry.mjs",
     "workbench": "node prototype/agent/workbench.mjs",
+    "workbench:pilot": "node prototype/agent/workbench.mjs --local-pilot",
     "workbench:tracking-demo": "node prototype/agent/workbench.mjs --tracking-demo",
     "workbench:demo": "node prototype/agent/demo.mjs",
     "workbench:user": "node prototype/agent/operators.mjs"

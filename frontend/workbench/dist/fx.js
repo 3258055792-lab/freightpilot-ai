@@ -12,6 +12,16 @@ for (const code of currencies) {
   }
 }
 quote.value = 'CNY';
+const offline=Boolean(document.querySelector('meta[name="local-mode"]'));
+const manual=document.querySelector('#manual-rate');
+document.querySelector('#rate-mode').textContent=offline
+  ? '当前模式不联网查询。请手动输入汇率，仅供内部参考。'
+  : '查询时仅将币种对发送到 Frankfurter，金额在本机换算。';
+if(offline){
+  document.querySelector('#manual-label').hidden=manual.disabled=false;
+  form.querySelector('button[type="submit"]').textContent='按填写的汇率换算';
+  for(const select of [base,quote])select.addEventListener('change',()=>{manual.value='';});
+}
 
 let pending;
 function clearResult() {
@@ -36,6 +46,17 @@ form.addEventListener('submit', async (event) => {
     return;
   }
 
+  const format = new Intl.NumberFormat('zh-CN', {style: 'currency', currency: to, currencyDisplay: 'code'});
+  if(offline){
+    const rate=manual.valueAsNumber;
+    if(!(rate>0)||!Number.isFinite(value*rate)){
+      details.textContent='请核对汇率和金额。';
+      return;
+    }
+    result.textContent=format.format(value*rate);
+    details.textContent='1 '+from+' = '+rate+' '+to+' · 手工汇率，仅供参考';
+    return;
+  }
   const controller = new AbortController();
   pending = controller;
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -51,7 +72,6 @@ form.addEventListener('submit', async (event) => {
     if (pending !== controller) return;
     const converted = value * data.rate;
     if (!Number.isFinite(converted)) throw new Error('金额超出换算范围');
-    const format = new Intl.NumberFormat('zh-CN', {style: 'currency', currency: to, currencyDisplay: 'code'});
     result.textContent = format.format(converted);
     details.textContent = '1 ' + from + ' = ' + data.rate + ' ' + to + ' · 汇率日期 ' + data.date + ' · 来源 Frankfurter';
   } catch (error) {

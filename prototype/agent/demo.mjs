@@ -15,7 +15,7 @@ import {shipmentDemoSource} from './shipment-demo-source.mjs';
 import {readWatchStore} from './shipment-watch.mjs';
 
 const directory = demoDirectory();
-const {rateDb, trackingFile, operatorsFile, keyFile} = demoEnvironment(directory);
+const {rateDb, operatorsFile, keyFile} = demoEnvironment(directory);
 
 const backup = prepareDemoStore(directory, storePython, process.argv.includes('--reset'), db => {
   execFileSync(storePython, [fileURLToPath(new URL('../demo_rates.py', import.meta.url)), '--db', db],
@@ -38,7 +38,7 @@ for (const watch of readWatchStore(watchFile).watches) {
 }
 // 重置时旧案例和监控记录已随原运价一起备份。
 const archiveDir = join(directory, 'cases');
-const server = startWorkbench({rateDb, trackingFile, operatorsFile, trackingSource: shipmentDemoSource({startTimes}), watchFile, archiveDir,
+const server = startWorkbench({rateDb, operatorsFile, trackingSource: shipmentDemoSource({startTimes}), watchFile, archiveDir,
   watchSeconds: Number(process.env.FREIGHT_DEMO_WATCH_SECONDS) || 10});
 server.once('listening', () => {
   console.log('演示工作台（合成运价） http://127.0.0.1:' + server.address().port);

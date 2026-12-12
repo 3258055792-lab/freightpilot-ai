@@ -89,7 +89,9 @@ export const signedInUser=typeof document!=='undefined'&&document.querySelector(
 export const signedInRole=typeof document!=='undefined'&&document.querySelector('meta[name="workbench-role"]')?.content||'';
 const ROLE_NAMES={admin:'管理员',operator:'操作员'};
 const userHTML=signedInUser?'<div class="signed-in"><span title="当前登录">'+esc(signedInUser)+(ROLE_NAMES[signedInRole]?'<em class="role">'+ROLE_NAMES[signedInRole]+'</em>':'')+'</span><button type="button" data-logout>退出</button></div>':'';
-export const footHTML='<div class="sidebar-foot">'+userHTML+'<div class="theme" role="group" aria-label="白天 / 黑夜">'+
+const localMode=typeof document!=='undefined'&&document.querySelector('meta[name="local-mode"]')?.content;
+const scope=localMode==='pilot'?'本机试点 · 人工复核':localMode==='demo'?'合成演示 · 勿对外报价':'';
+export const footHTML='<div class="sidebar-foot">'+(scope?'<small>'+scope+'</small>':'')+userHTML+'<div class="theme" role="group" aria-label="白天 / 黑夜">'+
   '<button type="button" data-theme-set="day" aria-pressed="false">'+SUN+'DAY</button>'+
   '<button type="button" data-theme-set="night" aria-pressed="false">'+MOON+'NIGHT</button></div></div>';
 function paintTheme(root){

@@ -170,3 +170,53 @@ test('in the demo the model stays on this machine and everyday settings are unto
 
   assert.equal(digest(), before);
 });
+
+test('local pilot isolates model settings and disables remote tracking and browser connections',async t=>{
+  const {spawn}=await import('node:child_process');
+  const {once}=await import('node:events');
+  const {createInterface}=await import('node:readline');
+  const {fileURLToPath}=await import('node:url');
+  const {addOperator}=await import('./operators.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'fp-local-pilot-'));
+  const operators=join(dir,'operators.json'),everyday=join(dir,'model.json'),pilot=join(dir,'pilot.json');
+  const marker='unreadable everyday configuration';
+  writeFileSync(everyday,marker);
+  addOperator(operators,'试用员','synthetic-key-1','admin');
+  const child=spawn(process.execPath,[fileURLToPath(new URL('./workbench.mjs',import.meta.url)),'--local-pilot'],{
+    env:{...process.env,FREIGHT_OPERATORS:operators,FREIGHT_PORT:'0',FREIGHT_MODEL_FILE:everyday,
+      FREIGHT_PILOT_MODEL_FILE:pilot,FREIGHT_MODEL_URL:'http://127.0.0.1:9/v1',FREIGHT_RATE_DB:join(dir,'rates.db'),
+      FREIGHT_CASE_ARCHIVE:join(dir,'cases'),FREIGHT_WATCH_FILE:join(dir,'watch.json')},
+    stdio:['ignore','pipe','inherit'],
+  });
+  t.after(async()=>{
+    if(child.exitCode===null && child.signalCode===null){
+      const closed=once(child,'exit'); child.kill(); await closed;
+    }
+    rmSync(dir,{recursive:true,force:true});
+  });
+  const lines=createInterface({input:child.stdout});
+  const first=await lines[Symbol.asyncIterator]().next();
+  const origin=first.value.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+  let cookie='';
+  const request=(path,body)=>fetch(origin+path,{
+    method:body?'POST':'GET',headers:{origin,cookie,'Content-Type':'application/json'},
+    body:body?JSON.stringify(body):undefined,
+  });
+  const login=await request('/login',{user:'试用员',key:'synthetic-key-1'});
+  assert.equal(login.status,200);
+  cookie=login.headers.get('set-cookie').split(';')[0];
+  const page=await request('/fx.html');
+  assert.match(page.headers.get('content-security-policy'),/connect-src 'self'/);
+  assert.match(await page.text(),/name="local-mode" content="pilot"/);
+  assert.equal((await (await request('/model-settings')).json()).mode,'local');
+  const outside={mode:'external',baseUrl:'https://example.invalid/v1',model:'marker'};
+  assert.equal((await request('/model-settings',outside)).status,400);
+  assert.equal((await request('/model-probe',outside)).status,400);
+  assert.equal((await request('/tracking-settings')).status,404);
+  assert.equal((await request('/tracking-probe',{})).status,404);
+  assert.equal((await request('/watches')).status,404);
+  assert.equal((await request('/container-tracking',{bill:'DEMO-WATCH-001'})).status,503);
+  assert.equal(readFileSync(everyday,'utf8'),marker);
+  assert.equal(existsSync(pilot),false);
+  assert.equal(existsSync(join(dir,'watch.json')),false);
+});

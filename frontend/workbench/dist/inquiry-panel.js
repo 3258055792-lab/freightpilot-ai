@@ -247,6 +247,10 @@ const settingsPanel=document.createElement('dialog');
 settingsPanel.innerHTML='<h2>模型设置</h2><form><label>模式<select name="mode"><option value="local">本地模型</option><option value="external">外部模型（询价将发往所填地址）</option></select></label><label>API 地址<input name="baseUrl" type="url" required></label><label>模型 ID<input name="model" required></label><label>API 密钥（可选，同一地址留空沿用已存密钥）<input name="apiKey" type="password" autocomplete="off"></label><label><input type="checkbox" name="clearKey">清除已存密钥</label><p role="status"></p><button type="button" data-probe>测试连接</button> <button>保存设置</button> <button type="button" data-dismiss>关闭</button></form>';
 document.body.append(settingsPanel);
 const form=settingsPanel.querySelector('form');
+if(document.querySelector?.('meta[name="local-mode"]')){
+  form.querySelector('option[value="external"]').remove();
+  panel.querySelector('h2').textContent='本地模型询价';
+}
 const statusText=settingsPanel.querySelector('[role=status]');
 document.addEventListener('click',async event=>{
   if(!event.target.closest('#model-settings'))return;
