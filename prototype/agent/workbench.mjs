@@ -73,7 +73,7 @@ function failed(auth,now,json,message){
 const ADMIN_ONLY=[/^\/accounts(\/|$)/,/^\/tracking-probe$/,/^\/model-probe$/];
 const ADMIN_WRITE=[/^\/tracking-settings$/,/^\/model-settings$/];
 const OPEN_READS=[/^\/container-tracking$/,/^\/sop-lookup$/,/^\/rate-books\/\d{1,9}\/quote$/];
-const NEEDS=[[/^\/(inquiries(\/.*)?|drafts|case-intake|case-archive)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/quote-sheet$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
+const NEEDS=[[/^\/ocean-demo$/,'watch'],[/^\/(inquiries(\/.*)?|drafts|case-intake|case-archive)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/quote-sheet$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
 function forbidden(who,method,path){
   if(who.role==='admin')return null;
   if(path.startsWith('/inquiries/')&&!who.perms.includes('quotes'))return '请先取得询价报价权限。';
@@ -288,7 +288,7 @@ async function handleWatch(req,res,{origin,watcher,getSource,user},json){
   }
   return json(404,{error:'不存在'});
 }
-async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir,localMode}) {
+async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir,localMode,oceanDemo}) {
   if(localMode)res.setHeader('Content-Security-Policy',"connect-src 'self'; form-action 'self'; object-src 'none'; base-uri 'self'");
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
@@ -319,6 +319,19 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       if(denied)return json(403,{error:denied});
       if(path==='/me'&&req.method==='GET')return json(200,{user:who.name,role:who.role,roleName:ROLES[who.role],perms:who.perms});
       if(path==='/accounts'||path.startsWith('/accounts/'))return await handleAccounts(req,res,{origin,auth,me:who.name},path,json);
+    }
+    if(oceanDemo && (path==='/ocean-demo' || path==='/ocean-demo.html')){
+      if(path==='/ocean-demo.html' && req.method==='GET'){
+        const page=await oceanDemo.page({canWatch:who.role==='admin'||who.perms.includes('watch')});
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'});
+        return res.end(page);
+      }
+      if(path==='/ocean-demo' && req.method==='POST'){
+        const action=await payload(req,origin,200);
+        try{return json(200,await oceanDemo.query(action));}
+        catch(error){return json(502,{error:error.message});}
+      }
+      return json(405,{error:'请求无效'});
     }
     // A source passed at startup wins; otherwise the one saved on the tracking page is read,
     // only by the tracking routes, so a damaged settings file cannot take down other pages.
@@ -499,6 +512,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       const example=trackingSource.exampleBill&&(trackingSource===demoTrackingSource||trackingSource.watchBills) ? ' data-demo-bill="'+trackingSource.exampleBill+'"'+(trackingSource.watchBills?' data-watch-bills="'+trackingSource.watchBills.join(' ')+'"':'') : '';
       body=body.replace('</head>','<meta name="container-tracking" content="enabled"'+example+'></head>');
     }
+    if(file==='tracking.html' && oceanDemo)body=body.replace('</h1>','</h1><p class="spaced"><a href="ocean-demo.html">上海 → 新加坡 → 那瓦舍瓦 · 箱货中转与延误演示</a>（合成回放 / HaulSense 测试）</p>');
     if(file==='tracking.html' && watcher)body=body.replace('</head>','<meta name="shipment-watch" content="enabled"></head>');
     if(file==='tracking.html' && editableTracking && (!who||who.role==='admin'))body=body.replace('</head>','<meta name="tracking-settings" content="enabled"></head>');
     if(who&&file.endsWith('.html'))body=body.replace('</head>','<meta name="workbench-user" content="'+escapeAttr(who.name)+'"><meta name="workbench-role" content="'+who.role+'"></head>');
@@ -510,7 +524,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
 // operatorsFile：给了就要求登录（命令行入口都会给）；不给只用于测试。
 // archiveDir：给了就把页面交来的案例记录存到这个目录（命令行入口都会给）。
 // watchFile：给了就开放货箱监控，并每隔 watchSeconds 秒查一遍监控中的提单。
-export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsFile, watchFile, archiveDir, watchSeconds=Number(process.env.FREIGHT_WATCH_MINUTES || 30)*60, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
+export function startWorkbench({oceanDemo, trackingSource, trackingFile, rateDb, operatorsFile, watchFile, archiveDir, watchSeconds=Number(process.env.FREIGHT_WATCH_MINUTES || 30)*60, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
   if (trackingSource != null && typeof trackingSource.searchByBill !== 'function') {
     throw TypeError('箱货跟踪来源配置无效。');
   }
@@ -521,7 +535,8 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
   const getSource=()=>trackingSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
   const watcher=watchFile?createWatcher(watchFile,getSource):undefined;
   const localMode=process.env.FREIGHT_MODEL_LOCAL_ONLY==='1' && !trackingFile ? (trackingSource?'demo':'pilot') : '';
-  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir,localMode}));
+  if(oceanDemo && (localMode!=='demo'||!auth))throw Error('箱货演示仅限登录后的合成工作台。');
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir,localMode,oceanDemo}));
   if(watcher&&watchSeconds>0){
     const timer=setInterval(()=>watcher.checkAll().catch(()=>{}),watchSeconds*1000);
     timer.unref();

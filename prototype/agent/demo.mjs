@@ -14,6 +14,11 @@ import {demoDirectory, demoEnvironment, prepareDemoStore} from './demo-env.mjs';
 import {shipmentDemoSource} from './shipment-demo-source.mjs';
 import {readWatchStore} from './shipment-watch.mjs';
 
+// Never pass the test key to Python or a model subprocess. The ordinary demo stays offline.
+const oceanEnabled = process.argv.includes('--ocean');
+const testKey = oceanEnabled ? process.env.HAULSENSE_TEST_KEY : undefined;
+delete process.env.HAULSENSE_TEST_KEY;
+const oceanDemo = oceanEnabled ? (await import('./haulsense-demo.mjs')).makeOceanDemo({key:testKey}) : undefined;
 const directory = demoDirectory();
 const {rateDb, operatorsFile, keyFile} = demoEnvironment(directory);
 
@@ -38,7 +43,7 @@ for (const watch of readWatchStore(watchFile).watches) {
 }
 // 重置时旧案例和监控记录已随原运价一起备份。
 const archiveDir = join(directory, 'cases');
-const server = startWorkbench({rateDb, operatorsFile, trackingSource: shipmentDemoSource({startTimes}), watchFile, archiveDir,
+const server = startWorkbench({oceanDemo, rateDb, operatorsFile, trackingSource: shipmentDemoSource({startTimes}), watchFile, archiveDir,
   watchSeconds: Number(process.env.FREIGHT_DEMO_WATCH_SECONDS) || 10});
 server.once('listening', () => {
   console.log('演示工作台（合成运价） http://127.0.0.1:' + server.address().port);
