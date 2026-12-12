@@ -268,7 +268,7 @@ function caseList(){
   (!filter.country||summary.country===filter.country) && (!filter.order||c.order===filter.order) &&
   (!filter.channel||summary.channel===filter.channel) && inCreationRange(c.created,filter.from,filter.to)
  ).map(({c})=>c);
- return heading('询价与案例','',btn('＋ 新建询价','new',true)+(document.querySelector('meta[name=local-inquiries]')?'<button id="model-settings">模型设置</button> <button id="local-inquiry">本地模型询价</button>':''))+`<div class="filters"><input aria-label="搜索客户询价" data-filter="q" placeholder="搜索客户或询价文本" value="${esc(filter.q||'')}"><select aria-label="国家筛选" data-filter="country">${selectOptions(countries,filter.country,'所有国家')}</select><select aria-label="订单状态筛选" data-filter="order">${selectOptions([...new Set(state.cases.map(c=>c.order))],filter.order,'所有订单状态')}</select><select aria-label="渠道筛选" data-filter="channel">${selectOptions(channels,filter.channel,'所有渠道')}</select><input aria-label="开始日期" type="date" data-filter="from" value="${esc(filter.from||'')}"><input aria-label="结束日期" type="date" data-filter="to" value="${esc(filter.to||'')}">${btn('清除筛选','clear-filters')}</div><section class="card">${caseTable(list)}</section><p>显示 ${list.length} / ${state.cases.length} 个案例。</p>`}
+ return heading('询价与案例','',btn('＋ 新建询价','new',true)+(document.querySelector('meta[name=local-inquiries]')?'<button id="model-settings">模型设置</button> <button id="local-inquiry">模型询价</button>':''))+`<div class="filters"><input aria-label="搜索客户询价" data-filter="q" placeholder="搜索客户或询价文本" value="${esc(filter.q||'')}"><select aria-label="国家筛选" data-filter="country">${selectOptions(countries,filter.country,'所有国家')}</select><select aria-label="订单状态筛选" data-filter="order">${selectOptions([...new Set(state.cases.map(c=>c.order))],filter.order,'所有订单状态')}</select><select aria-label="渠道筛选" data-filter="channel">${selectOptions(channels,filter.channel,'所有渠道')}</select><input aria-label="开始日期" type="date" data-filter="from" value="${esc(filter.from||'')}"><input aria-label="结束日期" type="date" data-filter="to" value="${esc(filter.to||'')}">${btn('清除筛选','clear-filters')}</div><section class="card">${caseTable(list)}</section><p>显示 ${list.length} / ${state.cases.length} 个案例。</p>`}
 function followupMessage(id,draft,label,action){
  return '<div class="spaced"><label>'+label+'<textarea id="'+id+'" rows="4">'+esc(draft)+'</textarea></label><div class="actions">'+btn('复制补问给客户',action)+'</div></div>';
 }
@@ -679,7 +679,7 @@ function assertSavedInputs(c){
  if(sameInquiry(pick?.confirmedText,c.text) && pick.value!==savedTransport(c,c.text))throw Error('请先保存所选运输方式');
  if(Object.keys(FIELDS).some(k=>String(fields[k]??'')!==String(c.fields[k]??''))||$('#case-name').value!==c.name||!sameInquiry($('#inquiry').value,c.text))throw Error('存在未保存修改，请先保存人工修改，再重新确认分类；尚未申请审批');
 }
-async function action(a){
+async function action(a,autoIntake=false){
  if(a!=='confirm-restore' && a!=='cancel-restore')requireCurrentStorage(storedText,a==='backup');
  const c=current();if(a==='request'||a==='confirm-class')assertSavedInputs(c);switch(a){
  case 'copy-followup':case 'copy-service-followup':{
@@ -697,6 +697,12 @@ async function action(a){
   toast('本地模型正在识别询价');
   const res=await fetch('/case-intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:text})});
   const recognized=await res.json();
+  if(autoIntake===true && res.status===409 && recognized.code==='LOCAL_ONLY'){
+   if(!sameEditor() || c.serverDraft!==beforeDraft)throw Error('案例已变化，请核对当前表单后重新识别。');
+   await action('extract-rules');
+   toast('已使用本机规则提取，没有发送给外部模型。请人工核对缺项。');
+   return;
+  }
   if(!res.ok)throw Error(recognized.error || '识别失败');
   if(!sameEditor() || c.serverDraft!==beforeDraft)throw Error('案例已变化，请核对当前表单后重新识别。');
   if(beforeDraft?.input)await saveBackend(c,recognized.fields,text,recognized.mode);
@@ -796,9 +802,9 @@ async function action(a){
   state=next;active=next.cases[0]?.id;pendingRestore=null;restoreSelection++;filter={};view='overview';
   render();toast('备份已恢复');return;
  }
- case 'extract':{if(c.locked)throw Error('版本已锁定');const text=$('#inquiry').value,parsed=extract(text);
-  if(localDrafts() && (!parsed.fields.goods || !parsed.fields.country) && text.trim()){
-   return action('case-intake');
+ case 'extract-rules':case 'extract':{if(c.locked)throw Error('版本已锁定');const text=$('#inquiry').value,parsed=extract(text);
+  if(a==='extract' && localDrafts() && (!parsed.fields.goods || !parsed.fields.country) && text.trim()){
+   return action('case-intake',true);
   }
   if(c.serverDraft?.input)await saveBackend(c,parsed.fields,text);c.name=$('#case-name').value.trim()||'未命名询价';c.text=text;edit(c,parsed.fields,state.actor);c.evidence=parsed.evidence;log(c,'提取需求','规则提取器','仅提取明确字段，缺失项留空');break;}
  case 'save-fields':{

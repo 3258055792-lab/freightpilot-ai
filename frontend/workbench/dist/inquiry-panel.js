@@ -1,5 +1,11 @@
 const panel=document.createElement('dialog');
-panel.innerHTML=`<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre>
+panel.innerHTML=`<h2>模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre>
+  <section data-external hidden>
+    <strong>本次使用外部模型</strong>
+    <p data-target dir="ltr"></p>
+    <p>继续会把整段询价、已确认线路和货类、候选卡编号及计价条件发送至上方服务。请先移除个人信息并确认有权提供这些资料。外发与批准试算需分别确认。</p>
+    <button data-consent>同意本次外发</button> <button data-cancel>取消，不发送</button>
+  </section>
   <section data-followup hidden>
     <strong>给客户的补充询问</strong>
     <p data-question></p>
@@ -15,6 +21,13 @@ const button=name=>panel.querySelector('[data-'+name+']');
 const activeInquiryKey='freightpilot.activeLocalInquiry';
 let jobId, timer, needsOriginal=false;
 let currentTrial=null;
+let consentId;
+function resetConsent(){
+  consentId=null;
+  button('external').hidden=true;
+  button('target').textContent='';
+  button('send').hidden=false;
+}
 const reply=button('reply'),question=button('question'),feedback=button('feedback');
 function followup(text){
   button('followup').hidden=!text;
@@ -55,6 +68,10 @@ function setTrial(trial){
   button('sheet').hidden=!trial;
 }
 field.oninput=()=>{
+  if(consentId){
+    resetConsent();
+    output.textContent='询价已修改，尚未外发。请重新开始询价。';
+  }
   if(!button('followup').hidden){
     question.textContent='';
     button('copy').hidden=true;
@@ -83,12 +100,14 @@ document.addEventListener('click',async event=>{
   await refresh(jobId);
 });
 button('close').onclick=()=>panel.close();
+panel.onclose=()=>{if(consentId)button('cancel').onclick();};
 async function api(path,body){
   const response=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
   const data=await response.json();
   if(!response.ok){
     const error=Error(data.error || '询价请求失败');
     error.status=response.status;
+    if(response.status===428)error.notice=data;
     throw error;
   }
   return data;
@@ -152,7 +171,13 @@ async function refresh(id){
   }
 }
 button('refresh').onclick=()=>refresh(jobId);
-button('send').onclick=async()=>{
+button('cancel').onclick=()=>{
+  resetConsent();
+  output.textContent='已取消，本次询价未外发。';
+};
+button('send').onclick=()=>submit();
+button('consent').onclick=()=>{if(consentId)return submit(consentId);};
+async function submit(confirmed){
   if(jobId||field.disabled)return;
   if((reply.value||'').trim()){
     feedback.textContent='有尚未追加的回复。请先追加或清空回复。';
@@ -160,11 +185,47 @@ button('send').onclick=async()=>{
   }
   followup(null);
   setTrial(null);
+  resetConsent();
+  const previous=++generation;
   field.disabled=button('send').disabled=true;
   output.textContent='正在提交询价…';
-  try{display(await api('/inquiries',{prompt:field.value}));}
-  catch(e){output.textContent=e.message;field.disabled=button('send').disabled=false;}
-};
+  try{
+    const job=await api('/inquiries',{prompt:field.value,...(confirmed?{consentId:confirmed}:{})});
+    if(previous===generation)display(job);
+  }catch(e){
+    if(previous!==generation)return;
+    output.textContent=e.message;
+    field.disabled=button('send').disabled=false;
+    if(e.notice?.consentId && panel.open){
+      consentId=e.notice.consentId;
+      button('target').textContent=e.notice.baseUrl+' · '+e.notice.model;
+      button('send').hidden=true;
+      button('external').hidden=false;
+    }
+  }
+}
+function clearInquiry(){
+  ++generation;
+  clearTimeout(timer);
+  jobId=null;
+  needsOriginal=false;
+  resetConsent();
+  followup(null);
+  showChoices(null);
+  setTrial(null);
+  field.value=reply.value=output.textContent='';
+  button('yes').hidden=button('no').hidden=button('refresh').hidden=true;
+  field.disabled=button('send').disabled=false;
+  try{
+    sessionStorage.removeItem(activeInquiryKey);
+    sessionStorage.removeItem('freightpilot.quoteTrial');
+  }catch{}
+  panel.close?.();
+  settingsPanel.close?.();
+}
+for(const event of ['freightpilot:session-ended','freightpilot:quotes-revoked']){
+  globalThis.addEventListener?.(event,clearInquiry);
+}
 for(const [name,decision] of [['yes','approve'],['no','reject']]){
   button(name).onclick=async()=>{
     const id=jobId;

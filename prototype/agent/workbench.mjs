@@ -146,7 +146,7 @@ function rememberTrial(trials,owner,{book,card,shipment,date},result) {
   setTimeout(()=>trials.delete(id),30*60*1000).unref();
   return {id,book};
 }
-async function processInquiry(job,prompt,jobs,rateDb,trials) {
+async function processInquiry(job,prompt,jobs,rateDb,trials,config) {
   const approval={request:({reason,signal,choices})=>new Promise(resolve=>{
     job.status='review';
     job.detail=reason;
@@ -165,7 +165,7 @@ async function processInquiry(job,prompt,jobs,rateDb,trials) {
     else signal.addEventListener('abort',expire,{once:true});
   })};
   try {
-    const r=await runRateInquiry({prompt,rateDb,approval,onEvent:({type,name})=>{
+    const r=await runRateInquiry({prompt,rateDb,approval,config,onEvent:({type,name})=>{
       if(job.status!=='running')return;
       if(type==='tool_call'&&name==='rate_cards_find')job.detail='正在查找已确认的运价卡…';
       if(type==='tool_result'&&name==='rate_cards_find')job.detail='已查运价库，正在核对询价条件…';
@@ -412,7 +412,9 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     }
     if(req.method==='POST' && path==='/case-intake'){
       const {prompt}=await payload(req,origin);
-      return json(200,await caseIntake(prompt));
+      const config=settings();
+      if(config.mode!=='local')return json(409,{code:'LOCAL_ONLY',error:'此入口只用本地模型。请手工填写或切换至本地模型。'});
+      return json(200,await caseIntake(prompt,config));
     }
     if(req.method==='POST' && path==='/drafts'){
       const input=await payload(req,origin);
@@ -427,11 +429,27 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       return json(data.status || 200,data);
     }
     if(req.method==='POST' && path==='/inquiries'){
-      const {prompt}=await payload(req,origin);
+      const {prompt,consentId}=await payload(req,origin);
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
+      // Pin the destination for the whole run. Only a digest and a one-use handle
+      // survive between presenting the notice and the operator's explicit action.
+      const config=settings();
+      const pending=owner?.pendingConsent;
+      if(owner)delete owner.pendingConsent;
+      if(config.mode==='external'){
+        if(!owner)return json(403,{error:'使用外部模型前请先登录。'});
+        const digest=createHash('sha256').update(JSON.stringify([prompt,config])).digest('hex');
+        if(!pending||pending.id!==consentId||pending.digest!==digest||pending.until<=Date.now()){
+          const id=randomUUID();
+          owner.pendingConsent={id,digest,until:Date.now()+180000};
+          return json(428,{error:'请核对本次询价的外部接收方，尚未发送。',consentId:id,baseUrl:config.baseUrl,model:config.model});
+        }
+      }else if(consentId){
+        return json(409,{error:'模型已切换为本地，请重新开始询价。'});
+      }
       const job={id:randomUUID(),owner,prompt,status:'running',detail:'模型正在读取客户询价'};
-      jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb,trials);return json(202,snapshot(job));
+      jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb,trials,config);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
       const job=jobs.get(path.slice('/inquiries/'.length));

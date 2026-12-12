@@ -197,7 +197,7 @@ function checkRoute(prompt, routes, card, args) {
   if (verify.length) return {warning: '未能从原文唯一核实' + verify.join('、') + '。请人工核对，不确定时先向客户补问。'};
 }
 
-export async function runRateInquiry({prompt, rateDb, approval, registry, date, fetchImpl = fetch, model, baseUrl, maxRounds = 6, onEvent = () => {}}) {
+export async function runRateInquiry({prompt, rateDb, approval, registry, date, fetchImpl = fetch, model, baseUrl, maxRounds = 6, onEvent = () => {},config: approvedConfig}) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) throw Error('Invalid inquiry');
   const events = [];
   const started = Date.now();
@@ -209,9 +209,10 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
   const {routes} = answer.body;
   if (!routes.length) return done({status: 'not_calculated', reason: '本次未试算。运价库里还没有已确认的运价卡，请先在「运价确认」页核对并确认。'});
 
-  const config = settings();
+  const config = approvedConfig ? {...approvedConfig} : settings();
   if (model) config.model = model;
   if (baseUrl) { config.baseUrl = baseUrl; config.mode = 'local'; delete config.apiKey; }
+  if (config.mode==='external' && (!approvedConfig || model)) throw Error('外部模型需要在工作台逐票确认。');
   const tools = registry ?? rateToolRegistry({approval, rateDb, date, checkRoute: (card, args) => checkRoute(prompt, routes, card, args)});
   const schema = [...tools.values()].map(t => ({type: 'function', function: {name: t.name, description: t.description, parameters: t.parameters}}));
   const messages = [{role: 'system', content: systemPrompt(routes)}, {role: 'user', content: prompt}];
@@ -256,7 +257,12 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
       });
       if (result.status === 'error') return done({status: 'error', reason: '本次未试算。' + result.reason});
       if (tool.name === 'rate_quote') return done({status: 'quoted', quote: result});
-      messages.push({role: 'tool', tool_call_id: call.id, content: JSON.stringify(result)});
+      const responseForModel=config.mode==='external' ? {
+        status:result.status,
+        cards:result.cards.map(({book,card,country,mode,categories,needs_postcode,validity_state})=>
+          ({book,card,country,mode,categories,needs_postcode,validity_state})),
+      } : result;
+      messages.push({role: 'tool', tool_call_id: call.id, content: JSON.stringify(responseForModel)});
     }
   }
   return done({status: 'not_calculated', reason: '本次未试算。模型没有在限定轮数内完成，请操作员核对询价。'});

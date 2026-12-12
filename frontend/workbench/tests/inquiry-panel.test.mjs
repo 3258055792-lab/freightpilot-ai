@@ -20,7 +20,7 @@ function node(){
 }
 
 function workbench(saved=new Map()){
-  const dialogs=[],requests=[],responses=[],timers=new Map();
+  const dialogs=[],requests=[],responses=[],timers=new Map(),events={};
   let nextTimer=0;
   const listeners=[];
   const document={
@@ -31,6 +31,7 @@ function workbench(saved=new Map()){
   const location={};
   vm.runInNewContext(source,{
     document,location,
+    addEventListener(type,callback){events[type]=callback;},
     sessionStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     async fetch(path,options){
       requests.push({path,method:options?.method??'GET',body:options?.body?JSON.parse(options.body):undefined});
@@ -51,7 +52,7 @@ function workbench(saved=new Map()){
   async function open(){
     for(const listener of listeners)await listener({target:{closest:selector=>selector==='#local-inquiry'}});
   }
-  return {el,button,requests,responses,poll,timers,open,location};
+  return {el,button,requests,responses,poll,timers,open,location,events};
 }
 
 test('only a completed priced inquiry passes its opaque trial to the customer sheet in this tab',async()=>{
@@ -267,4 +268,46 @@ test('too long or edited replies never truncate the original or keep a stale que
   assert.equal(w.button('question').textContent,'');
   w.button('append').onclick();
   assert.equal(field.value,'美国空运\n客户补充回复：50kg');
+});
+
+test('external transfer requires a separate per-request action and editing or cancelling clears it',async()=>{
+  const w=workbench();
+  await w.open();
+  const warning=()=>response(428,{consentId:'one',model:'model A',baseUrl:'https://example.invalid/v1',error:'尚未发送'});
+  w.responses.push(warning,warning,warning,()=>response(202,pending));
+  const field=w.el('textarea');
+  field.value='合成 10kg';
+  await w.button('send').onclick();
+  assert.match(w.button('target').textContent,/example.invalid.*model A/);
+  assert.equal(w.button('external').hidden,false);
+  assert.equal(w.requests.length,1);
+  w.button('cancel').onclick();
+  await w.button('consent').onclick();
+  assert.equal(w.requests.length,1);
+  await w.button('send').onclick();
+  field.value='合成 50kg';field.oninput();
+  assert.equal(w.button('external').hidden,true);
+  await w.button('consent').onclick();
+  assert.equal(w.requests.length,2);
+  await w.button('send').onclick();
+  await w.button('consent').onclick();
+  assert.equal(w.requests[3].body.consentId,'one');
+  assert.equal(w.requests[3].body.prompt,'合成 50kg');
+  assert.equal(w.button('yes').hidden,false);
+  assert.equal(w.button('sheet').hidden,true);
+});
+test('late replies after logout or quotes permission removal cannot show prior results',async()=>{
+  for(const event of ['freightpilot:session-ended','freightpilot:quotes-revoked']){
+    const w=workbench();
+    let finish;
+    w.el('textarea').value='合成原文';
+    w.responses.push(()=>new Promise(resolve=>{finish=resolve;}));
+    const request=w.button('send').onclick();
+    w.events[event]();
+    finish(response(202,{...done,trial:{id:'old'}}));
+    await request;
+    assert.equal(w.el('textarea').value,'');
+    assert.equal(w.el('pre').textContent,'');
+    assert.equal(w.button('sheet').hidden,true);
+  }
 });

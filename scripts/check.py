@@ -18,6 +18,7 @@ node_tests = [
     'prototype/agent/workbench-tracking.test.mjs',
     'prototype/agent/workbench-rates.test.mjs',
     'prototype/agent/rate-inquiry.test.mjs',
+    'prototype/agent/external-consent.test.mjs',
     'prototype/agent/workbench-auth.test.mjs',
     'prototype/agent/shipment-watch.test.mjs',
     'prototype/agent/demo-env.test.mjs',
