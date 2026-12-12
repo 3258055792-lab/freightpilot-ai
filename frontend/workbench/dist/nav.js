@@ -63,8 +63,15 @@ export function bindNav(root=document){
   bindTheme(root);
   root.querySelectorAll('[data-logout]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
-    try{await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}catch{}
-    location.replace('/login');
+    try{
+      const response=await fetch('/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      if(!response.ok||(await response.json()).ok!==true)throw Error();
+    }catch{
+      b.disabled=false;
+      note('未能确认退出，请检查连接后重试。');
+      return;
+    }
+    signedOut(true);
   });
 }
 
@@ -82,7 +89,9 @@ export const signedInUser=typeof document!=='undefined'&&document.querySelector(
 export const signedInRole=typeof document!=='undefined'&&document.querySelector('meta[name="workbench-role"]')?.content||'';
 const ROLE_NAMES={admin:'管理员',operator:'操作员'};
 const userHTML=signedInUser?'<div class="signed-in"><span title="当前登录">'+esc(signedInUser)+(ROLE_NAMES[signedInRole]?'<em class="role">'+ROLE_NAMES[signedInRole]+'</em>':'')+'</span><button type="button" data-logout>退出</button></div>':'';
-export const footHTML='<div class="sidebar-foot">'+userHTML+'<div class="theme" role="group" aria-label="白天 / 黑夜">'+
+const localMode=typeof document!=='undefined'&&document.querySelector('meta[name="local-mode"]')?.content;
+const scope=localMode==='pilot'?'本机试点 · 人工复核':localMode==='demo'?'合成演示 · 勿对外报价':'';
+export const footHTML='<div class="sidebar-foot">'+(scope?'<small>'+scope+'</small>':'')+userHTML+'<div class="theme" role="group" aria-label="白天 / 黑夜">'+
   '<button type="button" data-theme-set="day" aria-pressed="false">'+SUN+'DAY</button>'+
   '<button type="button" data-theme-set="night" aria-pressed="false">'+MOON+'NIGHT</button></div></div>';
 function paintTheme(root){
@@ -126,7 +135,7 @@ if(signedInUser){readAlerts();setInterval(()=>{if(!document.hidden)readAlerts()}
 // 没有授权的入口变灰，点了只提示，不打开；账号被注销（/me 返回 401）就回登录页。
 // 这里只是让页面跟上，真正的拦截在服务端。
 export const NEEDS={
-  quotes:{name:'询价报价',sel:'[data-action="new"],[data-action="clone"],#local-inquiry,#make-quote-sheet,#qs-preview,#qs-xlsx'},
+  quotes:{name:'询价报价',sel:'[data-action="new"],[data-action="clone"],#local-inquiry,.inquiry-dialog [data-sheet],#make-quote-sheet,#qs-preview,#qs-approve,#qs-reject,#qs-print,#qs-xlsx'},
   rates:{name:'运价确认',sel:'#confirm-selected,#return-selected,#pick-book'},
   watch:{name:'货箱监控',sel:'#watch-form button[type="submit"],#watch-check,#reports-read,[data-need="watch"]'}
 };
@@ -147,19 +156,49 @@ function paintPerms(){
   if(!style){style=document.createElement('style');style.id='perm-style';document.head.append(style);}
   style.textContent=lacking.map(key=>':is('+NEEDS[key].sel+'){opacity:.45;cursor:not-allowed}').join('\n');
 }
-function signedOut(){location.href='/login';}
+const logoutNotice='freightpilot.session-ended';
+let logoutChannel,sessionEnded=false;
+function signedOut(announce=false){
+  if(sessionEnded)return;
+  sessionEnded=true;
+  try{sessionStorage.removeItem('freightpilot.quoteTrial');}catch{}
+  window.dispatchEvent(new Event('freightpilot:session-ended'));
+  if(announce){
+    // Only an acknowledged local logout sends a signal. Receivers never echo it.
+    try{
+      if(logoutChannel)logoutChannel.postMessage('logout');
+      else {localStorage.setItem(logoutNotice,'1');localStorage.removeItem(logoutNotice);}
+    }catch{/* /me also checks when a tab becomes visible again. */}
+  }
+  location.replace('/login');
+}
 async function readMe(){
   try{
     const r=await fetch('/me',{cache:'no-store'});
     if(r.status===401)return signedOut();
     if(!r.ok)return;
     const me=await r.json();
+    if(typeof me.user==='string'&&me.user!==signedInUser)return signedOut();
     const perms=Array.isArray(me.perms)?me.perms:Object.keys(NEEDS);
     const next=Object.keys(NEEDS).filter(key=>!perms.includes(key));
-    if(next.join()!==lacking.join()){lacking=next;paintPerms();}
+    if(next.join()!==lacking.join()){
+      if(next.includes('quotes')&&!lacking.includes('quotes'))window.dispatchEvent(new Event('freightpilot:quotes-revoked'));
+      lacking=next;
+      paintPerms();
+    }
   }catch{}
 }
 if(signedInUser&&typeof document!=='undefined'){
+  // Older versions remembered contact details and markup across all accounts on this browser.
+  for(const key of ['freightpilot.quoteCompany','freightpilot.quoteContact','freightpilot.quoteMarkup']){
+    try{localStorage.removeItem(key);}catch{}
+  }
+  try{
+    logoutChannel=new BroadcastChannel(logoutNotice);
+    logoutChannel.onmessage=event=>{if(event.data==='logout')signedOut();};
+  }catch{/* Fall back to a short-lived storage event. */}
+  window.addEventListener('storage',event=>{if(event.key===logoutNotice&&event.newValue==='1')signedOut();});
+  window.addEventListener('pageshow',event=>{if(event.persisted)readMe();});
   document.addEventListener('click',event=>{
     const key=lackFor(event.target);
     if(!key)return;

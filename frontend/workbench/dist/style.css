@@ -467,6 +467,13 @@ a.stat:hover .stat-label span{color:var(--clay);transform:translateX(3px)}
 .inquiry-dialog pre:empty{display:none}
 .inquiry-dialog [data-choice-label]{display:block;margin-bottom:12px}
 .inquiry-dialog [hidden]{display:none!important}
+.inquiry-dialog [data-external]{border-left:4px solid #b5791d;padding:12px 16px;margin:12px 0;line-height:1.55;background:var(--well)}
+.inquiry-dialog [data-target]{overflow-wrap:anywhere;font-weight:600;unicode-bidi:isolate}
+.inquiry-dialog [data-followup]{margin:14px 0;padding:16px;background:var(--well);border:1px solid var(--line);border-radius:var(--radius)}
+.inquiry-dialog [data-followup] p{margin:6px 0 10px;line-height:1.65}
+.inquiry-dialog [data-followup] label{display:block;margin-top:14px}
+.inquiry-dialog [data-reply]{display:block;width:100%;margin:6px 0 10px;resize:vertical}
+.inquiry-dialog [data-feedback],.inquiry-dialog [data-followup] small{font-size:13px;line-height:1.6}
 /* 侧栏底部：当前登录账号和退出 */
 .signed-in{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:13px;color:var(--muted)}
 .signed-in span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
@@ -558,4 +565,16 @@ html[data-theme=night] .globe-stage{background:radial-gradient(ellipse at 50% 45
 .quote-sheet .num{text-align:right;font-variant-numeric:tabular-nums}
 .quote-sheet .quote-extra{margin-top:16px}
 .quote-sheet ol,.quote-sheet ul{padding-left:20px}
+.qs-page [hidden]{display:none!important}
+.qs-page .qs-review{margin-top:12px}
+.qs-page .qs-review p{margin:0 0 12px;overflow-wrap:anywhere}
+.qs-page .quote-sheet{overflow-wrap:anywhere}
+.qs-page .quote-sheet th.num{text-align:right}
+.qs-page .quote-sheet .quote-meta{grid-template-columns:minmax(66px,22%) minmax(0,1fr)}
+@media screen and (max-width:600px){.qs-page .quote-sheet{padding:18px 14px}}
+@media print{.qs-page .quote-sheet tr,.qs-page .quote-sheet li{break-inside:avoid}.qs-page .quote-sheet h3{break-after:avoid}}
 @media print{.no-print,#qs-missing{display:none!important}.quote-sheet{border:0;padding:0;max-width:none}main.content>h1{display:none}}
+@media print {
+  .qs-page:not(.qs-print-ready) .shell { display:none!important }
+  .qs-page:not(.qs-print-ready)::before { content:"请先在报价页面点击「打印 / 存为 PDF」，核对当前运价及有效期后再打印。" }
+}

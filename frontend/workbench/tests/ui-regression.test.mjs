@@ -600,3 +600,22 @@ test('P2-1b switching only the rate table or transport mode still saves the back
  await context.run('save-fields');
  assert.equal(saved.length,2);assert.equal(c.version,version+2);
 });
+
+test('automatic intake falls back to local rules if settings select an external model',async()=>{
+ const {context,nodes}=harness(),c=context.getCase();
+ const raw='想从中国走海运到巴西。货物共30箱，整票总毛重400公斤。';
+ nodes['#inquiry'].value=raw;
+ nodes['meta[name=local-inquiries]']={};
+ let calls=0;
+ context.fetch=async url=>{
+  assert.equal(url,'/case-intake');
+  calls++;
+  return {ok:false,status:409,json:async()=>({code:'LOCAL_ONLY',error:'只用本地模型'})};
+ };
+ await context.run('extract');
+ assert.equal(calls,1);
+ assert.equal(c.text,raw);
+ assert.equal(c.fields.weight,'400');
+ assert.equal(c.logs.at(-1).actor,'规则提取器');
+ await assert.rejects(context.run('case-intake'),/只用本地模型/);
+});

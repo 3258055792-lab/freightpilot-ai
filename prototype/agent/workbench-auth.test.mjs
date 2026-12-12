@@ -25,7 +25,13 @@ async function start(t, {users = {'核对员甲': 'synthetic-key-1'}, roles = {}
     const xlsx = join(dir, 'synthetic-quotes.xlsx');
     const env = {...process.env, PYTHONUTF8: '1'};
     execFileSync(python, ['-c', 'import sys; from tests.synthetic_workbook import build; build(sys.argv[1])', xlsx], {cwd: prototype, env});
-    execFileSync(python, ['rate_store.py', 'import', xlsx, template, '--db', rateDb], {cwd: prototype, env, stdio: 'ignore'});
+    let source = template;
+    if (rates === 'current') {
+      source = join(dir, 'synthetic-current.json');
+      const data = JSON.parse(readFileSync(template, 'utf8'), (key, value) => key === 'until' ? '2099-12-31' : value);
+      writeFileSync(source, JSON.stringify(data));
+    }
+    execFileSync(python, ['rate_store.py', 'import', xlsx, source, '--db', rateDb], {cwd: prototype, env, stdio: 'ignore'});
   }
   const server = startWorkbench({port: 0, operatorsFile, rateDb, archiveDir: join(dir, 'cases')});
   t.after(() => new Promise(resolve => {
@@ -50,6 +56,99 @@ async function start(t, {users = {'核对员甲': 'synthetic-key-1'}, roles = {}
   };
   return {dir, operatorsFile, port, request, login, setCookie: c => { cookie = c; }, cookie: () => cookie};
 }
+
+test('customer sheets use the original trial, session and live card approval through print and export', async t => {
+  const w = await start(t, {rates: 'current'});
+  const post = (path, body) => w.request('/rate-books/1/' + path, {method:'POST', body});
+  const sheet = {customer:'合成客户', markup_percent:'10', valid_until:new Date().toLocaleDateString('sv-SE')};
+  const card = 'EXP-德国';
+  const shipment = {destination_country:'德国', category:'普货', weight_kg:'12', volume_m3:'0.06'};
+  const review = action => post('reviews', {action, cards:[card], note:'合成测试'});
+  await w.login('核对员甲', 'synthetic-key-1');
+  const session = w.cookie();
+  assert.equal((await review('confirm')).status, 200);
+  const quote = await (await post('quote', {card, shipment})).json();
+  const trialId = quote.trial.id;
+  const read = {trialId, inspect:true};
+  const source = await (await post('quote-sheet', read)).json();
+  assert.deepEqual(source.shipment, shipment);
+  assert.equal(source.review_id, quote.review_id);
+  assert.equal((await post('quote-sheet', {card, shipment, sheet})).status, 409);
+  assert.equal((await post('quote-sheet', {trialId, shipment:{weight_kg:'1'}, sheet})).status, 400);
+  const preview = await (await post('quote-sheet', {trialId, sheet})).json();
+  assert.equal(preview.internal.cost_totals.CNY, '901.88');
+  assert.equal(preview.sheet.prepared_by, '核对员甲');
+  const excel = {trialId, export:preview.sheet.number};
+  const print = {...excel, validate_only:true};
+  assert.equal((await post('quote-sheet', {...excel, approved:true})).status, 409);
+  assert.equal((await post('quote-sheet', print)).status, 409);
+  assert.equal((await post('quote-sheet', {...print,decision:'approve'})).status, 400);
+  const approve = {...excel,decision:'approve',by:'模型声称的确认人'};
+  const receipt = await (await post('quote-sheet', approve)).json();
+  assert.equal(receipt.by, '核对员甲');
+  assert.deepEqual(await (await post('quote-sheet', approve)).json(), receipt);
+  assert.deepEqual((await (await post('quote-sheet', print)).json()).sheet, preview.sheet);
+  assert.match((await post('quote-sheet', excel)).headers.get('content-type'), /spreadsheetml/);
+  const changed = await (await post('quote-sheet', {trialId, sheet:{...sheet, markup_percent:'12'}})).json();
+  const next = {trialId, export:changed.sheet.number};
+  assert.notEqual(next.export, excel.export);
+  assert.equal((await post('quote-sheet', next)).status, 409);
+  assert.equal((await post('quote-sheet', {...next,decision:'reject'})).status, 200);
+  assert.equal((await post('quote-sheet', {...next,decision:'approve'})).status, 409);
+  assert.equal((await post('quote-sheet', {...next,validate_only:true})).status, 409);
+  const other = await (await post('quote', {card, shipment})).json();
+  assert.equal((await post('quote-sheet', {...print, trialId:other.trial.id})).status, 409);
+  await w.login('核对员甲', 'synthetic-key-1');
+  for (const request of [read, {trialId, sheet}, approve, print, excel]) {
+    assert.equal((await post('quote-sheet', request)).status, 409, 'a new session cannot reuse a previous trial');
+  }
+  w.setCookie(session);
+  assert.equal((await review('return')).status, 200);
+  assert.equal((await review('confirm')).status, 200);
+  for (const request of [{trialId, sheet}, print, excel]) {
+    assert.equal((await post('quote-sheet', request)).status, 409, 'reconfirmation invalidates both source and preview');
+  }
+});
+
+test('a customer trial stays private across account changes, permission withdrawal and logout', async t => {
+  const users = {'管理员甲': 'synthetic-key-1', '报价员乙': 'synthetic-key-2'};
+  const w = await start(t, {users, roles: {'报价员乙':'operator'}, rates:'current'});
+  const post = (path, body) => w.request('/rate-books/1/' + path, {method:'POST', body});
+  const card = 'EXP-德国';
+  const shipment = {destination_country:'德国', category:'普货', weight_kg:'12', volume_m3:'0.06'};
+  const sheet = {customer:'合成客户', valid_until:new Date().toLocaleDateString('sv-SE')};
+  await w.login('报价员乙', users['报价员乙']);
+  const operator = w.cookie();
+  assert.equal((await post('reviews', {action:'confirm', cards:[card]})).status, 200);
+  const trialId = (await (await post('quote', {card, shipment})).json()).trial.id;
+  const preview = await (await post('quote-sheet', {trialId, sheet})).json();
+  const excel = {trialId, export:preview.sheet.number};
+  const approve = {...excel, decision:'approve'};
+  const assertDenied = async status => {
+    for (const body of [{trialId, inspect:true}, {trialId, sheet}, approve, {...excel, validate_only:true}, excel]) {
+      const response = await post('quote-sheet', body);
+      assert.equal(response.status, status);
+      assert.deepEqual(Object.keys(await response.json()), ['error']);
+    }
+  };
+  w.setCookie('');
+  await w.login('管理员甲', users['管理员甲']);
+  const admin = w.cookie();
+  await assertDenied(409);
+  w.setCookie(operator);
+  assert.equal((await post('quote-sheet', approve)).status, 200);
+  assert.equal((await post('quote-sheet', excel)).status, 200);
+  w.setCookie(admin);
+  await assertDenied(409);
+  w.setCookie(operator);
+  setPerms(w.operatorsFile, '管理员甲', '报价员乙', ['watch']);
+  await assertDenied(403);
+  setPerms(w.operatorsFile, '管理员甲', '报价员乙', ['quotes']);
+  assert.equal((await w.request('/logout', {method:'POST', body:{}})).status, 200);
+  await assertDenied(401);
+  await w.login('报价员乙', users['报价员乙']);
+  await assertDenied(409);
+});
 
 test('operator file keeps only a salted scrypt hash, readable by the owner only', t => {
   const dir = mkdtempSync(join(tmpdir(), 'fp-ops-'));
@@ -301,17 +400,54 @@ test('an older or out-of-order save cannot overwrite a newer archive', t => {
   assert.equal(JSON.parse(readArchive(dir).text).cases[0].name, 'B3');
 });
 
+test('archive rotation only expires program snapshots and preserves manual backups', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeArchive(dir, record('初始版本'), 0);
+  const history = join(dir, 'history');
+  const manual = join(history, '000-人工备份.json');
+  writeFileSync(manual, record('转存副本'));
+  mkdirSync(join(history, '000-旧记录.json'));
+  for (let i = 1; i <= KEEP; i++) writeArchive(dir, record('案例' + i), i);
+  assert.equal(readFileSync(manual, 'utf8'), record('转存副本'));
+  assert.equal(existsSync(join(history, '00000001.json')), true);
+  // A manually replaced file with the same numeric name no longer belongs to the rotation.
+  const replaced = join(history, '00000001.json');
+  writeFileSync(replaced, record('单独留存'));
+  writeArchive(dir, record('后一版'), KEEP + 1);
+  writeArchive(dir, record('新一版'), KEEP + 2);
+  assert.equal(readFileSync(replaced, 'utf8'), record('单独留存'));
+  assert.equal(existsSync(join(history, '00000002.json')), false);
+});
+
+test('a colliding manual file is not overwritten when creating history', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeArchive(dir, record('上一版'), 0);
+  const collision = join(dir, 'history', '00000001.json');
+  writeFileSync(collision, record('人工留存'));
+  assert.throws(() => writeArchive(dir, record('下一版'), 1), /仍是上一版/);
+  assert.equal(readFileSync(collision, 'utf8'), record('人工留存'));
+  assert.equal(readArchive(dir).text, record('上一版'));
+  // A previous attempt may have finished the history copy but failed before the atomic rename.
+  writeFileSync(collision, readFileSync(join(dir, 'latest.json')));
+  assert.equal(writeArchive(dir, record('下一版'), 1).version, 2);
+});
+
 test('a failed write leaves the previous archive readable', t => {
   const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   writeArchive(dir, record('上一版'), 0);
   // 临时文件的位置被一个目录占住，写盘必然失败
-  mkdirSync(join(dir, 'latest.json.' + process.pid + '.tmp'));
-  writeFileSync(join(dir, 'latest.json.' + process.pid + '.tmp', 'x'), '');
+  const blocked = join(dir, 'latest.json.' + process.pid + '.tmp');
+  mkdirSync(blocked);
+  writeFileSync(join(blocked, 'x'), '手工备份');
   assert.throws(() => writeArchive(dir, record('写不进去'), 1), /仍是上一版/);
   const saved = readArchive(dir);
   assert.equal(saved.version, 1);
   assert.equal(JSON.parse(saved.text).cases[0].name, '上一版');
+  assert.equal(readFileSync(join(blocked, 'x'), 'utf8'), '手工备份');
+  rmSync(blocked, {recursive: true});
   assert.equal(writeArchive(dir, record('下一版'), 1).version, 2, 'the next save works again');
 });
 

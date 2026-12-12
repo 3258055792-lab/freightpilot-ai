@@ -65,8 +65,23 @@ test('an inquiry finds a confirmed card, waits for the operator, then prices it 
   assert.deepEqual(result.quote.result.totals, direct.body.totals);
   const receipt = rateQuoteReceipt(result.quote);
   assert.equal(receipt.ok, true);
+  assert.match(receipt.text,/依据 横向重量档!D4/);
   assert.match(receipt.text, /^运价卡：AIR 美国 带电（运价簿 1 · synthetic-quotes\.xlsx）\n线路：美国 · 空运/);
   assert.match(receipt.text, new RegExp('合计：' + Object.entries(direct.body.totals).map(([c, a]) => a + ' ' + c).join('，')));
+});
+
+test('a missing base rate never leaves a zero or surcharge-only total in a model receipt',()=>{
+  const card={name:'合成',country:'美国',mode_label:'空运'};
+  for(const lines of [[],[{kind:'fee',name:'其他费用',amount:'20.00',currency:'CNY',source:{page:2}}]]){
+    const result={status:'ok',lines,totals:lines.length?{CNY:'20.00'}:{},pending_lines:[
+      {name:'运费',kind:'freight',note:'单询',source:{sheet:'合成表',range:'E4:F4'}}]};
+    const receipt=rateQuoteReceipt({card,result});
+    assert.equal(receipt.ok,false);
+    assert.match(receipt.text,/基础运费尚未核定/);
+    assert.match(receipt.text,/合成表!E4:F4/);
+    if(lines.length)assert.match(receipt.text,/第 2 页/);
+    assert.doesNotMatch(receipt.text,/合计：/);
+  }
 });
 
 test('a rejected review prices nothing', async t => {
@@ -91,6 +106,80 @@ test('pending cards and other categories cannot be priced, even if the model nam
   }
 });
 
+test('explicit route conflicts stop before approval even when the wrong card and arguments agree', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const wrongCategory = {...quoteArgs, card: 'AIR-美国-普货', category: '普货'};
+  const approval = approve('allowed-once');
+  for (const [prompt, args, expected] of [
+    [inquiry, wrongCategory, '货类'],
+    ['美国空运带电货，0.3CBM，50kg，3箱', wrongCategory, '货类'],
+    [inquiry.replace('美国', '德国'), quoteArgs, '目的国'],
+    [inquiry.replace('目的国：美国', '从美国空运到德国'), quoteArgs, '目的国'],
+    [inquiry.replace('目的国：美国', '这票从美国发德国'), quoteArgs, '目的国'],
+    [inquiry.replace('目的国：美国', '目的国美国，目的国已改为巴西'), quoteArgs, '目的国'],
+    [inquiry.replace('目的国：美国', '经美国中转，最终发往巴西'), quoteArgs, '目的国'],
+    [inquiry.replace('空运', '海运'), quoteArgs, '运输方式'],
+    [inquiry.replace('空运', '空运，改为海运'), quoteArgs, '运输方式'],
+    ['从中国走海运到美国，带电，0.3CBM，50kg，3箱', quoteArgs, '运输方式'],
+    ['Country of destination: Germany; Transport mode: air; 带电，0.3CBM，50kg，3箱', quoteArgs, '目的国'],
+    ['País de destino: Estados Unidos; Modal: marítimo; 带电，0.3CBM，50kg，3箱', quoteArgs, '运输方式'],
+  ]) {
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: model(call('rate_quote', args, 'a')).fetchImpl});
+    assert.equal(result.status, 'not_calculated', prompt);
+    assert.match(result.reason, new RegExp(expected + '与客户原文不一致'));
+    assert.equal(result.quote, undefined);
+    assert.equal(approval.calls.length, 0);
+  }
+});
+
+test('origin, transit, old and negated statements do not overrule a current request; uncertainty goes to the operator', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const [route, warning] of [
+    ['从德国空运到美国，带电', false],
+    ['发件国：德国，经英国中转，目的国：美国，空运，带电', false],
+    ['上一票海运到德国，不是普货，不走海运，本票从中国空运到美国，带电', false],
+    ['以前发往德国，不需要送到德国，改发美国，空运，带电', false],
+    ['先发货到德国，中转后发美国，空运，带电', false],
+    ['始发德国，空运，带电', true],
+    ['发往德国，目的国已经改为美国，空运，带电', false],
+    ['País de origem: Brasil; País de destino: Estados Unidos; Modal: aéreo; 带电', false],
+    ['From Germany via Brazil to USA; Mode of transport: air freight; 带电', false],
+    ['发件地：德国，经巴西中转，海运或空运，货类待核实', true],
+    ['目的国：美国，空运，海运，带电', true],
+    ['发往美国，海运，改为空运，带电', false],
+    ['发往美国纽约，空运，带电', true],
+  ]) {
+    const approval = approve('allowed-once');
+    const result = await runRateInquiry({date: day, rateDb, prompt: route + '，0.3CBM，50kg，3箱', approval, baseUrl,
+      fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+    assert.equal(result.status, 'quoted', route);
+    assert.equal(approval.calls.length, 1);
+    assert.equal(approval.calls[0].reason.includes('请人工核对'), warning, route);
+    assert.deepEqual(result.quote.result.totals, {CNY: '1850.00'});
+  }
+});
+
+test('returning and reconfirming the card during operator review invalidates the original approval', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = {async request() {
+    for (const action of ['return', 'confirm']) {
+      const review = await rateStore({op: 'review', book: 1, action, cards: [quoteArgs.card], by: '合成核对人', note: '重新核对'}, rateDb);
+      assert.equal(review.http_status, 200);
+    }
+    return 'allowed-once';
+  }};
+  const run = approval => runRateInquiry({date: day, rateDb, prompt: inquiry, approval, baseUrl,
+    fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+  const stale = await run(approval);
+  assert.match(stale.reason, /确认记录已变化/);
+  assert.equal(stale.quote, undefined);
+  const fresh = await run(approve('allowed-once'));
+  assert.deepEqual(fresh.quote.result.totals, {CNY: '1850.00'});
+});
+
 test('quantities must match the inquiry and an empty store stops before the model', async t => {
   const {rateDb, ready} = store(t);
   await ready;
@@ -111,8 +200,196 @@ test('a reply without a tool call becomes a follow-up, never a price', async t =
   await ready;
   let result = await runRateInquiry({date: day, prompt: '美国空运', rateDb, baseUrl, fetchImpl: model({role: 'assistant', content: '请补充货类和整票总毛重。'}).fetchImpl});
   assert.deepEqual([result.status, result.reason], ['not_calculated', '本次未试算。请补充货类和整票总毛重。']);
+  assert.match(result.question,/具体是什么货物.*整票总毛重/);
   result = await runRateInquiry({date: day, prompt: '美国空运', rateDb, baseUrl, fetchImpl: model({role: 'assistant', content: '大约 300 美元。'}).fetchImpl});
   assert.doesNotMatch(result.reason, /300/);
+});
+
+test('a model reply alone cannot announce a price or a completed action', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const content of ['运费为 USD 300。', '约 ¥1,850.00。', '已下单，运费一千八百元。', '已经发给客户了。',
+    '目的国美国，货类带电，件数3箱，运输方式空运，请补充总毛重和邮编。']) {
+    const result = await runRateInquiry({date: day, prompt: '美国空运，蓝牙耳机，带电，3箱，请报价', rateDb,
+      baseUrl, fetchImpl: model({role: 'assistant', content}).fetchImpl});
+    assert.equal(result.status, 'not_calculated');
+    assert.match(result.reason, /整票总毛重/);
+    assert.doesNotMatch(result.reason, /300|1,850|下单|一千|发给客户|目的国|货类|箱数|件数|运输方式/);
+    assert.equal(result.question,'您好，想跟您确认一下，含包装在内，整票总毛重是多少公斤？谢谢！');
+  }
+});
+
+test('an unsupported route with complete quantities does not produce a customer question or repeat the model reply', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const result=await runRateInquiry({date:day,prompt:'美国空运，带电，整票总毛重50kg，总体积0.3CBM，3箱收件邮编10001',rateDb,
+    baseUrl,fetchImpl:model({role:'assistant',content:'货类、件数、总体积、目的地、邮编、运输方式，已报价 USD 500'}).fetchImpl});
+  assert.equal(result.status,'not_calculated');
+  assert.equal(result.question,undefined);
+  assert.match(result.reason,/操作员核对/);
+  assert.doesNotMatch(result.reason,/USD/);
+});
+
+test('a known destination or service outside the confirmed routes needs an operator, not another customer question', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const route of ['想从中国走海运到巴西', '目的国：巴西，运输方式：空运', '发往美国，海运',
+    'Destination country: Brazil; transport mode: sea', 'País de destino: Brasil; modal: marítimo']) {
+    const result = await runRateInquiry({date: day, rateDb, baseUrl,
+      prompt: '你好，我们有一批塑料收纳盒，' + route + '。货物共 30 箱，整票总体积 3 立方米，总毛重 400 公斤。',
+      fetchImpl: model({role: 'assistant', content: '请补充目的国、货类和运输方式、邮编。报价 USD 300。'}).fetchImpl});
+    assert.equal(result.status, 'not_calculated', route);
+    assert.equal(result.question, undefined, route);
+    assert.match(result.reason, /未匹配到已确认的运价卡.*人工询价/, route);
+    assert.doesNotMatch(result.reason, /USD|300|无法承运/);
+  }
+});
+
+test('an unsupported previous route does not hide missing details for the current shipment', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const text of ['上一票海运到巴西', '发件国：巴西', '不要发到巴西', '经巴西中转']) {
+    const result = await runRateInquiry({date: day, rateDb, baseUrl, prompt: text + '。这次美国空运，带电，3箱。',
+      fetchImpl: model({role: 'assistant', content: '请补充目的国、运输方式和毛重。'}).fetchImpl});
+    assert.match(result.question, /总毛重/, text);
+    assert.doesNotMatch(result.question, /哪个国家|运输方式/, text);
+  }
+});
+
+test('a supported destination alias keeps the weight question without re-asking the route', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const route of ['Destination country: United States; transport mode: air', '目的国：美国', 'País de destino: Estados Unidos; modal: aéreo']) {
+    const result = await runRateInquiry({date: day, rateDb, baseUrl, prompt: route + '，带电，3箱。',
+      fetchImpl: model({role: 'assistant', content: '请补充目的国、货类和毛重。'}).fetchImpl});
+    assert.match(result.question, /总毛重/, route);
+    assert.doesNotMatch(result.question, /哪个国家|具体是什么货物/, route);
+  }
+});
+
+test('manual routing still asks for missing quantities, and a city suffix never confirms the country', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const [route,expected] of [['海运到巴西', /未匹配/], ['海运到巴西圣保罗', /线路待核实/],
+    ['发往美国，海运，改为空运', /请补充整票总毛重/]]) {
+    const result = await runRateInquiry({date: day, rateDb, baseUrl, prompt: route + '，普货，30箱。',
+      fetchImpl: model({role: 'assistant', content: '请补充目的地、运输方式、总毛重和邮编。'}).fetchImpl});
+    assert.match(result.reason, expected, route);
+    assert.equal(result.question, '您好，想跟您确认一下，含包装在内，整票总毛重是多少公斤？谢谢！', route);
+  }
+});
+
+test('only routes requiring a delivery zone ask the customer for a postcode',async t=>{
+  const {rateDb,ready}=store(t,['TRUCK']);
+  await ready;
+  const prompt='美国卡派，普货，总毛重10kg，3箱';
+  const result=await runRateInquiry({date:day,prompt,rateDb,baseUrl,
+    fetchImpl:model({role:'assistant',content:'请补充邮编和重量'}).fetchImpl});
+  assert.match(result.question,/邮编/);
+  assert.doesNotMatch(result.question,/毛重/);
+});
+
+test('invalid shipment counts get a targeted question without asking the model to coerce them', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const stub = model();
+  const approval = approve('allowed-once');
+  for (const token of ['1.5箱', '1/2箱', '0箱', '3至5箱', '1.5 CTNS', '2箱、4箱']) {
+    const result = await runRateInquiry({date: day, prompt: inquiry.replace('3箱', token), rateDb, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', token);
+    assert.match(result.reason, /整票件数须为明确的正整数/);
+    assert.match(result.question, /一共多少件/);
+    assert.doesNotMatch(result.question, /公斤|体积/);
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+});
+
+test('ambiguous totals get a single local follow-up, while a distinct gross total remains usable', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const stub = model();
+  const approval = approve('allowed-once');
+  for (const weight of ['31kg，整票总毛重另写为45kg', '25-30kg', '约50kg', '0kg', '净重50kg']) {
+    const result = await runRateInquiry({date: day, prompt: inquiry.replace('50kg', weight), rateDb, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', weight);
+    assert.match(result.reason, /无法确定唯一的整票总毛重/);
+    assert.match(result.question, /整票总毛重/);
+    assert.doesNotMatch(result.question, /立方米|多少件|运价|kg/);
+  }
+  const mixed = await runRateInquiry({date: day, prompt: '空运，约20kg，0.2方或0.4方，1.5箱', rateDb, approval, baseUrl, fetchImpl: stub.fetchImpl});
+  assert.match(mixed.question, /总毛重.*总体积.*多少件/);
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+  const good = await runRateInquiry({date: day, prompt: inquiry.replace('50kg','净重40kg，整票总毛重50kg'), rateDb, approval, baseUrl,
+    fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+  assert.equal(good.status, 'quoted', good.reason);
+  assert.deepEqual(good.quote.result.totals, {CNY: '1850.00'});
+});
+
+test('customer totals omitted by the model are visible at approval and determine chargeable weight', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = approve('allowed-once');
+  const submit = prompt => runRateInquiry({date: day, prompt, rateDb, approval, baseUrl,
+    fetchImpl: model(call('rate_quote', {...quoteArgs, pieces: undefined, volume_m3: ''}, 'a')).fetchImpl});
+  const result = await submit(inquiry.replace('0.3CBM', '整票总体积0.48CBM'));
+  assert.equal(result.status, 'quoted', result.reason);
+  assert.match(approval.calls[0].reason, /总体积：0.48 m³/);
+  assert.match(approval.calls[0].reason, /件数：3/);
+  assert.deepEqual(result.quote.result.totals, {CNY: '2960.00'});
+  for (const q of ['单件体积0.48方', '0.48方，0.3方']) {
+    const blocked = await submit(inquiry.replace('0.3CBM，50kg，3箱', q + '，总毛重50kg，共3箱'));
+    assert.equal(blocked.status, 'not_calculated');
+    assert.match(blocked.reason, /整票总体积/);
+  }
+  assert.equal(approval.calls.length, 1);
+});
+
+test('a wrong zone, changed quantities or missing gross weight stop before operator review', async t => {
+  const {rateDb, ready} = store(t, ['TRUCK']);
+  await ready;
+  const args = {book: 1, card: 'TRUCK', destination_country: '美国', category: '普货', weight_kg: '10', pieces: 3, postcode: '10001'};
+  const prompt = '美国卡派，普货，总毛重10kg，3箱，收件邮编10001';
+  const approval = approve('allowed-once');
+  for (const [text, change, expected] of [
+    [prompt, {postcode: '90001'}, /邮编/],
+    [prompt.replace('收件邮编10001', '单号10001，收件邮编待定'), {}, /邮编/],
+    [prompt.replace('收件邮编10001', '发件人邮编10001，收件邮编待定'), {}, /邮编/],
+    [prompt + '，邮编90001', {}, /邮编/],
+    [prompt, {pieces: 30}, /件数/],
+    [prompt.replace('3箱', '3.5箱'), {}, /件数/],
+    [prompt.replace('3箱', '每箱3件'), {}, /件数/],
+    [prompt.replace('3箱，', ''), {}, /件数/],
+    [prompt, {weight_kg: undefined}, /总毛重/],
+    [prompt, {weight_kg: '10.0000000000000001'}, /总毛重/],
+    [prompt + '，总体积0.3方', {volume_m3: '0.30000000000000001'}, /总体积/],
+  ]) {
+    const result = await runRateInquiry({date: day, prompt: text, rateDb, approval, baseUrl,
+      fetchImpl: model(call('rate_quote', {...args, ...change}, 'a')).fetchImpl});
+    assert.equal(result.status, 'not_calculated', text);
+    assert.match(result.reason, expected);
+    assert.equal(result.quote, undefined);
+    assert.equal(approval.calls.length, 0);
+  }
+});
+
+test('equivalent decimals, shipping units and formatted postcodes keep the correct zone and tier', async t => {
+  const {rateDb, ready} = store(t, ['TRUCK', 'BR']);
+  await ready;
+  for (const [prompt, card, country, postcode, weight, totals] of [
+    ['美国卡派，普货，10.00kg，3件，收件邮编10001', 'TRUCK', '美国', '10001', '10', {USD:'18.00'}],
+    ['美国卡派，普货，10kg，3 CTNS，sender ZIP 90001，ZIP code is 10001', 'TRUCK', '美国', '10001', '10.0', {USD:'18.00'}],
+    ['巴西快递，普货，3 caixas，peso bruto total 2 kg，CEP 01310-100', 'BR', '巴西', '01310100', '2', {BRL:'24.80'}],
+  ]) {
+    const args = {book: 1, card, destination_country: country, category: '普货', weight_kg: weight, pieces: 3, postcode};
+    const approval = approve('allowed-once');
+    const result = await runRateInquiry({date: day, prompt, rateDb, approval, baseUrl,
+      fetchImpl: model(call('rate_quote', args, 'a')).fetchImpl});
+    assert.equal(result.status, 'quoted', result.reason);
+    assert.equal(approval.calls.length, 1);
+    assert.deepEqual(result.quote.result.totals, totals);
+  }
 });
 
 test('a card whose tiers do not cover the shipment reports why instead of a total', async t => {

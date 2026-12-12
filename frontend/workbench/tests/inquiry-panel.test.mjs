@@ -20,7 +20,7 @@ function node(){
 }
 
 function workbench(saved=new Map()){
-  const dialogs=[],requests=[],responses=[],timers=new Map();
+  const dialogs=[],requests=[],responses=[],timers=new Map(),events={};
   let nextTimer=0;
   const listeners=[];
   const document={
@@ -28,8 +28,10 @@ function workbench(saved=new Map()){
     addEventListener(type,callback){if(type==='click')listeners.push(callback);},
     body:{append(element){dialogs.push(element);}},
   };
+  const location={};
   vm.runInNewContext(source,{
-    document,
+    document,location,
+    addEventListener(type,callback){events[type]=callback;},
     sessionStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     async fetch(path,options){
       requests.push({path,method:options?.method??'GET',body:options?.body?JSON.parse(options.body):undefined});
@@ -50,8 +52,29 @@ function workbench(saved=new Map()){
   async function open(){
     for(const listener of listeners)await listener({target:{closest:selector=>selector==='#local-inquiry'}});
   }
-  return {el,button,requests,responses,poll,timers,open};
+  return {el,button,requests,responses,poll,timers,open,location,events};
 }
+
+test('only a completed priced inquiry passes its opaque trial to the customer sheet in this tab',async()=>{
+  const storage=new Map(),w=workbench(storage);
+  const trial={book:2,id:'synthetic-trial'};
+  w.el('textarea').value='合成询价';
+  w.responses.push(()=>response(202,pending),()=>response(200,{...done,trial}));
+  await w.button('send').onclick();
+  assert.equal(w.button('sheet').hidden,true);
+  await w.button('yes').onclick();
+  assert.equal(w.button('sheet').hidden,false);
+  w.button('sheet').onclick();
+  assert.equal(w.location.href,'quote-sheet.html');
+  assert.deepEqual(JSON.parse(storage.get('freightpilot.quoteTrial')),trial);
+  w.el('textarea').value='改过的合成询价';
+  w.el('textarea').oninput();
+  assert.equal(w.button('sheet').hidden,true);
+  assert.match(w.el('pre').textContent,/重新试算/);
+  w.responses.push(()=>response(200,{...done,status:'not_calculated',trial}));
+  await w.button('send').onclick();
+  assert.equal(w.button('sheet').hidden,true);
+});
 
 test('a missing inquiry after server restart unlocks the original text and allows a new request',async()=>{
   const w=workbench();
@@ -201,4 +224,90 @@ test('one card or a rejection sends no card key',async()=>{
 test('elements toggled with the hidden attribute carry no inline display that would override it',()=>{
   assert.doesNotMatch(source,/\shidden\s[^>]*style="[^"]*display/);
   assert.doesNotMatch(source,/style="[^"]*display[^"]*"[^>]*\shidden[\s>]/);
+});
+
+test('follow-up appends only the reply and requires a fresh explicit request and approval',async()=>{
+  const storage=new Map(),w=workbench(storage);
+  const field=w.el('textarea'),reply=w.button('reply'),question='整票总毛重是多少公斤？';
+  field.value='美国空运，带电，3箱';
+  w.responses.push(()=>response(202,{id:'one',status:'not_calculated',detail:'请补充总毛重',question}));
+  await w.button('send').onclick();
+  assert.equal(w.button('followup').hidden,false);
+  assert.equal(w.button('question').textContent,question);
+  await w.button('copy').onclick();
+  assert.match(w.button('feedback').textContent,/手动复制/);
+  reply.value='  整票总重50kg。  ';
+  reply.oninput();
+  await w.button('send').onclick();
+  assert.match(w.button('feedback').textContent,/尚未追加/);
+  w.button('append').onclick();
+  assert.equal(field.value,'美国空运，带电，3箱\n客户补充回复：整票总重50kg。');
+  assert.equal(reply.value,'');
+  assert.equal(w.button('followup').hidden,true);
+  assert.equal(w.requests.length,1);
+  assert.equal(storage.size,0);
+  w.responses.push(()=>response(202,pending));
+  await w.button('send').onclick();
+  assert.equal(w.requests[1].body.prompt,field.value);
+  assert.equal(w.button('yes').hidden,false);
+  assert.equal(w.button('sheet').hidden,true);
+});
+
+test('too long or edited replies never truncate the original or keep a stale question',async()=>{
+  const w=workbench(),field=w.el('textarea'),reply=w.button('reply');
+  field.value='合'.repeat(7998);
+  w.responses.push(()=>response(202,{id:'one',status:'not_calculated',detail:'请补充',question:'请问总重？'}));
+  await w.button('send').onclick();
+  reply.value='50kg';
+  w.button('append').onclick();
+  assert.equal(field.value.length,7998);
+  assert.equal(reply.value,'50kg');
+  assert.match(w.button('feedback').textContent,/8000/);
+  field.value='美国空运';field.oninput();
+  assert.equal(w.button('copy').hidden,true);
+  assert.equal(w.button('question').textContent,'');
+  w.button('append').onclick();
+  assert.equal(field.value,'美国空运\n客户补充回复：50kg');
+});
+
+test('external transfer requires a separate per-request action and editing or cancelling clears it',async()=>{
+  const w=workbench();
+  await w.open();
+  const warning=()=>response(428,{consentId:'one',model:'model A',baseUrl:'https://example.invalid/v1',error:'尚未发送'});
+  w.responses.push(warning,warning,warning,()=>response(202,pending));
+  const field=w.el('textarea');
+  field.value='合成 10kg';
+  await w.button('send').onclick();
+  assert.match(w.button('target').textContent,/example.invalid.*model A/);
+  assert.equal(w.button('external').hidden,false);
+  assert.equal(w.requests.length,1);
+  w.button('cancel').onclick();
+  await w.button('consent').onclick();
+  assert.equal(w.requests.length,1);
+  await w.button('send').onclick();
+  field.value='合成 50kg';field.oninput();
+  assert.equal(w.button('external').hidden,true);
+  await w.button('consent').onclick();
+  assert.equal(w.requests.length,2);
+  await w.button('send').onclick();
+  await w.button('consent').onclick();
+  assert.equal(w.requests[3].body.consentId,'one');
+  assert.equal(w.requests[3].body.prompt,'合成 50kg');
+  assert.equal(w.button('yes').hidden,false);
+  assert.equal(w.button('sheet').hidden,true);
+});
+test('late replies after logout or quotes permission removal cannot show prior results',async()=>{
+  for(const event of ['freightpilot:session-ended','freightpilot:quotes-revoked']){
+    const w=workbench();
+    let finish;
+    w.el('textarea').value='合成原文';
+    w.responses.push(()=>new Promise(resolve=>{finish=resolve;}));
+    const request=w.button('send').onclick();
+    w.events[event]();
+    finish(response(202,{...done,trial:{id:'old'}}));
+    await request;
+    assert.equal(w.el('textarea').value,'');
+    assert.equal(w.el('pre').textContent,'');
+    assert.equal(w.button('sheet').hidden,true);
+  }
 });

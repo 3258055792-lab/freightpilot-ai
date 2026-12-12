@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {navHTML,NEEDS} from '../dist/nav.js';
 import {PERMS} from '../../../prototype/agent/operators.mjs';
 
@@ -50,4 +51,65 @@ test('greyed-out entries cover every permission item and point at real controls'
     for (const [,action] of sel.matchAll(/data-action="([^"]+)"/g)) assert.match(pages,new RegExp("btn\\('[^']+','"+action+"'"),action);
     for (const [,need] of sel.matchAll(/data-need="([^"]+)"/g)) assert.match(pages,new RegExp("dataset.need = '"+need+"'"),need);
   }
+});
+
+function tab(channels, local, user='合成甲') {
+  const logout={}, toast={style:{}}, redirects=[], events=[];
+  const window=new EventTarget(), document=new EventTarget();
+  const session=new Map([['freightpilot.quoteTrial','sample'],['keep','unrelated']]);
+  const state={user,perms:['quotes','watch','rates'],logoutOK:false};
+  for(const event of ['freightpilot:session-ended','freightpilot:quotes-revoked']){
+    window.addEventListener(event,()=>events.push(event));
+  }
+  document.querySelector=sel=>sel==='meta[name="workbench-user"]'?{content:user}:null;
+  document.querySelectorAll=sel=>sel==='[data-logout]'?[logout]:[];
+  document.getElementById=id=>id==='toast'?toast:{};
+  document.documentElement={dataset:{}};
+  const context={
+    window,document,Event,location:{replace:path=>redirects.push(path)},
+    setInterval(){},setTimeout(){},clearTimeout(){},
+    localStorage:{removeItem:k=>local.delete(k)},sessionStorage:{removeItem:k=>session.delete(k)},
+    BroadcastChannel:class {
+      constructor(){channels.push(this);}
+      postMessage(data){for(const target of channels)if(target!==this)target.onmessage({data});}
+    },
+    fetch:async path=>path==='/logout'?{ok:state.logoutOK,json:async()=>({ok:state.logoutOK})}
+      :{ok:true,json:async()=>path==='/me'?state:{alerts:0}},
+  };
+  const source=readFileSync(new URL('../dist/nav.js',import.meta.url),'utf8').replace(/^export /gm,'');
+  runInNewContext(source+'\nbindNav();',context);
+  return {logout,toast,redirects,events,state,session,readMe:context.readMe};
+}
+
+test('only a confirmed logout clears the trial and closes each signed-in tab once',async()=>{
+  const channels=[], local=new Map(['quoteCompany','quoteContact','quoteMarkup','cases'].map(k=>['freightpilot.'+k,'old']));
+  const a=tab(channels,local), b=tab(channels,local);
+  assert.deepEqual([...local.keys()],['freightpilot.cases']);
+  await a.logout.onclick();
+  assert.equal(a.logout.disabled,false);
+  assert.match(a.toast.textContent,/未能确认退出/);
+  for(const page of [a,b]){
+    assert.deepEqual(page.redirects,[]);
+    assert.equal(page.session.get('freightpilot.quoteTrial'),'sample');
+  }
+  a.state.logoutOK=true;
+  await a.logout.onclick();
+  for(const page of [a,b]){
+    assert.deepEqual(page.events,['freightpilot:session-ended']);
+    assert.deepEqual(page.redirects,['/login']);
+    assert.deepEqual([...page.session.keys()],['keep']);
+  }
+});
+
+test('a page with changed identity or revoked permissions discards quotes without signing out the new account',async()=>{
+  const channels=[],local=new Map(),a=tab(channels,local),b=tab(channels,local,'合成乙');
+  a.state.perms=['watch'];
+  await a.readMe();
+  assert.deepEqual(a.events,['freightpilot:quotes-revoked']);
+  assert.deepEqual(a.redirects,[]);
+  a.state.user='合成乙';
+  await a.readMe();
+  await a.readMe();
+  assert.deepEqual(a.redirects,['/login']);
+  assert.deepEqual(b.redirects,[]);
 });

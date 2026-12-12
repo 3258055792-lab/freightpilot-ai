@@ -91,6 +91,16 @@ def connect(path):
             priced_json TEXT NOT NULL,
             body_json TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS quote_sheet_decisions (
+            number TEXT NOT NULL PRIMARY KEY REFERENCES quote_sheets(number),
+            decision TEXT NOT NULL CHECK (decision IN ('approve', 'reject')),
+            by TEXT NOT NULL,
+            at TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS quote_sheet_decisions_no_update BEFORE UPDATE ON quote_sheet_decisions
+            BEGIN SELECT RAISE(ABORT, 'quote decisions are final'); END;
+        CREATE TRIGGER IF NOT EXISTS quote_sheet_decisions_no_delete BEFORE DELETE ON quote_sheet_decisions
+            BEGIN SELECT RAISE(ABORT, 'quote decisions are final'); END;
         CREATE TRIGGER IF NOT EXISTS events_append_only_update BEFORE UPDATE ON events
             BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
         CREATE TRIGGER IF NOT EXISTS events_append_only_delete BEFORE DELETE ON events
@@ -133,7 +143,15 @@ def load_book(connection, number):
 
 
 def states(connection, number):
-    return {r['card_id']: r for r in connection.execute('SELECT * FROM cards WHERE book = ? ORDER BY position', (number,))}
+    # Events are append-only. A new confirmation gets a unique id even in the same second.
+    rows = connection.execute('''
+        SELECT c.*, e.review_id FROM cards c
+        LEFT JOIN (SELECT card_id, MAX(id) AS review_id FROM events
+                   WHERE book = ? AND action = 'confirm' GROUP BY card_id) e
+          ON c.card_id = e.card_id AND c.state = 'confirmed'
+        WHERE c.book = ? ORDER BY c.position
+    ''', (number, number))
+    return {r['card_id']: r for r in rows}
 
 
 def book_for_pricing(row, reviews):
@@ -166,7 +184,7 @@ def card_view(card, review):
             'destination': card.get('destination'), 'categories': card.get('categories'), 'mode': card.get('mode'),
             'transit': card.get('transit'), 'validity': card.get('validity'), 'charges': card['charges'],
             'charge_sets': card.get('charge_sets') or [],
-            'review': {k: review[k] for k in ('state', 'by', 'at', 'note')}}
+            'review': {k: review[k] for k in ('state', 'by', 'at', 'note', 'review_id')}}
 
 
 def show_book(connection, number):
@@ -193,9 +211,9 @@ def text(value, name, limit=200, required=True):
 
 def review(connection, number, payload):
     """Confirm a batch of cards, or return them with a reason. All named cards change together or none do."""
-    load_book(connection, number)
+    row = load_book(connection, number)
     action = payload.get('action')
-    if action not in {'confirm', 'return'}:
+    if not isinstance(action, str) or action not in {'confirm', 'return'}:
         raise StoreError(400, 'action 应为 confirm 或 return')
     by = text(payload.get('by'), '核对人', 64)
     note = text(payload.get('note'), '退回原因', 500) if action == 'return' else text(payload.get('note'), '备注', 500, False)
@@ -204,27 +222,34 @@ def review(connection, number, payload):
         raise StoreError(400, f'cards 应为 1–{MAX_BATCH} 个运价卡编号')
     if len(set(ids)) != len(ids):
         raise StoreError(400, '运价卡编号有重复')
-    reviews = states(connection, number)
-    missing = [i for i in ids if i not in reviews]
-    if missing:
-        raise StoreError(404, f'运价簿里没有这些卡：{"、".join(missing[:10])}')
-    state = 'confirmed' if action == 'confirm' else 'returned'
-    already = [i for i in ids if reviews[i]['state'] == state]
-    if already:
-        raise StoreError(409, f'这些卡已经是{"已确认" if state == "confirmed" else "已退回"}：{"、".join(already[:10])}')
-    at = now()
     with connection:
+        # Serialize the state check with the writes. Competing reviewers cannot both win.
+        connection.execute('BEGIN IMMEDIATE')
+        reviews = states(connection, number)
+        missing = [i for i in ids if i not in reviews]
+        if missing:
+            raise StoreError(404, f'运价簿里没有这些卡：{"、".join(missing[:10])}')
+        state = 'confirmed' if action == 'confirm' else 'returned'
+        already = [i for i in ids if reviews[i]['state'] == state]
+        if already:
+            raise StoreError(409, f'这些卡已经是{"已确认" if state == "confirmed" else "已退回"}：{"、".join(already[:10])}')
+        at = now()
         for card_id in ids:
             connection.execute('UPDATE cards SET state = ?, by = ?, at = ?, note = ? WHERE book = ? AND card_id = ?',
                                (state, by, at, note, number, card_id))
             connection.execute('INSERT INTO events (book, card_id, action, by, at, note) VALUES (?,?,?,?,?,?)',
                                (number, card_id, action, by, at, note))
-    if action == 'confirm':
-        row = load_book(connection, number)
-        problems = rate_model.validate(book_for_pricing(row, states(connection, number)))
-        if problems:  # cannot happen for a book that validated at import; kept as a guard
-            raise StoreError(500, '确认后的运价簿没有通过校验：' + '；'.join(problems[:5]))
+        if action == 'confirm':
+            problems = rate_model.validate(book_for_pricing(row, states(connection, number)))
+            if problems:
+                raise StoreError(500, '确认后的运价簿没有通过校验：' + '；'.join(problems[:5]))
     return {'changed': len(ids), 'state': state, 'by': by, 'at': at}
+
+
+def check_review_id(payload, current):
+    if current is None or ('review_id' in payload and
+                           (type(payload['review_id']) is not int or payload['review_id'] != current)):
+        raise StoreError(409, '这张卡的确认记录已变化，请刷新运价卡后重新试算')
 
 
 def quote(connection, number, payload):
@@ -238,13 +263,16 @@ def quote(connection, number, payload):
         raise StoreError(404, '运价簿里没有这张卡')
     if reviews[card_id]['state'] != 'confirmed':
         raise StoreError(409, '这张卡还没有确认，不能试算')
+    review_id = reviews[card_id]['review_id']
+    check_review_id(payload, review_id)
     day = payload.get('date') or dt.date.today().isoformat()
     try:
         dt.date.fromisoformat(day)
     except (TypeError, ValueError):
         raise StoreError(400, 'date 应为 YYYY-MM-DD')
     try:
-        return rate_model.calculate(book_for_pricing(row, reviews), card_id, shipment, day)
+        result = rate_model.calculate(book_for_pricing(row, reviews), card_id, shipment, day)
+        return {**result, 'review_id': review_id}
     except (ValueError, KeyError) as error:
         raise StoreError(400, f'货物信息有误：{error}')
 
@@ -255,49 +283,114 @@ def priced(result):
             'pending': [p['name'] for p in result.get('pending_lines') or []]}
 
 
-def export_quote_sheet(connection, number, payload):
-    """Excel from the sheet saved at preview, never from the form again (Pachat #1419)."""
-    sheet_number = payload.get('export')
-    if not isinstance(sheet_number, str):
-        raise StoreError(400, '报价单号无效')
-    row = connection.execute('SELECT * FROM quote_sheets WHERE number = ? AND book = ?', (sheet_number, number)).fetchone()
-    if not row:
-        raise StoreError(404, '没有这张报价单，请重新预览')
-    request = json.loads(row['request_json'])
-    try:
-        now_priced = priced(quote(connection, number, request))
-    except StoreError:
-        now_priced = None
-    if now_priced != json.loads(row['priced_json']):
-        raise StoreError(409, '预览之后运价有变化（例如运价卡被退回），这张报价单不能再导出，请重新预览')
+def require_current_sheet(sheet, today):
+    """Internal prices can be replayed on any day. A customer document must be current."""
+    if today < dt.date.fromisoformat(sheet['issued']):
+        raise StoreError(409, '尚未到报价日，请按今天的日期重新试算并预览')
+    if today > dt.date.fromisoformat(sheet['valid_until']):
+        raise StoreError(409, '报价单已过期，请重新试算并预览')
+
+
+def checked_preview(connection, row, request, payload, at):
+    """Approval, printing and Excel all validate the same stored preview."""
+    number = row['book']
     built = json.loads(row['body_json'])
-    built['xlsx'] = base64.b64encode(quote_sheet.to_xlsx(built['sheet'])).decode('ascii')
+    require_current_sheet(built['sheet'], dt.datetime.fromisoformat(at).date())
+    if 'review_id' not in request:
+        # Older previews lack an event id. If a return is in the same second we cannot establish order.
+        returned = connection.execute(
+            "SELECT at FROM events WHERE book = ? AND card_id = ? AND action = 'return' ORDER BY id DESC LIMIT 1",
+            (number, row['card_id'])).fetchone()
+        if returned and dt.datetime.fromisoformat(returned['at']) >= dt.datetime.fromisoformat(row['created_at']):
+            raise StoreError(409, '预览后运价卡已被退回，请用已确认的运价重新预览')
+    try:
+        result = quote(connection, number, request)
+    except StoreError:
+        raise StoreError(409, '预览后运价或货物信息失效，请重新试算并重新预览')
+    check_review_id(payload, result['review_id'])
+    if priced(result) != json.loads(row['priced_json']):
+        raise StoreError(409, '预览之后运价有变化，请重新预览')
+    quote_sheet.require_freight(result)
+    return built
+
+
+def export_quote_sheet(connection, number, payload):
+    """One final decision per preview. Never accept approval flags from an export request."""
+    sheet_number = payload.get('export')
+    if not isinstance(sheet_number, str) or not sheet_number.strip():
+        raise StoreError(400, '报价单号无效')
+    decide = 'decision' in payload
+    if decide:
+        action = payload['decision']
+        if action not in ('approve', 'reject') or payload.get('validate_only') is True:
+            raise StoreError(400, '请单独提交批准或拒绝决定')
+        by = text(payload.get('by'), '确认人', 64)
+    with connection:
+        # Check and record a decision under one lock. Exports need only a consistent read.
+        connection.execute('BEGIN IMMEDIATE' if decide else 'BEGIN')
+        row = connection.execute('SELECT * FROM quote_sheets WHERE number = ? AND book = ?', (sheet_number, number)).fetchone()
+        if not row:
+            raise StoreError(404, '没有这张报价单，请重新预览')
+        request = json.loads(row['request_json'])
+        at = now()
+        if request.get('require_decision'):
+            previous = connection.execute('SELECT decision, by, at FROM quote_sheet_decisions WHERE number = ?',
+                                          (sheet_number,)).fetchone()
+            if decide:
+                if previous and previous['decision'] != action:
+                    raise StoreError(409, '这张报价单已有最终决定，不能更改，请重新预览')
+                if action == 'approve':
+                    checked_preview(connection, row, request, payload, at)
+                if previous:
+                    return dict(previous)
+                connection.execute('INSERT INTO quote_sheet_decisions (number, decision, by, at) VALUES (?, ?, ?, ?)',
+                                   (sheet_number, action, by, at))
+                return {'decision': action, 'by': by, 'at': at}
+            if not previous:
+                raise StoreError(409, '报价单尚未人工批准，不能打印或导出')
+            if previous['decision'] != 'approve':
+                raise StoreError(409, '报价单已拒绝，不能打印或导出，请重新预览')
+        elif decide:
+            raise StoreError(409, '这张旧报价单未启用人工确认，请重新预览')
+        built = checked_preview(connection, row, request, payload, at)
+    # Release the read transaction before building the workbook.
+    if payload.get('validate_only') is not True:
+        built['xlsx'] = base64.b64encode(quote_sheet.to_xlsx(built['sheet'])).decode('ascii')
     return built
 
 
 def make_quote_sheet(connection, number, payload):
     """Price the shipment again on a confirmed card, build the customer quote sheet (quote_sheet.py) and save it."""
-    if payload.get('export') is not None:
+    if payload.get('export') is not None or payload.get('validate_only') is True or 'decision' in payload:
         return export_quote_sheet(connection, number, payload)
-    result = quote(connection, number, payload)
-    card_id = payload['card']
-    card = next(c for c in json.loads(load_book(connection, number)['book_json'])['cards'] if c['id'] == card_id)
+    if not isinstance(payload.get('require_decision', False), bool):
+        raise StoreError(400, 'require_decision 应为布尔值')
+    # A return/reconfirmation cannot slip between the price check and saving its review history.
+    connection.execute('BEGIN IMMEDIATE')
+    created_at = now()
+    today = dt.datetime.fromisoformat(created_at).date()
+    day = payload.get('date') or today.isoformat()
+    result = quote(connection, number, {**payload, 'date': day})
+    card_id = result['card']
+    source = load_book(connection, number)
+    card = next(c for c in json.loads(source['book_json'])['cards'] if c['id'] == card_id)
     facts = {'book': number, 'card': card_id, 'country': card['destination']['country'],
              'mode_label': MODES.get(card.get('mode'), card.get('mode')), 'transit': (card.get('transit') or {}).get('text'),
              'validity': card.get('validity') or {}}
-    day = payload.get('date') or dt.date.today().isoformat()
     by = text(payload['by'], '报价人', 64) if payload.get('by') else ''
-    try:
-        built = quote_sheet.build(facts, result, payload.get('sheet'), by, day, payload['shipment'])
-    except quote_sheet.SheetError as error:
-        raise StoreError(error.status, error.message)
-    request = {'card': card_id, 'shipment': payload['shipment'], 'date': day}
+    built = quote_sheet.build(facts, result, payload.get('sheet'), by, day, payload['shipment'])
+    # A demo file may leave the UI. The source controls this permanent disclosure.
+    if any(source[key].upper().startswith(('SYN-', 'DEMO-')) for key in ('book_id', 'template')):
+        built['sheet']['notice'] = '合成演示 · 非正式报价'
+    require_current_sheet(built['sheet'], today)
+    request = {'card': card_id, 'shipment': payload['shipment'], 'date': day,
+               'review_id': result['review_id'], 'require_decision': payload.get('require_decision', False)}
     for _ in range(5):
         try:
-            with connection:
-                connection.execute('INSERT INTO quote_sheets VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                                   (built['sheet']['number'], number, card_id, now(), by, json.dumps(request, ensure_ascii=False),
-                                    json.dumps(priced(result), ensure_ascii=False), json.dumps(built, ensure_ascii=False)))
+            connection.execute('INSERT INTO quote_sheets VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                               (built['sheet']['number'], number, card_id, created_at, by, json.dumps(request, ensure_ascii=False),
+                                json.dumps(priced(result), ensure_ascii=False), json.dumps(built, ensure_ascii=False)))
+            connection.commit()
             return built
         except sqlite3.IntegrityError:  # the same random number on the same day: draw another
             built['sheet']['number'] = built['sheet']['number'][:-6] + quote_sheet.secrets.token_hex(3).upper()
@@ -315,6 +408,7 @@ def confirmed_cards(connection):
             if reviews[card['id']]['state'] != 'confirmed':
                 continue
             yield {'book': row['id'], 'file': row['file'], 'card': card['id'], 'name': card.get('name'),
+                   'review_id': reviews[card['id']]['review_id'],
                    'country': card['destination']['country'], 'mode': card.get('mode'),
                    'mode_label': MODES.get(card.get('mode'), card.get('mode')),
                    'categories': card.get('categories') or [], 'transit': (card.get('transit') or {}).get('text'),
@@ -327,8 +421,9 @@ def routes(connection):
     for card in confirmed_cards(connection):
         key = (card['country'], card['mode'])
         entry = seen.setdefault(key, {'country': card['country'], 'mode': card['mode'], 'mode_label': card['mode_label'],
-                                      'categories': [], 'cards': 0})
+                                      'categories': [], 'cards': 0, 'requires_postcode': True})
         entry['cards'] += 1
+        entry['requires_postcode'] &= card['needs_postcode']
         for category in card['categories']:
             if category not in entry['categories']:
                 entry['categories'].append(category)
@@ -364,6 +459,8 @@ def handle(request, path=None):
         op = request.get('op')
         connection = connect(path)
         try:
+            if op in ('show', 'routes', 'match', 'quote'):
+                connection.execute('BEGIN')  # read card states and confirmation events in the same snapshot
             if op == 'list':
                 return 200, {'books': list_books(connection), 'database': str(db_path(path))}
             if op == 'routes':
@@ -384,7 +481,7 @@ def handle(request, path=None):
             raise StoreError(400, '未知操作')
         finally:
             connection.close()
-    except StoreError as error:
+    except (StoreError, quote_sheet.SheetError) as error:
         return error.status, {'error': error.message}
 
 

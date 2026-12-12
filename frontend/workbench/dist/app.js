@@ -30,19 +30,26 @@ function requireCurrentStorage(expected=storedText,allowUnavailable=false){
  catch{if(allowUnavailable)return;throw Error('无法读取浏览器存储，请立即导出备份');}
  if(latest!==expected)throw new StorageConflict();
 }
-async function persist(next=state,expected,sync=true){
+async function persist(next=state,expected,restoreVersion){
  const source=state,text=JSON.stringify(next);
  const write=()=>{
   if(state!==source)throw new StorageConflict();
   requireCurrentStorage(expected);
-  if(text===storedText)return;
-  try{localStorage.setItem(KEY,text);}
-  catch{throw Error('浏览器存储已满或被禁用，请立即导出备份');}
-  storedText=text;
+  if(text!==storedText){
+   try{localStorage.setItem(KEY,text);}
+   catch{throw Error('浏览器存储已满或被禁用，请立即导出备份');}
+   storedText=text;
+  }
+  if(restoreVersion===undefined){
+   archive(text);
+  }else{
+   // 恢复切换了基线，之前排队的保存和迟到的回执不能再改变它。
+   archiveState={version:restoreVersion,conflict:null};
+   setArchiveBase(restoreVersion);
+  }
  };
  if(globalThis.navigator?.locks)await navigator.locks.request(KEY,write);
  else write();
- if(sync)archive(text);
 }
 // 案例存档：登录后的工作台每次保存成功，再交一份给本机服务存到磁盘（见 prototype/agent/case-archive.mjs）。
 // 一家公司共用一份存档。浏览器存储被清掉时，打开工作台就从存档恢复。静态打开（没有登录）时不存档。
@@ -51,21 +58,50 @@ async function persist(next=state,expected,sync=true){
 // 保存请求排队逐个发出，不会乱序。
 const ARCHIVE_KEY='freightpilot-archive-version';
 const archived=()=>Boolean(globalThis.document?.querySelector('meta[name="workbench-user"]'));
-let archiveWarned=false,archiveConflict=false,restoring=Promise.resolve(),archiveQueue=Promise.resolve();
-function archiveBase(){try{return Number(localStorage.getItem(ARCHIVE_KEY))||0;}catch{return 0;}}
-function setArchiveBase(version){try{localStorage.setItem(ARCHIVE_KEY,String(version));}catch{}}
-const conflictText='本机存档里有另一个浏览器更新的记录。为免覆盖，本浏览器的改动暂不存档。请到首页「本机数据」选择载入存档，或用本浏览器的记录覆盖存档。';
-function archive(text){
+let archiveWarned=false,restoring=Promise.resolve(),archiveQueue=Promise.resolve();
+// 每个标签页只沿用自己读到的版本。写入时再读共享的 localStorage 可能借用另一页的新版。
+let archiveState={version:0,conflict:null};
+if(archived())try{archiveState.version=Number(localStorage.getItem(ARCHIVE_KEY))||0;}catch{}
+function setArchiveBase(version){
+ archiveState.version=version;
+ try{localStorage.setItem(ARCHIVE_KEY,String(version));}catch{}
+}
+const conflictText='本机存档已更新，本浏览器的改动暂不存档。请在首页「数据备份」核对后选择载入或覆盖。';
+function showArchiveConflict(version){
+ archiveState.conflict=version;
+ // 冲突提示在首页。重绘其他页面会清空操作员正在编辑的内容。
+ if(view==='overview')render();
+ toast(conflictText);
+}
+function archive(text,overwriteVersion=null){
  if(!archived())return;
+ const session=archiveState;
  // 先等开页时的存档检查做完，再按顺序一个个发
  archiveQueue=archiveQueue.then(()=>restoring).then(async()=>{
-  if(archiveConflict)return;
-  const r=await fetch('/case-archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({base:archiveBase(),text}),cache:'no-store'});
-  if(r.ok){setArchiveBase((await r.json()).version);archiveWarned=false;return;}
-  if(r.status===409){archiveConflict=true;render();toast(conflictText);return;}
-  if(r.status===403||r.status===404)return;
-  throw Error();
- }).catch(()=>{if(!archiveWarned){archiveWarned=true;toast('记录已存在浏览器里，但没能存到本机磁盘。请导出备份，并检查工作台服务。');}});
+  if(session!==archiveState || session.conflict!==overwriteVersion)return;
+  requireCurrentStorage(overwriteVersion===null?storedText:text);
+  const base=overwriteVersion??session.version;
+  const r=await fetch('/case-archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({base,text}),cache:'no-store'});
+  if(!r.ok && r.status!==409)throw Error();
+  const {version}=await r.json();
+  if(session!==archiveState)return;
+  requireCurrentStorage();
+  if(r.status===409){showArchiveConflict(version);return;}
+  setArchiveBase(version);
+  archiveWarned=false;
+  if(overwriteVersion!==null){
+   session.conflict=null;
+   if(view==='overview')render();
+   toast('已用本浏览器的记录更新本机存档。');
+  }
+ }).catch(error=>{
+  if(session!==archiveState)return;
+  if(error instanceof StorageConflict){toast(error.message);return;}
+  if(!archiveWarned || overwriteVersion!==null){
+   archiveWarned=true;
+   toast('记录已存在浏览器里，但没能存到本机磁盘。请导出备份，并检查存档权限和工作台服务。');
+  }
+ });
 }
 async function readArchive(){
  const r=await fetch('/case-archive',{cache:'no-store'});
@@ -77,19 +113,22 @@ async function readArchive(){
 // 有记录但和存档的版本对不上，说明存档在别处更新过，提示，不自动替换。
 async function checkArchive(){
  if(!archived())return;
+ const session=archiveState;
  try{
   const saved=await readArchive();
+  if(session!==archiveState)return;
+  requireCurrentStorage();
   if(!saved){setArchiveBase(0);return;}
   if(storedText===null){
    const next=JSON.parse(saved.text);
    if(next?.schema!==1||!Array.isArray(next.cases)||storedText!==null)return;
-   await persist(next,null,false);setArchiveBase(saved.version);
+   await persist(next,null,saved.version);
    state=next;active=next.cases[0]?.id;
    for(const c of state.cases){restoreOpenException(c);syncRestoredForm(c,c.serverDraft);}
    render();toast('浏览器里没有记录，已从本机存档恢复（'+date(saved.savedAt)+' 保存）。');
    return;
   }
-  if(saved.version!==archiveBase()){archiveConflict=true;render();toast(conflictText);}
+  if(saved.version!==session.version)showArchiveConflict(saved.version);
  }catch{}
 }
 const toast=t=>{$('#toast').textContent=t;$('#toast').style.display='block';clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('#toast').style.display='none',4500)};
@@ -162,7 +201,7 @@ function caseTable(cases){return cases.length?`<div class="table-wrap"><table><t
 function restoreControls(){
  const file='<label class="file-label">导入备份<input id="restore" type="file" accept=".json,application/json"></label>'+
   (archived()?' '+btn('载入本机存档','load-archive'):'')+
-  (archiveConflict?`<section class="notice" aria-label="存档冲突"><strong>本机存档比本浏览器新</strong><p>${esc(conflictText)}</p><div class="actions">${btn('载入本机存档','load-archive',true)}${btn('用本浏览器记录覆盖存档','overwrite-archive')}</div></section>`:'');
+  (archiveState.conflict!==null?`<section class="notice" aria-label="存档冲突"><strong>本机存档已更新至第 ${esc(archiveState.conflict)} 版</strong><p>${esc(conflictText)}</p><div class="actions">${btn('载入本机存档','load-archive',true)}${btn('用本浏览器记录覆盖存档','overwrite-archive')}</div></section>`:'');
  if(!pendingRestore)return file;
  const {name,data}=pendingRestore;
  return file+`<section class="notice" aria-label="确认导入备份"><strong>核对后替换本浏览器数据</strong><p>已读取 ${esc(name)}，包含 ${data.cases.length} 个案例、${data.rules.length} 条规则。当前浏览器有 ${state.cases.length} 个案例、${state.rules.length} 条规则。</p><p>确认后将替换当前浏览器的工作台记录。需要保留原数据时，请先导出备份。</p><div class="actions">${btn('取消导入','cancel-restore')}${btn('确认替换并导入','confirm-restore',true)}</div></section>`;
@@ -229,7 +268,7 @@ function caseList(){
   (!filter.country||summary.country===filter.country) && (!filter.order||c.order===filter.order) &&
   (!filter.channel||summary.channel===filter.channel) && inCreationRange(c.created,filter.from,filter.to)
  ).map(({c})=>c);
- return heading('询价与案例','',btn('＋ 新建询价','new',true)+(document.querySelector('meta[name=local-inquiries]')?'<button id="model-settings">模型设置</button> <button id="local-inquiry">本地模型询价</button>':''))+`<div class="filters"><input aria-label="搜索客户询价" data-filter="q" placeholder="搜索客户或询价文本" value="${esc(filter.q||'')}"><select aria-label="国家筛选" data-filter="country">${selectOptions(countries,filter.country,'所有国家')}</select><select aria-label="订单状态筛选" data-filter="order">${selectOptions([...new Set(state.cases.map(c=>c.order))],filter.order,'所有订单状态')}</select><select aria-label="渠道筛选" data-filter="channel">${selectOptions(channels,filter.channel,'所有渠道')}</select><input aria-label="开始日期" type="date" data-filter="from" value="${esc(filter.from||'')}"><input aria-label="结束日期" type="date" data-filter="to" value="${esc(filter.to||'')}">${btn('清除筛选','clear-filters')}</div><section class="card">${caseTable(list)}</section><p>显示 ${list.length} / ${state.cases.length} 个案例。</p>`}
+ return heading('询价与案例','',btn('＋ 新建询价','new',true)+(document.querySelector('meta[name=local-inquiries]')?'<button id="model-settings">模型设置</button> <button id="local-inquiry">模型询价</button>':''))+`<div class="filters"><input aria-label="搜索客户询价" data-filter="q" placeholder="搜索客户或询价文本" value="${esc(filter.q||'')}"><select aria-label="国家筛选" data-filter="country">${selectOptions(countries,filter.country,'所有国家')}</select><select aria-label="订单状态筛选" data-filter="order">${selectOptions([...new Set(state.cases.map(c=>c.order))],filter.order,'所有订单状态')}</select><select aria-label="渠道筛选" data-filter="channel">${selectOptions(channels,filter.channel,'所有渠道')}</select><input aria-label="开始日期" type="date" data-filter="from" value="${esc(filter.from||'')}"><input aria-label="结束日期" type="date" data-filter="to" value="${esc(filter.to||'')}">${btn('清除筛选','clear-filters')}</div><section class="card">${caseTable(list)}</section><p>显示 ${list.length} / ${state.cases.length} 个案例。</p>`}
 function followupMessage(id,draft,label,action){
  return '<div class="spaced"><label>'+label+'<textarea id="'+id+'" rows="4">'+esc(draft)+'</textarea></label><div class="actions">'+btn('复制补问给客户',action)+'</div></div>';
 }
@@ -640,7 +679,7 @@ function assertSavedInputs(c){
  if(sameInquiry(pick?.confirmedText,c.text) && pick.value!==savedTransport(c,c.text))throw Error('请先保存所选运输方式');
  if(Object.keys(FIELDS).some(k=>String(fields[k]??'')!==String(c.fields[k]??''))||$('#case-name').value!==c.name||!sameInquiry($('#inquiry').value,c.text))throw Error('存在未保存修改，请先保存人工修改，再重新确认分类；尚未申请审批');
 }
-async function action(a){
+async function action(a,autoIntake=false){
  if(a!=='confirm-restore' && a!=='cancel-restore')requireCurrentStorage(storedText,a==='backup');
  const c=current();if(a==='request'||a==='confirm-class')assertSavedInputs(c);switch(a){
  case 'copy-followup':case 'copy-service-followup':{
@@ -658,6 +697,12 @@ async function action(a){
   toast('本地模型正在识别询价');
   const res=await fetch('/case-intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:text})});
   const recognized=await res.json();
+  if(autoIntake===true && res.status===409 && recognized.code==='LOCAL_ONLY'){
+   if(!sameEditor() || c.serverDraft!==beforeDraft)throw Error('案例已变化，请核对当前表单后重新识别。');
+   await action('extract-rules');
+   toast('已使用本机规则提取，没有发送给外部模型。请人工核对缺项。');
+   return;
+  }
   if(!res.ok)throw Error(recognized.error || '识别失败');
   if(!sameEditor() || c.serverDraft!==beforeDraft)throw Error('案例已变化，请核对当前表单后重新识别。');
   if(beforeDraft?.input)await saveBackend(c,recognized.fields,text,recognized.mode);
@@ -741,16 +786,15 @@ async function action(a){
   pendingRestore={name:'本机存档（第 '+saved.version+' 版，'+date(saved.savedAt)+' 保存）',data,expected,archiveVersion:saved.version};render();return;
  }
  case 'overwrite-archive':{
-  if(!confirm('用本浏览器的记录覆盖本机存档？存档里现在的版本会留在历史里，可以找回。'))return;
-  const saved=await readArchive();
-  setArchiveBase(saved?.version||0);archiveConflict=false;archive(storedText??JSON.stringify(state));render();toast('正在用本浏览器的记录覆盖存档。');return;
+  const version=archiveState.conflict;
+  if(version===null || !confirm('用本浏览器的记录覆盖本机存档第 '+version+' 版？此版本会保留在历史里。'))return;
+  archive(storedText,version);return;
  }
  case 'confirm-restore':{
   if(!pendingRestore)return;
   const {data:next,expected,archiveVersion}=pendingRestore;
   // 载入本机存档只改本浏览器，不回写共享存档；记下载入的是第几版，之后的保存按这一版校验
-  const fromArchive=archiveVersion!==undefined;
-  try{await persist(next,expected,!fromArchive);if(fromArchive){setArchiveBase(archiveVersion);archiveConflict=false;}}
+  try{await persist(next,expected,archiveVersion);}
   catch(error){
    if(error instanceof StorageConflict){pendingRestore=null;restoreSelection++;render();}
    toast('恢复失败：'+error.message);return;
@@ -758,9 +802,9 @@ async function action(a){
   state=next;active=next.cases[0]?.id;pendingRestore=null;restoreSelection++;filter={};view='overview';
   render();toast('备份已恢复');return;
  }
- case 'extract':{if(c.locked)throw Error('版本已锁定');const text=$('#inquiry').value,parsed=extract(text);
-  if(localDrafts() && (!parsed.fields.goods || !parsed.fields.country) && text.trim()){
-   return action('case-intake');
+ case 'extract-rules':case 'extract':{if(c.locked)throw Error('版本已锁定');const text=$('#inquiry').value,parsed=extract(text);
+  if(a==='extract' && localDrafts() && (!parsed.fields.goods || !parsed.fields.country) && text.trim()){
+   return action('case-intake',true);
   }
   if(c.serverDraft?.input)await saveBackend(c,parsed.fields,text);c.name=$('#case-name').value.trim()||'未命名询价';c.text=text;edit(c,parsed.fields,state.actor);c.evidence=parsed.evidence;log(c,'提取需求','规则提取器','仅提取明确字段，缺失项留空');break;}
  case 'save-fields':{

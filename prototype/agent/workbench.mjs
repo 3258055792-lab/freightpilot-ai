@@ -7,6 +7,8 @@ import {demoTrackingSource} from './tracking-demo-source.mjs';
 import {defaultTrackingFile,readTracking,publicTracking,formTracking,saveTracking,sourceFor,probeTracking} from './tracking-settings.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {lookupSop} from './sop.mjs';
@@ -74,6 +76,7 @@ const OPEN_READS=[/^\/container-tracking$/,/^\/sop-lookup$/,/^\/rate-books\/\d{1
 const NEEDS=[[/^\/(inquiries(\/.*)?|drafts|case-intake|case-archive)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/quote-sheet$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
 function forbidden(who,method,path){
   if(who.role==='admin')return null;
+  if(path.startsWith('/inquiries/')&&!who.perms.includes('quotes'))return '请先取得询价报价权限。';
   if(ADMIN_ONLY.some(r=>r.test(path))||(method!=='GET'&&ADMIN_WRITE.some(r=>r.test(path))))return '只有管理员能做这个操作。';
   if(method==='GET'||OPEN_READS.some(r=>r.test(path)))return null;
   const need=NEEDS.find(([r])=>r.test(path));
@@ -132,16 +135,36 @@ async function handleAccounts(req,res,{origin,auth,me},path,json){
 }
 function snapshot(job) {
   const {id,status,detail,choices}=job;
+  if(job.trial)return {id,status,detail,trial:job.trial};
+  if(status==='not_calculated'&&job.question)return {id,status,detail,question:job.question};
   return status==='review'&&choices?.length>1?{id,status,detail,choices}:{id,status,detail};
 }
-async function processInquiry(job,prompt,jobs,rateDb) {
+// 两个试算入口共用同一条出单路径。浏览器只携带本次试算编号，不能改写运价卡、货量或核对版本。
+const trialLifetime=30*60*1000;
+const reviewLifetime=3*60*1000;
+// Laptop sleep can pause timers. Check wall time as well as the original
+// monotonic timers, especially when the user returns to an old browser tab.
+function expireReview(job) {
+  if(job.status==='review'&&Date.now()>=job.reviewUntil)job.decide('timed-out');
+}
+function rememberTrial(trials,owner,{book,card,shipment,date},result) {
+  if(result.status!=='ok'||!result.lines?.length||result.pending_lines?.some(p=>p.kind==='freight'))return;
+  const id=randomUUID();
+  const source={book,card,shipment,date,review_id:result.review_id};
+  trials.set(id,{owner,source,previews:new Set(),until:Date.now()+trialLifetime});
+  setTimeout(()=>trials.delete(id),trialLifetime).unref();
+  return {id,book};
+}
+async function processInquiry(job,prompt,jobs,rateDb,trials,config) {
   const approval={request:({reason,signal,choices})=>new Promise(resolve=>{
     job.status='review';
+    job.reviewUntil=Date.now()+reviewLifetime;
     job.detail=reason;
     job.choices=Array.isArray(choices)?choices:[];
     const finish=decision=>{
       signal.removeEventListener('abort',expire);
       delete job.decide;
+      delete job.reviewUntil;
       delete job.choices;
       job.status='running';
       job.detail='正在处理决定';
@@ -153,14 +176,24 @@ async function processInquiry(job,prompt,jobs,rateDb) {
     else signal.addEventListener('abort',expire,{once:true});
   })};
   try {
-    const r=await runRateInquiry({prompt,rateDb,approval});
+    const r=await runRateInquiry({prompt,rateDb,approval,config,onEvent:({type,name})=>{
+      if(job.status!=='running')return;
+      if(type==='tool_call'&&name==='rate_cards_find')job.detail='正在查找已确认的运价卡…';
+      if(type==='tool_result'&&name==='rate_cards_find')job.detail='已查运价库，正在核对询价条件…';
+      if(type==='tool_call'&&name==='rate_quote')job.detail='正在核对运价卡与货量，尚未试算…';
+    }});
     const receipt=r.status==='quoted'?rateQuoteReceipt(r.quote):null;
     if(receipt) {
       job.status=receipt.ok?'done':'not_calculated';
       job.detail=receipt.ok?receipt.text:'本次未试算。\n'+receipt.text;
+      if(receipt.ok){
+        const {card,shipment,date,result}=r.quote;
+        job.trial=rememberTrial(trials,job.owner,{book:card.book,card:card.card,shipment,date},result);
+      }
     } else if(r.status==='not_calculated') {
       job.status='not_calculated';
       job.detail=r.reason;
+      if(r.question)job.question=r.question;
     } else {
       job.status='error';
       job.detail=r.reason||inquiryRetryMessage;
@@ -169,7 +202,10 @@ async function processInquiry(job,prompt,jobs,rateDb) {
     job.status='error';
     job.detail=inquiryRetryMessage;
   }
-  finally {setTimeout(()=>jobs.delete(job.id),30*60*1000).unref();}
+  finally {
+    job.until=trials.get(job.trial?.id)?.until??(Date.now()+trialLifetime);
+    setTimeout(()=>jobs.delete(job.id),trialLifetime).unref();
+  }
 }
 async function payload(req,origin,limit=40000) {
   if(req.headers.origin!==origin || req.headers['content-type']!=='application/json') throw Error('请求来源无效');
@@ -252,7 +288,8 @@ async function handleWatch(req,res,{origin,watcher,getSource,user},json){
   }
   return json(404,{error:'不存在'});
 }
-async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,rateDb,auth,watcher,archiveDir}) {
+async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir,localMode}) {
+  if(localMode)res.setHeader('Content-Security-Policy',"connect-src 'self'; form-action 'self'; object-src 'none'; base-uri 'self'");
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
@@ -260,6 +297,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     const path=url.pathname;
     const who=currentUser(req,auth);
     const user=who?.name;
+    const owner=auth?.sessions.get(cookies(req)[auth.cookie]);
     if(auth){
       if(path==='/auth-status'&&req.method==='GET')return json(200,{hasUsers:Object.keys(readOperators(auth.file)).length>0,signedIn:Boolean(who)});
       if(path==='/login'||path==='/logout'||path==='/register'){
@@ -327,15 +365,41 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     const rateBook=/^\/rate-books(?:\/(\d{1,9})(?:\/(reviews|quote|quote-sheet))?)?$/.exec(path);
     if(rateBook){
       const [,number,action]=rateBook;
-      let request;
+      let request,trial;
       if(req.method==='GET' && !number && !action)request={op:'list'};
       else if(req.method==='GET' && number && !action)request={op:'show',book:Number(number)};
       else if(req.method==='POST' && number && action==='reviews')request={...await payload(req,origin,200000),op:'review',book:Number(number),...(user?{by:user}:{})};
-      else if(req.method==='POST' && number && action==='quote')request={...await payload(req,origin),op:'quote',book:Number(number)};
-      // 客户报价单：价格由运价库重新算，报价人取登录账号，不用页面传来的
-      else if(req.method==='POST' && number && action==='quote-sheet'){const {by:ignored,...input}=await payload(req,origin,20000);request={...input,op:'quote_sheet',book:Number(number),...(user?{by:user}:{})};}
+      else if(req.method==='POST' && number && action==='quote'){
+        request={...await payload(req,origin),op:'quote',book:Number(number)};
+        request.date ||= new Date().toLocaleDateString('sv-SE');
+      }
+      else if(req.method==='POST' && number && action==='quote-sheet'){
+        const input=await payload(req,origin,20000);
+        trial=trials.get(input.trialId);
+        if(trial&&Date.now()>=trial.until){
+          trials.delete(input.trialId);
+          trial=undefined;
+        }
+        if(!trial||trial.owner!==owner||trial.source.book!==Number(number))
+          return json(409,{error:'本次试算已失效，请用原登录会话重新试算。'});
+        if(input.export){
+          if(!trial.previews.has(input.export))return json(409,{error:'请核对当前试算并重新生成预览。'});
+          if('decision' in input && 'validate_only' in input)return json(400,{error:'确认和导出需要分开操作。'});
+          request={op:'quote_sheet',book:Number(number),export:input.export,by:user,
+            ...('decision' in input?{decision:input.decision}:{validate_only:input.validate_only===true})};
+        }else{
+          if(input.inspect===true)return json(200,trial.source);
+          if(Object.keys(input).some(k=>k!=='trialId'&&k!=='sheet'))
+            return json(400,{error:'修改货物或运价卡后请重新试算。'});
+          request={...trial.source,sheet:input.sheet,op:'quote_sheet',require_decision:true,...(user?{by:user}:{})};
+        }
+      }
       else return json(405,{error:'请求无效'});
       const answer=await rateStore(request,rateDb);
+      if(trial&&answer.http_status===200&&!request.export)trial.previews.add(answer.body.sheet.number);
+      if(action==='quote'&&answer.http_status===200){
+        answer.body.trial=rememberTrial(trials,owner,request,answer.body);
+      }
       if(action==='quote-sheet'&&answer.http_status===200&&answer.body.xlsx){
         res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':'attachment; filename="'+answer.body.sheet.number+'.xlsx"','Cache-Control':'no-store'});
         return res.end(Buffer.from(answer.body.xlsx,'base64'));
@@ -367,7 +431,9 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     }
     if(req.method==='POST' && path==='/case-intake'){
       const {prompt}=await payload(req,origin);
-      return json(200,await caseIntake(prompt));
+      const config=settings();
+      if(config.mode!=='local')return json(409,{code:'LOCAL_ONLY',error:'此入口只用本地模型。请手工填写或切换至本地模型。'});
+      return json(200,await caseIntake(prompt,config));
     }
     if(req.method==='POST' && path==='/drafts'){
       const input=await payload(req,origin);
@@ -382,17 +448,40 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       return json(data.status || 200,data);
     }
     if(req.method==='POST' && path==='/inquiries'){
-      const {prompt}=await payload(req,origin);
+      const {prompt,consentId}=await payload(req,origin);
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
+      for(const active of jobs.values())expireReview(active);
       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
-      const job={id:randomUUID(),prompt,status:'running',detail:'本地模型正在读取客户询价'};
-      jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb);return json(202,snapshot(job));
+      // Pin the destination for the whole run. Only a digest and a one-use handle
+      // survive between presenting the notice and the operator's explicit action.
+      const config=settings();
+      const pending=owner?.pendingConsent;
+      if(owner)delete owner.pendingConsent;
+      if(config.mode==='external'){
+        if(!owner)return json(403,{error:'使用外部模型前请先登录。'});
+        const digest=createHash('sha256').update(JSON.stringify([prompt,config])).digest('hex');
+        if(!pending||pending.id!==consentId||pending.digest!==digest||pending.until<=Date.now()){
+          const id=randomUUID();
+          owner.pendingConsent={id,digest,until:Date.now()+180000};
+          return json(428,{error:'请核对本次询价的外部接收方，尚未发送。',consentId:id,baseUrl:config.baseUrl,model:config.model});
+        }
+      }else if(consentId){
+        return json(409,{error:'模型已切换为本地，请重新开始询价。'});
+      }
+      const job={id:randomUUID(),owner,prompt,status:'running',detail:'模型正在读取客户询价'};
+      jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb,trials,config);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
       const job=jobs.get(path.slice('/inquiries/'.length));
-      if(!job)return json(404,{error:'询价不存在或已过期'});
+      if(job?.until&&Date.now()>=job.until){
+        jobs.delete(job.id);
+        return json(404,{error:'询价不存在或已过期'});
+      }
+      if(!job||job.owner!==owner)return json(404,{error:'询价不存在或已过期'});
+      expireReview(job);
       if(req.method==='POST'){
         const {decision,card}=await payload(req,origin);
+        expireReview(job);
         if(!job.decide||!['approve','reject'].includes(decision))return json(409,{error:'当前无法确认'});
         if(card!==undefined&&(decision!=='approve'||!job.choices?.some(c=>c.key===card)))return json(409,{error:'所选运价卡不在候选里'});
         job.decide(decision==='approve'?(card?{outcome:'allowed-once',choice:card}:'allowed-once'):'denied');
@@ -404,6 +493,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     const file=path==='/'?'index.html':path.slice(1);
     if(req.method!=='GET'||!files.has(file)||file==='login.html')return json(404,{error:'不存在'});
     let body=await readFile(new URL('../../frontend/workbench/dist/'+file,import.meta.url),'utf8');
+    if(localMode&&file.endsWith('.html'))body=body.replace('</head>','<meta name="local-mode" content="'+localMode+'"></head>');
     const trackingSource=file==='tracking.html' ? currentTracking() : undefined;
     if(trackingSource) {
       const example=trackingSource.exampleBill&&(trackingSource===demoTrackingSource||trackingSource.watchBills) ? ' data-demo-bill="'+trackingSource.exampleBill+'"'+(trackingSource.watchBills?' data-watch-bills="'+trackingSource.watchBills.join(' ')+'"':'') : '';
@@ -425,11 +515,13 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
     throw TypeError('箱货跟踪来源配置无效。');
   }
   const jobs=new Map();
+  const trials=new Map();
   let origin;
   const auth=operatorsFile?{file:operatorsFile,sessions:new Map(),failures:0,lockedUntil:0,cookie:'fp_session'}:undefined;
   const getSource=()=>trackingSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
   const watcher=watchFile?createWatcher(watchFile,getSource):undefined;
-  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,rateDb,auth,watcher,archiveDir}));
+  const localMode=process.env.FREIGHT_MODEL_LOCAL_ONLY==='1' && !trackingFile ? (trackingSource?'demo':'pilot') : '';
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir,localMode}));
   if(watcher&&watchSeconds>0){
     const timer=setInterval(()=>watcher.checkAll().catch(()=>{}),watchSeconds*1000);
     timer.unref();
@@ -444,8 +536,16 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  const trackingSource=process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
-  const server=startWorkbench({trackingSource,trackingFile:defaultTrackingFile,operatorsFile:process.env.FREIGHT_OPERATORS||defaultOperatorsFile,
-    watchFile:process.env.FREIGHT_WATCH_FILE||defaultWatchFile,archiveDir:process.env.FREIGHT_CASE_ARCHIVE||defaultArchiveDir});
-  server.once('listening',()=>console.log('工作台 http://127.0.0.1:'+server.address().port));
+  const pilot=process.argv.slice(2).includes('--local-pilot');
+  if(pilot){
+    process.env.FREIGHT_MODEL_LOCAL_ONLY='1';
+    process.env.FREIGHT_MODEL_FILE=process.env.FREIGHT_PILOT_MODEL_FILE||join(homedir(),'.freightpilot','pilot-model.json');
+    process.env.FREIGHT_PORT||='4189';
+  }
+  const trackingSource=!pilot&&process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
+  const server=startWorkbench({trackingSource,trackingFile:pilot?undefined:defaultTrackingFile,
+    operatorsFile:process.env.FREIGHT_OPERATORS||defaultOperatorsFile,
+    watchFile:pilot?undefined:process.env.FREIGHT_WATCH_FILE||defaultWatchFile,
+    archiveDir:process.env.FREIGHT_CASE_ARCHIVE||defaultArchiveDir});
+  server.once('listening',()=>console.log((pilot?'本机试点 · 已关闭外部模型、联网跟踪和汇率查询':'工作台')+' http://127.0.0.1:'+server.address().port));
 }

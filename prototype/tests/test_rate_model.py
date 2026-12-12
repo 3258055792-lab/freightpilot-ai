@@ -108,6 +108,31 @@ class RateModelTests(unittest.TestCase):
         self.assertEqual(self.codes(self.calc('L3-SEA-LCL-BR', destination_country='巴西', category='普货',
                                               weight_kg='1000', volume_m3='1')), {'OUT_OF_LIMIT'})
 
+    def test_limits_require_the_facts_needed_to_check_them(self):
+        shipment = dict(destination_country='巴西', category='普货', volume_m3='3')
+        missing = self.calc('L3-SEA-LCL-BR', **shipment)
+        self.assertEqual(self.codes(missing), {'MISSING_INPUT'})
+        self.assertIn('毛重', missing['blocked'][0]['message'])
+        self.assertEqual(self.calc('L3-SEA-LCL-BR', weight_kg='1500', **shipment)['status'], 'ok')
+        self.assertEqual(self.codes(self.calc('L3-SEA-LCL-BR', weight_kg='1500.01', **shipment)), {'OUT_OF_LIMIT'})
+        book = copy.deepcopy(self.book)
+        card = next(c for c in book['cards'] if c['id'] == 'L3-SEA-LCL-BR')
+        card['limits'] = {'max_weight_kg': '3000'}
+        self.assertEqual(self.codes(self.calc(card['id'], book=book, **shipment)), {'MISSING_INPUT'})
+        card['limits'] = {}
+        self.assertEqual(self.calc(card['id'], book=book, **shipment)['status'], 'ok')
+
+    def test_discrete_counts_must_be_whole_and_match_the_piece_list(self):
+        shipment = dict(destination_country='德国', category='普货', weight_kg='12.5', volume_m3='0.06')
+        for field in ('pieces', 'sku_count', 'product_count'):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, '整数'):
+                self.calc('L1-EXPRESS-DE', **shipment, **{field: '1.5'})
+        with self.assertRaisesRegex(ValueError, '整数'):
+            self.calc('L6-SEA-FCL-US', destination_country='美国', category='普货', weight_kg='20000', containers={'40HQ': '1.5'})
+        with self.assertRaisesRegex(ValueError, '明细'):
+            self.calc('L1-EXPRESS-DE', **shipment, pieces='2', pieces_detail=[{'weight_kg': '12.5'}])
+        self.assertEqual(self.calc('L1-EXPRESS-DE', **shipment, pieces='1.0', pieces_detail=[{'weight_kg': '12.5'}])['status'], 'ok')
+
     # ④ 首重续重
     def test_first_and_additional_weight(self):
         for weight, amount in [('0.4', '62.00'), ('0.5', '62.00'), ('2.3', '118.00'), ('30', '888.00')]:

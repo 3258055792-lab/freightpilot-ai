@@ -66,7 +66,7 @@ async function store(request, rateDb, signal) {
 }
 
 // date: quote day YYYY-MM-DD; omitted means today on this machine.
-export function rateToolRegistry({approval, rateDb, date: quoteDate} = {}) {
+export function rateToolRegistry({approval, rateDb, date: quoteDate, checkRoute} = {}) {
   const registry = new Map();
   registry.set(findTool.name, {
     ...findTool,
@@ -89,6 +89,9 @@ export function rateToolRegistry({approval, rateDb, date: quoteDate} = {}) {
       const {cards, date} = await store({op: 'match', destination_country: args.destination_country, category: args.category, ...(quoteDate ? {date: quoteDate} : {})}, rateDb, exec.signal);
       const modelPick = cards.find(c => c.book === args.book && c.card === args.card);
       if (!modelPick) return JSON.stringify(blocked('这张卡不是该目的国、该货类的已确认运价卡。'));
+      // Compare the inquiry with the actual card, not a mode inferred from a model-supplied ID.
+      const routeCheck = checkRoute?.(modelPick, args);
+      if (routeCheck?.issue) return JSON.stringify(blocked(routeCheck.issue));
       // Every confirmed card for the same destination, category and mode is shown to the operator.
       // Only cards valid on the quote day (or with no dates on the sheet) can be picked; the
       // default is the model's card unless it is out of date. Names, transit and validity only, never prices.
@@ -100,7 +103,7 @@ export function rateToolRegistry({approval, rateDb, date: quoteDate} = {}) {
         : route.find(c => c.validity_state === 'valid') ?? route.find(c => c.validity_state === 'unknown');
       const choices = proposed ? [proposed, ...route.filter(c => c !== proposed && usable(c))] : [];
       if (!proposed) return JSON.stringify(blocked(`这条线路已确认的运价卡在报价日 ${date} 都不在有效期内，请先更新运价。`));
-      if (proposed.needs_postcode && !args.postcode) return JSON.stringify(blocked('这张卡按邮编分区计价，需要客户提供收件邮编。'));
+      if (proposed.needs_postcode && !args.postcode) return JSON.stringify({...blocked('这张卡按邮编分区计价，需要客户提供收件邮编。'), missing:'postcode'});
       const others = choices.slice(1);
       if (!approval || typeof approval.request !== 'function' || !exec.signal || exec.signal.aborted) {
         return JSON.stringify(blocked('当前没有可用的操作员确认通道，停止试算。'));
@@ -113,6 +116,7 @@ export function rateToolRegistry({approval, rateDb, date: quoteDate} = {}) {
           toolName: quoteTool.name, callId: exec.callId, signal: exec.signal,
           reason: [
             '请核对本次试算：',
+            ...(routeCheck?.warning ? [routeCheck.warning] : []),
             `运价卡：${proposed.name}（运价簿 ${proposed.book} · ${proposed.file}）`,
             `线路：${proposed.country} · ${proposed.mode_label}${proposed.transit ? ' · 时效 ' + proposed.transit : ''}`,
             `有效期：${validityText(proposed)}（报价日 ${date}）`,
@@ -132,14 +136,16 @@ export function rateToolRegistry({approval, rateDb, date: quoteDate} = {}) {
       } catch {
         if (!exec.signal.aborted) return JSON.stringify(blocked('操作员确认通道不可用，停止试算。'));
       }
-      if (exec.signal.aborted && exec.signal.reason?.name === 'TimeoutError') return JSON.stringify(blocked('等待操作员确认已超时，本次未试算。'));
+      if (outcome === 'timed-out' || (exec.signal.aborted && exec.signal.reason?.name === 'TimeoutError')) {
+        return JSON.stringify(blocked('等待操作员确认已超时，本次未试算。'));
+      }
       const decision = typeof outcome === 'object' && outcome ? outcome.outcome : outcome;
       if (decision !== 'allowed-once' || exec.signal.aborted) return JSON.stringify(blocked('操作员没有确认。'));
       const chosenKey = typeof outcome === 'object' && outcome.choice ? outcome.choice : cardKey(proposed);
       const card = choices.find(c => cardKey(c) === chosenKey);
       if (!card) return JSON.stringify(blocked('操作员选的运价卡不在候选里，本次未试算。'));
-      if (card.needs_postcode && !shipment.postcode) return JSON.stringify(blocked('所选的卡按邮编分区计价，需要客户提供收件邮编。'));
-      const result = await store({op: 'quote', book: card.book, card: card.card, shipment, date}, rateDb);
+      if (card.needs_postcode && !shipment.postcode) return JSON.stringify({...blocked('所选的卡按邮编分区计价，需要客户提供收件邮编。'), missing:'postcode'});
+      const result = await store({op: 'quote', book: card.book, card: card.card, shipment, date, review_id: card.review_id}, rateDb);
       return JSON.stringify({status: 'quoted', card, chosen_by_operator: card !== proposed, replaced_outdated: proposed !== modelPick && card === proposed, date, shipment, result});
     },
   });
