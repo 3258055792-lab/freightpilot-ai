@@ -115,6 +115,65 @@ test('a reply without a tool call becomes a follow-up, never a price', async t =
   assert.doesNotMatch(result.reason, /300/);
 });
 
+test('a model reply alone cannot announce a price or a completed action', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const content of ['运费为 USD 300。', '约 ¥1,850.00。', '已下单，运费一千八百元。', '已经发给客户了。',
+    '目的国美国，货类带电，件数3箱，运输方式空运，请补充总毛重。']) {
+    const result = await runRateInquiry({date: day, prompt: '美国空运，蓝牙耳机，带电，3箱，请报价', rateDb,
+      baseUrl, fetchImpl: model({role: 'assistant', content}).fetchImpl});
+    assert.equal(result.status, 'not_calculated');
+    assert.match(result.reason, /整票总毛重/);
+    assert.doesNotMatch(result.reason, /300|1,850|下单|一千|发给客户|目的国|货类|箱数|件数|运输方式/);
+  }
+});
+
+test('a wrong zone, changed quantities or missing gross weight stop before operator review', async t => {
+  const {rateDb, ready} = store(t, ['TRUCK']);
+  await ready;
+  const args = {book: 1, card: 'TRUCK', destination_country: '美国', category: '普货', weight_kg: '10', pieces: 3, postcode: '10001'};
+  const prompt = '美国卡派，普货，总毛重10kg，3箱，收件邮编10001';
+  const approval = approve('allowed-once');
+  for (const [text, change, expected] of [
+    [prompt, {postcode: '90001'}, /邮编/],
+    [prompt.replace('收件邮编10001', '单号10001，收件邮编待定'), {}, /邮编/],
+    [prompt.replace('收件邮编10001', '发件人邮编10001，收件邮编待定'), {}, /邮编/],
+    [prompt + '，邮编90001', {}, /邮编/],
+    [prompt, {pieces: 30}, /件数/],
+    [prompt.replace('3箱', '3.5箱'), {}, /件数/],
+    [prompt.replace('3箱', '每箱3件'), {}, /件数/],
+    [prompt.replace('3箱，', ''), {}, /件数/],
+    [prompt, {weight_kg: undefined}, /总毛重/],
+    [prompt, {weight_kg: '10.0000000000000001'}, /总毛重/],
+    [prompt + '，总体积0.3方', {volume_m3: '0.30000000000000001'}, /总体积/],
+  ]) {
+    const result = await runRateInquiry({date: day, prompt: text, rateDb, approval, baseUrl,
+      fetchImpl: model(call('rate_quote', {...args, ...change}, 'a')).fetchImpl});
+    assert.equal(result.status, 'not_calculated', text);
+    assert.match(result.reason, expected);
+    assert.equal(result.quote, undefined);
+    assert.equal(approval.calls.length, 0);
+  }
+});
+
+test('equivalent decimals, shipping units and formatted postcodes keep the correct zone and tier', async t => {
+  const {rateDb, ready} = store(t, ['TRUCK', 'BR']);
+  await ready;
+  for (const [prompt, card, country, postcode, weight, totals] of [
+    ['美国卡派，普货，10.00kg，3件，收件邮编10001', 'TRUCK', '美国', '10001', '10', {USD:'18.00'}],
+    ['美国卡派，普货，10kg，3 CTNS，sender ZIP 90001，ZIP code is 10001', 'TRUCK', '美国', '10001', '10.0', {USD:'18.00'}],
+    ['巴西快递，普货，3 caixas，peso bruto total 2 kg，CEP 01310-100', 'BR', '巴西', '01310100', '2', {BRL:'24.80'}],
+  ]) {
+    const args = {book: 1, card, destination_country: country, category: '普货', weight_kg: weight, pieces: 3, postcode};
+    const approval = approve('allowed-once');
+    const result = await runRateInquiry({date: day, prompt, rateDb, approval, baseUrl,
+      fetchImpl: model(call('rate_quote', args, 'a')).fetchImpl});
+    assert.equal(result.status, 'quoted', result.reason);
+    assert.equal(approval.calls.length, 1);
+    assert.deepEqual(result.quote.result.totals, totals);
+  }
+});
+
 test('a card whose tiers do not cover the shipment reports why instead of a total', async t => {
   const {rateDb, ready} = store(t);
   await ready;

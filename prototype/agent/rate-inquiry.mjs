@@ -7,8 +7,6 @@ import {extract} from '../../frontend/workbench/dist/core.js';
 // The model reads the inquiry, picks a route and a card with rate_cards_find, then asks for
 // rate_quote. The quote runs only after the operator approves it; amounts come from the store, never the model.
 
-const MONEY = /\d[\d,.]*\s*(?:USD|EUR|GBP|CNY|RMB|美元|欧元|英镑|人民币|元|块)/i;
-
 function routeTable(routes) {
   return routes.map(r => `- ${r.country} · ${r.mode_label}（mode=${r.mode}）· 货类：${r.categories.join('、') || '未注明'}`).join('\n');
 }
@@ -27,20 +25,83 @@ function systemPrompt(routes) {
   ].join('\n');
 }
 
-function followup(text) {
-  const clean = typeof text === 'string' ? text.trim().slice(0, 400) : '';
-  if (!clean || MONEY.test(clean)) return '本次未试算。请核对询价是否写明目的国、货类和整票总毛重。';
-  return '本次未试算。' + clean;
+// A tool-free reply may suggest fields to ask for. Never render its free-form
+// claims about prices, approvals or orders as a result of the workbench.
+function followup(prompt, text, routes) {
+  const extracted = extract(prompt);
+  const {fields} = extracted;
+  const hint = typeof text === 'string' ? text.slice(0, 400) : '';
+  const ask = [];
+  if (!fields.country && /目的国|目的地|到哪个国家|destination/i.test(hint)
+    && !routes.some(r => prompt.includes(r.country))) ask.push('目的国');
+  if (!fields.category && /货类|货物类别|货物类型|category/i.test(hint)
+    && !routes.some(r => r.categories.some(c => prompt.includes(c)))) ask.push('货类');
+  if (!fields.weight) ask.push('整票总毛重');
+  if (!fields.volume && /体积|方数|cbm|volume/i.test(hint)) ask.push('总体积');
+  if (/件数|箱数|cartons?|pieces?/i.test(hint) && !pieceCount(prompt, extracted)) ask.push('件数');
+  if (/邮编|邮政编码|zip|postcode|\bcep\b/i.test(hint) && !recipientPostcode(prompt)) ask.push('收件邮编');
+  if (/运输方式|运输模式|transport mode/i.test(hint)
+    && !routes.some(r => prompt.includes(r.mode_label))) ask.push('运输方式');
+  if (!ask.length) return '本次未试算。请操作员核对目的国、运输方式及货类是否有对应的已确认运价卡。';
+  return '本次未试算。请补充' + new Intl.ListFormat('zh-CN').format(ask) + '。';
 }
 
-// The weight and volume the model submits must be the ones written in the inquiry.
+// Compare as decimals, just as the rate store does. Number('10.0000000000000001')
+// equals 10 in JS but is in the next weight band in the pricing engine.
+function positiveDecimal(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return;
+  const literal = String(value).trim();
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(literal) || !/[1-9]/.test(literal)) return;
+  const [whole, fraction = ''] = literal.split('.');
+  return whole.replace(/^0+/, '') + '.' + fraction.replace(/0+$/, '');
+}
+
+function pieceCount(prompt, {fields, evidence}) {
+  if (evidence.boxes) return fields.boxes;
+  // Reuse the same checks for fractions, ranges and per-package amounts.
+  const normalized = prompt.replace(/(\d)\s*(?:件|纸箱|木箱|托盘|(?:cartons?|ctns?|box(?:es)?|pcs?|pieces?|pallets?|caixas?|paletes?)\b)/gi, '$1箱');
+  return extract(normalized).fields.boxes;
+}
+
+function normalizePostcode(code) {
+  return code.replace(/[ -]/g, '').toUpperCase();
+}
+
+function recipientPostcode(prompt) {
+  // An order number or a sender's postal code cannot stand in for the destination.
+  const codes = prompt.matchAll(/(?:邮编|邮政编码|\b(?:zip(?:\s*code)?|post(?:al)?\s*code|cep))\s*(?:是|为|is\b|[:：=])?\s*([A-Z0-9]+(?:-[A-Z0-9]+)*(?: \d[A-Z][A-Z0-9]\b)?)/gi);
+  const sender = /(?:(?:寄件|发件|发货)(?:人|地)?|始发地|起运地|\b(?:sender|origin|from|remetente)(?:'s)?)\s*$/i;
+  const values = new Set();
+  for (const match of codes) {
+    if (sender.test(prompt.slice(0, match.index)) || !/\d/.test(match[1])) continue;
+    values.add(normalizePostcode(match[1]));
+  }
+  if (values.size === 1) return [...values][0];
+}
+
 function quantityIssue(prompt, args) {
-  const {fields, evidence} = extract(prompt);
+  const extracted = extract(prompt);
+  const {fields, evidence} = extracted;
   for (const [field, parameter, label] of [['weight', 'weight_kg', '整票总毛重'], ['volume', 'volume_m3', '整票总体积']]) {
     const submitted = args[parameter];
-    if (submitted === undefined || submitted === '') continue;
+    if (field === 'volume' && (submitted === undefined || submitted === '')) continue;
     if (!evidence[field] || !fields[field]) return `本次未试算。原文没有能直接对应的${label}，请操作员核对。`;
-    if (Number(fields[field]) !== Number(submitted)) return `本次未试算。工具提交的${label}与客户原文不一致，请操作员核对。`;
+    const expected = positiveDecimal(fields[field]);
+    if (!expected || expected !== positiveDecimal(submitted)) return `本次未试算。工具提交的${label}与客户原文不一致，请操作员核对。`;
+    args[parameter] = fields[field]; // The pricing engine takes decimal strings, not JSON floats.
+  }
+  if (args.pieces !== undefined && args.pieces !== '') {
+    const count = pieceCount(prompt, extracted);
+    const submitted = typeof args.pieces === 'string' && /^\d+$/.test(args.pieces) ? Number(args.pieces) : args.pieces;
+    if (!count || Number(count) !== submitted) {
+      return '本次未试算。请核对原文中的整票件数，须为明确的正整数。';
+    }
+    args.pieces = submitted;
+  }
+  if (args.postcode !== undefined && args.postcode !== '') {
+    if (typeof args.postcode !== 'string' || normalizePostcode(args.postcode) !== recipientPostcode(prompt)) {
+      return '本次未试算。请在原文中写明收件邮编，核对后再试算。';
+    }
   }
   return '';
 }
@@ -74,7 +135,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
     emit({type: 'model_response', round, model: data.model ?? config.model, usage: data.usage ?? null});
     const calls = reply.tool_calls ?? [];
     if (!Array.isArray(calls) || calls.length > 4) throw Error('Invalid tool batch');
-    if (!calls.length) return done({status: 'not_calculated', reason: followup(reply.content)});
+    if (!calls.length) return done({status: 'not_calculated', reason: followup(prompt, reply.content, routes)});
     messages.push({role: 'assistant', content: reply.content ?? null, tool_calls: calls});
     for (const call of calls) {
       if (call.type !== 'function' || typeof call.id !== 'string' || seen.has(call.id)) throw Error('Invalid or duplicate tool call');
