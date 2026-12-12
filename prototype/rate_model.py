@@ -463,6 +463,13 @@ def number(value, name):
     return parsed
 
 
+def whole_count(value, name):
+    count = number(value, name)
+    if count != count.to_integral_value():
+        raise ValueError(f'{name}应为正整数')
+    return count
+
+
 def money_input(value, name):
     if not isinstance(value, dict) or not isinstance(value.get('currency'), str):
         raise ValueError(f'{name}: 应为 {{"amount": "100", "currency": "EUR"}}')
@@ -497,9 +504,12 @@ def shipment_facts(shipment):
     for key in ('city', 'postcode'):
         if shipment.get(key) is not None:
             facts[key] = str(shipment[key])
-    for key in ('weight_kg', 'volume_m3', 'pieces', 'sku_count', 'product_count'):
+    for key in ('weight_kg', 'volume_m3'):
         if shipment.get(key) is not None:
             facts[key] = number(shipment[key], key)
+    for key, label in (('pieces', '件数'), ('sku_count', 'SKU 数'), ('product_count', '品名数')):
+        if shipment.get(key) is not None:
+            facts[key] = whole_count(shipment[key], label)
     for key in VALUE_BASES:
         if shipment.get(key) is not None:
             facts[key], facts[key + '_currency'] = money_input(shipment[key], key)
@@ -509,6 +519,8 @@ def shipment_facts(shipment):
     if detail is not None:
         if not isinstance(detail, list) or not detail:
             raise ValueError('pieces_detail: 应为逐件列表')
+        if 'pieces' in facts and facts['pieces'] != len(detail):
+            raise ValueError('件数与逐件明细数量不一致，请核对')
         pieces = [piece_facts(p, i) for i, p in enumerate(detail)]
         facts['pieces_detail'] = pieces
         facts.setdefault('pieces', Decimal(len(pieces)))
@@ -757,9 +769,14 @@ def calculate(book, card_id, shipment, quote_date=None):
                           else volume * Decimal(1000000) / Decimal(vol['divisor_cm3_per_kg']))
             chargeable = max(facts['weight_kg'], volumetric)
     limits = card.get('limits') or {}
-    for key, fact, label in (('max_weight_kg', 'weight_kg', '重量'), ('max_volume_m3', 'volume_m3', '体积'),
-                             ('max_kg_per_m3', 'density_kg_per_m3', '密度')):
-        if key in limits and facts.get(fact) is not None and facts[fact] > Decimal(limits[key]):
+    for key, fact, label, needed in (('max_weight_kg', 'weight_kg', '重量', '总毛重'),
+                                     ('max_volume_m3', 'volume_m3', '体积', '总体积'),
+                                     ('max_kg_per_m3', 'density_kg_per_m3', '密度', '总毛重和总体积')):
+        if key not in limits:
+            continue
+        if facts.get(fact) is None:
+            block('MISSING_INPUT', f'核对{label}上限需要{needed}')
+        elif facts[fact] > Decimal(limits[key]):
             block('OUT_OF_LIMIT', f'{label}超过本卡上限 {limits[key]}')
 
     def quantity(unit):
@@ -778,7 +795,8 @@ def calculate(book, card_id, shipment, quote_date=None):
         else:
             kind = unit.split(':', 1)[1]
             count = (shipment.get('containers') or {}).get(kind)
-            value, label = (None if count is None else number(count, f'containers.{kind}')), f'{kind} 柜数'
+            label = f'{kind} 柜数'
+            value = None if count is None else whole_count(count, label)
         if value is None:
             raise Blocked('MISSING_INPUT', f'需要{label}')
         return value
