@@ -417,8 +417,9 @@ def routes(connection):
     for card in confirmed_cards(connection):
         key = (card['country'], card['mode'])
         entry = seen.setdefault(key, {'country': card['country'], 'mode': card['mode'], 'mode_label': card['mode_label'],
-                                      'categories': [], 'cards': 0})
+                                      'categories': [], 'cards': 0, 'requires_postcode': True})
         entry['cards'] += 1
+        entry['requires_postcode'] &= card['needs_postcode']
         for category in card['categories']:
             if category not in entry['categories']:
                 entry['categories'].append(category)

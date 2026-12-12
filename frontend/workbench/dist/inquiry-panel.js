@@ -1,5 +1,13 @@
 const panel=document.createElement('dialog');
-panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><label data-choice-label hidden>按这张运价卡计算<select data-choice style="width:100%"></select></label><button data-send>开始询价</button> <button data-yes hidden class="primary">确认本次试算</button> <button data-no hidden class="danger">拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-sheet hidden class="primary">生成客户报价单</button> <button data-close>关闭</button>';
+panel.innerHTML=`<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre>
+  <section data-followup hidden>
+    <strong>给客户的补充询问</strong>
+    <p data-question></p>
+    <button data-copy>复制询问</button> <span role="status" data-feedback></span>
+    <label>客户补充回复<textarea rows="3" maxlength="8000" data-reply placeholder="只粘贴客户的新回复，不用重复原文"></textarea></label>
+    <button data-append>追加到原文</button> <small>追加后请核对原文，再点「开始询价」。</small>
+  </section>
+  <label data-choice-label hidden>按这张运价卡计算<select data-choice style="width:100%"></select></label><button data-send>开始询价</button> <button data-yes hidden class="primary">确认本次试算</button> <button data-no hidden class="danger">拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-sheet hidden class="primary">生成客户报价单</button> <button data-close>关闭</button>`;
 panel.className='inquiry-dialog';
 document.body.append(panel);
 const field=panel.querySelector('textarea'),output=panel.querySelector('pre');
@@ -7,11 +15,52 @@ const button=name=>panel.querySelector('[data-'+name+']');
 const activeInquiryKey='freightpilot.activeLocalInquiry';
 let jobId, timer, needsOriginal=false;
 let currentTrial=null;
+const reply=button('reply'),question=button('question'),feedback=button('feedback');
+function followup(text){
+  button('followup').hidden=!text;
+  question.textContent=text||'';
+  feedback.textContent='';
+  button('append').disabled=!(reply.value||'').trim();
+}
+button('copy').onclick=async()=>{
+  const text=question.textContent;
+  if(!text)return;
+  try{
+    await navigator.clipboard.writeText(text);
+    if(text===question.textContent)feedback.textContent='已复制，尚未发送。';
+  }catch{
+    if(text===question.textContent)feedback.textContent='请选中上方询问文字并手动复制。';
+  }
+};
+reply.oninput=()=>{
+  button('append').disabled=!reply.value.trim();
+  feedback.textContent='';
+};
+button('append').onclick=()=>{
+  if(jobId||field.disabled||!reply.value.trim()||button('followup').hidden)return;
+  const combined=field.value+'\n客户补充回复：'+reply.value.trim();
+  if(combined.length>8000){
+    feedback.textContent='合并后超过 8000 字符，请先精简。原文和回复均已保留。';
+    return;
+  }
+  field.value=combined;
+  reply.value='';
+  followup(null);
+  output.textContent='已保留原文并追加客户回复。请核对有无冲突，再点「开始询价」。';
+  field.focus?.();
+  field.scrollTop=field.scrollHeight;
+};
 function setTrial(trial){
   currentTrial=trial;
   button('sheet').hidden=!trial;
 }
 field.oninput=()=>{
+  if(!button('followup').hidden){
+    question.textContent='';
+    button('copy').hidden=true;
+    if(!(reply.value||'').trim())followup(null);
+    output.textContent='询价内容已修改，请核对后重新询价。';
+  }
   if(!currentTrial)return;
   setTrial(null);
   output.textContent='询价内容已修改，请重新试算。';
@@ -45,6 +94,8 @@ async function api(path,body){
   return data;
 }
 function display(job){
+  followup(job.status==='not_calculated'?job.question:null);
+  button('copy').hidden=!job.question;
   setTrial(job.status==='done'?job.trial:null);
   needsOriginal=false;
   const busy=['running','review'].includes(job.status);
@@ -102,6 +153,12 @@ async function refresh(id){
 }
 button('refresh').onclick=()=>refresh(jobId);
 button('send').onclick=async()=>{
+  if(jobId||field.disabled)return;
+  if((reply.value||'').trim()){
+    feedback.textContent='有尚未追加的回复。请先追加或清空回复。';
+    return;
+  }
+  followup(null);
   setTrial(null);
   field.disabled=button('send').disabled=true;
   output.textContent='正在提交询价…';

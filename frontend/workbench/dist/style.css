@@ -467,6 +467,11 @@ a.stat:hover .stat-label span{color:var(--clay);transform:translateX(3px)}
 .inquiry-dialog pre:empty{display:none}
 .inquiry-dialog [data-choice-label]{display:block;margin-bottom:12px}
 .inquiry-dialog [hidden]{display:none!important}
+.inquiry-dialog [data-followup]{margin:14px 0;padding:16px;background:var(--well);border:1px solid var(--line);border-radius:var(--radius)}
+.inquiry-dialog [data-followup] p{margin:6px 0 10px;line-height:1.65}
+.inquiry-dialog [data-followup] label{display:block;margin-top:14px}
+.inquiry-dialog [data-reply]{display:block;width:100%;margin:6px 0 10px;resize:vertical}
+.inquiry-dialog [data-feedback],.inquiry-dialog [data-followup] small{font-size:13px;line-height:1.6}
 /* 侧栏底部：当前登录账号和退出 */
 .signed-in{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:13px;color:var(--muted)}
 .signed-in span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}

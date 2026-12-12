@@ -224,3 +224,47 @@ test('elements toggled with the hidden attribute carry no inline display that wo
   assert.doesNotMatch(source,/\shidden\s[^>]*style="[^"]*display/);
   assert.doesNotMatch(source,/style="[^"]*display[^"]*"[^>]*\shidden[\s>]/);
 });
+
+test('follow-up appends only the reply and requires a fresh explicit request and approval',async()=>{
+  const storage=new Map(),w=workbench(storage);
+  const field=w.el('textarea'),reply=w.button('reply'),question='整票总毛重是多少公斤？';
+  field.value='美国空运，带电，3箱';
+  w.responses.push(()=>response(202,{id:'one',status:'not_calculated',detail:'请补充总毛重',question}));
+  await w.button('send').onclick();
+  assert.equal(w.button('followup').hidden,false);
+  assert.equal(w.button('question').textContent,question);
+  await w.button('copy').onclick();
+  assert.match(w.button('feedback').textContent,/手动复制/);
+  reply.value='  整票总重50kg。  ';
+  reply.oninput();
+  await w.button('send').onclick();
+  assert.match(w.button('feedback').textContent,/尚未追加/);
+  w.button('append').onclick();
+  assert.equal(field.value,'美国空运，带电，3箱\n客户补充回复：整票总重50kg。');
+  assert.equal(reply.value,'');
+  assert.equal(w.button('followup').hidden,true);
+  assert.equal(w.requests.length,1);
+  assert.equal(storage.size,0);
+  w.responses.push(()=>response(202,pending));
+  await w.button('send').onclick();
+  assert.equal(w.requests[1].body.prompt,field.value);
+  assert.equal(w.button('yes').hidden,false);
+  assert.equal(w.button('sheet').hidden,true);
+});
+
+test('too long or edited replies never truncate the original or keep a stale question',async()=>{
+  const w=workbench(),field=w.el('textarea'),reply=w.button('reply');
+  field.value='合'.repeat(7998);
+  w.responses.push(()=>response(202,{id:'one',status:'not_calculated',detail:'请补充',question:'请问总重？'}));
+  await w.button('send').onclick();
+  reply.value='50kg';
+  w.button('append').onclick();
+  assert.equal(field.value.length,7998);
+  assert.equal(reply.value,'50kg');
+  assert.match(w.button('feedback').textContent,/8000/);
+  field.value='美国空运';field.oninput();
+  assert.equal(w.button('copy').hidden,true);
+  assert.equal(w.button('question').textContent,'');
+  w.button('append').onclick();
+  assert.equal(field.value,'美国空运\n客户补充回复：50kg');
+});

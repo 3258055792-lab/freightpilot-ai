@@ -27,6 +27,19 @@ function systemPrompt(routes) {
 
 // A tool-free reply may suggest fields to ask for. Never render its free-form
 // claims about prices, approvals or orders as a result of the workbench.
+const questions = {
+  目的国: '这票货要发往哪个国家？',
+  货类: '具体是什么货物，是否带电池或含液体、粉末等特殊成分？',
+  整票总毛重: '含包装在内，整票总毛重是多少公斤？',
+  总体积: '整票总体积是多少立方米？',
+  件数: '一共多少件？',
+  收件邮编: '收件地的邮编是多少？',
+  运输方式: '您希望走哪种运输方式？',
+};
+function customerQuestion(ask) {
+  return '您好，想跟您确认一下，' + ask.map(key => questions[key]).join('') + '谢谢！';
+}
+
 function followup(prompt, text, routes) {
   const extracted = extract(prompt);
   const {fields} = extracted;
@@ -39,11 +52,17 @@ function followup(prompt, text, routes) {
   if (!fields.weight) ask.push('整票总毛重');
   if (!fields.volume && /体积|方数|cbm|volume/i.test(hint)) ask.push('总体积');
   if (/件数|箱数|cartons?|pieces?/i.test(hint) && !pieceCount(prompt, extracted)) ask.push('件数');
-  if (/邮编|邮政编码|zip|postcode|\bcep\b/i.test(hint) && !recipientPostcode(prompt)) ask.push('收件邮编');
+  // Do not ask for personal location information solely on a model's suggestion.
+  // Mixed routes can wait for a specific card to require a recipient zone.
+  const matching=routes.filter(r=>prompt.includes(r.country)&&prompt.includes(r.mode_label));
+  if (matching.length && matching.every(r=>r.requires_postcode) && !recipientPostcode(prompt)) ask.push('收件邮编');
   if (/运输方式|运输模式|transport mode/i.test(hint)
     && !routes.some(r => prompt.includes(r.mode_label))) ask.push('运输方式');
-  if (!ask.length) return '本次未试算。请操作员核对目的国、运输方式及货类是否有对应的已确认运价卡。';
-  return '本次未试算。请补充' + new Intl.ListFormat('zh-CN').format(ask) + '。';
+  if (!ask.length) return {reason: '本次未试算。请操作员核对目的国、运输方式及货类是否有对应的已确认运价卡。'};
+  return {
+    reason: '本次未试算。请补充' + new Intl.ListFormat('zh-CN').format(ask) + '。',
+    question: customerQuestion(ask),
+  };
 }
 
 // Compare as decimals, just as the rate store does. Number('10.0000000000000001')
@@ -207,7 +226,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
     emit({type: 'model_response', round, model: data.model ?? config.model, usage: data.usage ?? null});
     const calls = reply.tool_calls ?? [];
     if (!Array.isArray(calls) || calls.length > 4) throw Error('Invalid tool batch');
-    if (!calls.length) return done({status: 'not_calculated', reason: followup(prompt, reply.content, routes)});
+    if (!calls.length) return done({status: 'not_calculated', ...followup(prompt, reply.content, routes)});
     messages.push({role: 'assistant', content: reply.content ?? null, tool_calls: calls});
     for (const call of calls) {
       if (call.type !== 'function' || typeof call.id !== 'string' || seen.has(call.id)) throw Error('Invalid or duplicate tool call');
@@ -219,7 +238,8 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
       if (!args || Array.isArray(args) || typeof args !== 'object') throw Error('Tool arguments must be an object');
       if (tool.name === 'rate_quote') {
         const issue = quantityIssue(prompt, args);
-        if (issue) return done({status: 'not_calculated', reason: issue});
+        if (issue) return done({status: 'not_calculated', reason: issue,
+          ...(!extract(prompt).fields.weight ? {question: customerQuestion(['整票总毛重'])} : {})});
       }
       emit({type: 'tool_call', id: call.id, name: tool.name, args});
       let result;
@@ -229,7 +249,11 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
         result = {status: 'error', reason: error?.status ? error.message : '工具执行失败'};
       }
       emit({type: 'tool_result', id: call.id, name: tool.name, result});
-      if (result.status === 'blocked') return done({status: 'not_calculated', reason: '本次未试算。' + result.reason});
+      if (result.status === 'blocked') return done({
+        status: 'not_calculated',
+        reason: result.reason.includes('本次未试算') ? result.reason : '本次未试算。' + result.reason,
+        ...(result.missing === 'postcode' ? {question: customerQuestion(['收件邮编'])} : {}),
+      });
       if (result.status === 'error') return done({status: 'error', reason: '本次未试算。' + result.reason});
       if (tool.name === 'rate_quote') return done({status: 'quoted', quote: result});
       messages.push({role: 'tool', tool_call_id: call.id, content: JSON.stringify(result)});

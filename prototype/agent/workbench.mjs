@@ -134,6 +134,7 @@ async function handleAccounts(req,res,{origin,auth,me},path,json){
 function snapshot(job) {
   const {id,status,detail,choices}=job;
   if(job.trial)return {id,status,detail,trial:job.trial};
+  if(status==='not_calculated'&&job.question)return {id,status,detail,question:job.question};
   return status==='review'&&choices?.length>1?{id,status,detail,choices}:{id,status,detail};
 }
 // 两个试算入口共用同一条出单路径。浏览器只携带本次试算编号，不能改写运价卡、货量或核对版本。
@@ -164,7 +165,12 @@ async function processInquiry(job,prompt,jobs,rateDb,trials) {
     else signal.addEventListener('abort',expire,{once:true});
   })};
   try {
-    const r=await runRateInquiry({prompt,rateDb,approval});
+    const r=await runRateInquiry({prompt,rateDb,approval,onEvent:({type,name})=>{
+      if(job.status!=='running')return;
+      if(type==='tool_call'&&name==='rate_cards_find')job.detail='正在查找已确认的运价卡…';
+      if(type==='tool_result'&&name==='rate_cards_find')job.detail='已查运价库，正在核对询价条件…';
+      if(type==='tool_call'&&name==='rate_quote')job.detail='正在核对运价卡与货量，尚未试算…';
+    }});
     const receipt=r.status==='quoted'?rateQuoteReceipt(r.quote):null;
     if(receipt) {
       job.status=receipt.ok?'done':'not_calculated';
@@ -176,6 +182,7 @@ async function processInquiry(job,prompt,jobs,rateDb,trials) {
     } else if(r.status==='not_calculated') {
       job.status='not_calculated';
       job.detail=r.reason;
+      if(r.question)job.question=r.question;
     } else {
       job.status='error';
       job.detail=r.reason||inquiryRetryMessage;

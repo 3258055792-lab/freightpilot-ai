@@ -103,7 +103,7 @@ export function rateToolRegistry({approval, rateDb, date: quoteDate, checkRoute}
         : route.find(c => c.validity_state === 'valid') ?? route.find(c => c.validity_state === 'unknown');
       const choices = proposed ? [proposed, ...route.filter(c => c !== proposed && usable(c))] : [];
       if (!proposed) return JSON.stringify(blocked(`这条线路已确认的运价卡在报价日 ${date} 都不在有效期内，请先更新运价。`));
-      if (proposed.needs_postcode && !args.postcode) return JSON.stringify(blocked('这张卡按邮编分区计价，需要客户提供收件邮编。'));
+      if (proposed.needs_postcode && !args.postcode) return JSON.stringify({...blocked('这张卡按邮编分区计价，需要客户提供收件邮编。'), missing:'postcode'});
       const others = choices.slice(1);
       if (!approval || typeof approval.request !== 'function' || !exec.signal || exec.signal.aborted) {
         return JSON.stringify(blocked('当前没有可用的操作员确认通道，停止试算。'));
@@ -142,7 +142,7 @@ export function rateToolRegistry({approval, rateDb, date: quoteDate, checkRoute}
       const chosenKey = typeof outcome === 'object' && outcome.choice ? outcome.choice : cardKey(proposed);
       const card = choices.find(c => cardKey(c) === chosenKey);
       if (!card) return JSON.stringify(blocked('操作员选的运价卡不在候选里，本次未试算。'));
-      if (card.needs_postcode && !shipment.postcode) return JSON.stringify(blocked('所选的卡按邮编分区计价，需要客户提供收件邮编。'));
+      if (card.needs_postcode && !shipment.postcode) return JSON.stringify({...blocked('所选的卡按邮编分区计价，需要客户提供收件邮编。'), missing:'postcode'});
       const result = await store({op: 'quote', book: card.book, card: card.card, shipment, date, review_id: card.review_id}, rateDb);
       return JSON.stringify({status: 'quoted', card, chosen_by_operator: card !== proposed, replaced_outdated: proposed !== modelPick && card === proposed, date, shipment, result});
     },

@@ -182,6 +182,7 @@ test('a reply without a tool call becomes a follow-up, never a price', async t =
   await ready;
   let result = await runRateInquiry({date: day, prompt: '美国空运', rateDb, baseUrl, fetchImpl: model({role: 'assistant', content: '请补充货类和整票总毛重。'}).fetchImpl});
   assert.deepEqual([result.status, result.reason], ['not_calculated', '本次未试算。请补充货类和整票总毛重。']);
+  assert.match(result.question,/具体是什么货物.*整票总毛重/);
   result = await runRateInquiry({date: day, prompt: '美国空运', rateDb, baseUrl, fetchImpl: model({role: 'assistant', content: '大约 300 美元。'}).fetchImpl});
   assert.doesNotMatch(result.reason, /300/);
 });
@@ -190,13 +191,35 @@ test('a model reply alone cannot announce a price or a completed action', async 
   const {rateDb, ready} = store(t);
   await ready;
   for (const content of ['运费为 USD 300。', '约 ¥1,850.00。', '已下单，运费一千八百元。', '已经发给客户了。',
-    '目的国美国，货类带电，件数3箱，运输方式空运，请补充总毛重。']) {
+    '目的国美国，货类带电，件数3箱，运输方式空运，请补充总毛重和邮编。']) {
     const result = await runRateInquiry({date: day, prompt: '美国空运，蓝牙耳机，带电，3箱，请报价', rateDb,
       baseUrl, fetchImpl: model({role: 'assistant', content}).fetchImpl});
     assert.equal(result.status, 'not_calculated');
     assert.match(result.reason, /整票总毛重/);
     assert.doesNotMatch(result.reason, /300|1,850|下单|一千|发给客户|目的国|货类|箱数|件数|运输方式/);
+    assert.equal(result.question,'您好，想跟您确认一下，含包装在内，整票总毛重是多少公斤？谢谢！');
   }
+});
+
+test('an unsupported route with complete quantities does not produce a customer question or repeat the model reply', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const result=await runRateInquiry({date:day,prompt:'美国空运，带电，整票总毛重50kg，总体积0.3CBM，3箱收件邮编10001',rateDb,
+    baseUrl,fetchImpl:model({role:'assistant',content:'货类、件数、总体积、目的地、邮编、运输方式，已报价 USD 500'}).fetchImpl});
+  assert.equal(result.status,'not_calculated');
+  assert.equal(result.question,undefined);
+  assert.match(result.reason,/操作员核对/);
+  assert.doesNotMatch(result.reason,/USD/);
+});
+
+test('only routes requiring a delivery zone ask the customer for a postcode',async t=>{
+  const {rateDb,ready}=store(t,['TRUCK']);
+  await ready;
+  const prompt='美国卡派，普货，总毛重10kg，3箱';
+  const result=await runRateInquiry({date:day,prompt,rateDb,baseUrl,
+    fetchImpl:model({role:'assistant',content:'请补充邮编和重量'}).fetchImpl});
+  assert.match(result.question,/邮编/);
+  assert.doesNotMatch(result.question,/毛重/);
 });
 
 test('a wrong zone, changed quantities or missing gross weight stop before operator review', async t => {
