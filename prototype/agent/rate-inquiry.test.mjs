@@ -91,6 +91,77 @@ test('pending cards and other categories cannot be priced, even if the model nam
   }
 });
 
+test('explicit route conflicts stop before approval even when the wrong card and arguments agree', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const wrongCategory = {...quoteArgs, card: 'AIR-美国-普货', category: '普货'};
+  const approval = approve('allowed-once');
+  for (const [prompt, args, expected] of [
+    [inquiry, wrongCategory, '货类'],
+    ['美国空运带电货，0.3CBM，50kg，3箱', wrongCategory, '货类'],
+    [inquiry.replace('美国', '德国'), quoteArgs, '目的国'],
+    [inquiry.replace('目的国：美国', '从美国空运到德国'), quoteArgs, '目的国'],
+    [inquiry.replace('目的国：美国', '这票从美国发德国'), quoteArgs, '目的国'],
+    [inquiry.replace('目的国：美国', '目的国美国，目的国已改为巴西'), quoteArgs, '目的国'],
+    [inquiry.replace('目的国：美国', '经美国中转，最终发往巴西'), quoteArgs, '目的国'],
+    [inquiry.replace('空运', '海运'), quoteArgs, '运输方式'],
+    ['从中国走海运到美国，带电，0.3CBM，50kg，3箱', quoteArgs, '运输方式'],
+    ['Country of destination: Germany; Transport mode: air; 带电，0.3CBM，50kg，3箱', quoteArgs, '目的国'],
+    ['País de destino: Estados Unidos; Modal: marítimo; 带电，0.3CBM，50kg，3箱', quoteArgs, '运输方式'],
+  ]) {
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: model(call('rate_quote', args, 'a')).fetchImpl});
+    assert.equal(result.status, 'not_calculated', prompt);
+    assert.match(result.reason, new RegExp(expected + '与客户原文不一致'));
+    assert.equal(result.quote, undefined);
+    assert.equal(approval.calls.length, 0);
+  }
+});
+
+test('origin, transit, old and negated statements do not overrule a current request; uncertainty goes to the operator', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const [route, warning] of [
+    ['从德国空运到美国，带电', false],
+    ['发件国：德国，经英国中转，目的国：美国，空运，带电', false],
+    ['上一票海运到德国，不是普货，不走海运，本票从中国空运到美国，带电', false],
+    ['以前发往德国，不需要送到德国，改发美国，空运，带电', false],
+    ['先发货到德国，中转后发美国，空运，带电', false],
+    ['始发德国，空运，带电', true],
+    ['发往德国，目的国已经改为美国，空运，带电', false],
+    ['País de origem: Brasil; País de destino: Estados Unidos; Modal: aéreo; 带电', false],
+    ['From Germany via Brazil to USA; Mode of transport: air freight; 带电', false],
+    ['发件地：德国，经巴西中转，海运或空运，货类待核实', true],
+    ['目的国：美国，空运，海运，带电', true],
+  ]) {
+    const approval = approve('allowed-once');
+    const result = await runRateInquiry({date: day, rateDb, prompt: route + '，0.3CBM，50kg，3箱', approval, baseUrl,
+      fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+    assert.equal(result.status, 'quoted', route);
+    assert.equal(approval.calls.length, 1);
+    assert.equal(approval.calls[0].reason.includes('请人工核对'), warning, route);
+    assert.deepEqual(result.quote.result.totals, {CNY: '1850.00'});
+  }
+});
+
+test('returning and reconfirming the card during operator review invalidates the original approval', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = {async request() {
+    for (const action of ['return', 'confirm']) {
+      const review = await rateStore({op: 'review', book: 1, action, cards: [quoteArgs.card], by: '合成核对人', note: '重新核对'}, rateDb);
+      assert.equal(review.http_status, 200);
+    }
+    return 'allowed-once';
+  }};
+  const run = approval => runRateInquiry({date: day, rateDb, prompt: inquiry, approval, baseUrl,
+    fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+  const stale = await run(approval);
+  assert.match(stale.reason, /确认记录已变化/);
+  assert.equal(stale.quote, undefined);
+  const fresh = await run(approve('allowed-once'));
+  assert.deepEqual(fresh.quote.result.totals, {CNY: '1850.00'});
+});
+
 test('quantities must match the inquiry and an empty store stops before the model', async t => {
   const {rateDb, ready} = store(t);
   await ready;

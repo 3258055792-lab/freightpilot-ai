@@ -106,6 +106,78 @@ function quantityIssue(prompt, args) {
   return '';
 }
 
+// Compare exact country names across the languages used in inquiries. A country
+// outside the rate book must still be recognizable as a different destination.
+const regions = new Map([['USA', 'US'], ['EUA', 'US'], ['UK', 'GB']]);
+for (const locale of ['zh-CN', 'en', 'pt']) {
+  const names = new Intl.DisplayNames([locale], {type: 'region', fallback: 'none'});
+  for (let n = 0; n < 26 * 26; n++) {
+    const code = String.fromCharCode(65 + Math.floor(n / 26), 65 + n % 26);
+    const name = names.of(code);
+    if (name) {
+      regions.set(name.toLowerCase(), code);
+      regions.set(code, code); // ISO abbreviations only in uppercase: "to us" is ambiguous.
+    }
+  }
+}
+const region = text => regions.get(text) ?? regions.get(text.toLowerCase());
+const modes = new Map([
+  ['air', ['空运', 'air', 'air freight', 'aéreo', 'aereo']],
+  ['sea', ['海运', 'sea', 'sea freight', 'ocean', 'ocean freight', 'marítimo', 'maritimo']],
+  ['express', ['快递', '国际快递', 'express']], ['truck', ['卡派', 'truck']], ['rail', ['铁路', 'rail']],
+].flatMap(([mode, labels]) => labels.map(label => [label, mode])));
+
+// Only explicit, unambiguous facts can veto a card. In particular, finding
+// a country somewhere in a sentence does not make it the destination.
+function checkRoute(prompt, routes, card, args) {
+  const countries = new Set(), transport = new Set(), cargo = new Set();
+  const categories = new Set(['普货', '带电', ...routes.flatMap(r => r.categories)]);
+  const addCountry = (value, revised = false) => {
+    const code = region(value);
+    if (revised) countries.clear();
+    if (code) countries.add(code);
+  };
+  const addMode = value => { const mode = modes.get(value.toLowerCase()); if (mode) transport.add(mode); };
+  const addCategory = value => {
+    if (categories.has(value)) cargo.add(value);
+    else if (value === '带电货') cargo.add('带电');
+  };
+  for (const part of prompt.normalize('NFKC').split(/[,;。!?\n]|而是/)) {
+    const text = part.trim().replace(/\.$/, '').replace(/\s+/g, ' ');
+    if (!text || /之前|上一票|上次|此前|以前|原计划|原来|如果|假如|例如|先(?:到|发|寄|运|送)|\b(?:previous|previously|if|last time|antes|anterior)\b/i.test(text)) continue;
+    if (/不(?!丹)|并非|请勿|别走|别发|别寄|取消|\b(?:not|instead of|não)\b/i.test(text)) continue;
+    const destination = /^(?:最终|final )?(?:目的国|目的地|收件国家|destination(?: country)?|country of destination|pa[ií]s de destino|destino)\s*(?:(?:已经|已|现)?改为|改成|[:=为是])?\s*(.+)$/i.exec(text);
+    if (destination) addCountry(destination[1], /改为|改成|最终|final /i.test(text));
+    const direction = /(?:到|至|寄往|发往|运往|送往|寄去|发去|(?<!始)发|寄|→|->|\bto |\bpara )\s*([^发寄到至→]{1,64})$/i.exec(text);
+    if (direction) addCountry(direction[1], /改发|改寄|最终/.test(text));
+
+    const category = text.replace(/^(?:货物类别|货类|货物类型|(?:cargo )?category|tipo de carga)\s*[:=为是]?\s*/i, '');
+    addCategory(category);
+    const mode = text.replace(/^(?:运输方式|运输模式|transport mode|mode of transport|modal(?: de transporte)?|modo de transporte)\s*[:=为是]?\s*/i, '');
+    addMode(mode.replace(/^(?:只走|走|用|选择|选|采用|by )/i, ''));
+    // A short route such as “美国空运带电货” names the destination. In
+    // “德国空运到美国” only the endpoint on the right is the destination.
+    const short = /^(.+?)(空运|海运|卡派|快递|铁路)(.*)$/.exec(text);
+    if (short && region(short[1]) && (!short[3] || categories.has(short[3]) || short[3] === '带电货')) {
+      addCountry(short[1]);
+      addMode(short[2]);
+      addCategory(short[3]);
+    }
+    if (direction && region(direction[1])) {
+      const leg = /(空运|海运|快递|卡派|铁路)$/.exec(text.slice(0, direction.index).trim());
+      if (leg) addMode(leg[1]);
+    }
+  }
+  const verify = [];
+  for (const [label, stated, proposed] of [
+    ['目的国', countries, region(card.country)], ['运输方式', transport, card.mode], ['货类', cargo, args.category],
+  ]) {
+    if (!proposed || stated.size !== 1) verify.push(label);
+    else if (!stated.has(proposed)) return {issue: '所选运价卡的' + label + '与客户原文不一致，请核对后重新询价。'};
+  }
+  if (verify.length) return {warning: '未能从原文唯一核实' + verify.join('、') + '。请人工核对，不确定时先向客户补问。'};
+}
+
 export async function runRateInquiry({prompt, rateDb, approval, registry, date, fetchImpl = fetch, model, baseUrl, maxRounds = 6, onEvent = () => {}}) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) throw Error('Invalid inquiry');
   const events = [];
@@ -121,7 +193,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
   const config = settings();
   if (model) config.model = model;
   if (baseUrl) { config.baseUrl = baseUrl; config.mode = 'local'; delete config.apiKey; }
-  const tools = registry ?? rateToolRegistry({approval, rateDb, date});
+  const tools = registry ?? rateToolRegistry({approval, rateDb, date, checkRoute: (card, args) => checkRoute(prompt, routes, card, args)});
   const schema = [...tools.values()].map(t => ({type: 'function', function: {name: t.name, description: t.description, parameters: t.parameters}}));
   const messages = [{role: 'system', content: systemPrompt(routes)}, {role: 'user', content: prompt}];
   const seen = new Set();
