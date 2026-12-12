@@ -253,6 +253,28 @@ test('invalid shipment counts get a targeted question without asking the model t
   assert.equal(approval.calls.length, 0);
 });
 
+test('ambiguous totals get a single local follow-up, while a distinct gross total remains usable', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const stub = model();
+  const approval = approve('allowed-once');
+  for (const weight of ['31kg，整票总毛重另写为45kg', '25-30kg', '约50kg', '0kg', '净重50kg']) {
+    const result = await runRateInquiry({date: day, prompt: inquiry.replace('50kg', weight), rateDb, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', weight);
+    assert.match(result.reason, /无法确定唯一的整票总毛重/);
+    assert.match(result.question, /整票总毛重/);
+    assert.doesNotMatch(result.question, /立方米|多少件|运价|kg/);
+  }
+  const mixed = await runRateInquiry({date: day, prompt: '空运，约20kg，0.2方或0.4方，1.5箱', rateDb, approval, baseUrl, fetchImpl: stub.fetchImpl});
+  assert.match(mixed.question, /总毛重.*总体积.*多少件/);
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+  const good = await runRateInquiry({date: day, prompt: inquiry.replace('50kg','净重40kg，整票总毛重50kg'), rateDb, approval, baseUrl,
+    fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+  assert.equal(good.status, 'quoted', good.reason);
+  assert.deepEqual(good.quote.result.totals, {CNY: '1850.00'});
+});
+
 test('customer totals omitted by the model are visible at approval and determine chargeable weight', async t => {
   const {rateDb, ready} = store(t);
   await ready;

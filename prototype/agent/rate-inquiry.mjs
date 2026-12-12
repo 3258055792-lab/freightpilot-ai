@@ -104,7 +104,6 @@ function quantityIssue(prompt, extracted, count, args) {
   // exact totals. Put those back on the operator's review, never overwrite
   // a conflicting value or infer a shipment total from a unit quantity.
   if ((args.volume_m3 === undefined || args.volume_m3 === '') && evidence.volume) {
-    if (!fields.volume) return '本次未试算。请核对整票总体积，不能按单件体积或不确定的体积试算。';
     args.volume_m3 = fields.volume;
   }
   if ((args.pieces === undefined || args.pieces === '') && count) args.pieces = Number(count);
@@ -217,10 +216,21 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
 
   const extracted = extract(prompt);
   const packages = pieceEvidence(prompt, extracted);
-  if (packages.evidence.boxes && !packages.fields.boxes) {
+  // A model cannot resolve two competing totals, a range or a per-item
+  // measurement. Ask once for all such fields before sending it the text.
+  // Missing fields still go through the usual route-aware follow-up.
+  const uncertain = [];
+  for (const [field, label] of [['weight', '整票总毛重'], ['volume', '总体积']]) {
+    if (extracted.evidence[field] && !positiveDecimal(extracted.fields[field])) uncertain.push(label);
+  }
+  if (packages.evidence.boxes && !packages.fields.boxes) uncertain.push('件数');
+  if (uncertain.length) {
+    const labels = uncertain.map(label => label === '总体积' ? '整票总体积' : label);
+    const note = uncertain.includes('件数') ? '整票件数须为明确的正整数。' : '';
     return done({status: 'not_calculated',
-      reason: '本次未试算。整票件数须为明确的正整数。请核对并修正询价原文中的件数。',
-      question: customerQuestion(['件数'])});
+      reason: '本次未试算。原文中无法确定唯一的' + new Intl.ListFormat('zh-CN').format(labels) + '。' + note
+        + '核对后请在询价原文中保留确认的整票数值，再点「开始询价」。',
+      question: customerQuestion(uncertain)});
   }
   const config = approvedConfig ? {...approvedConfig} : settings();
   if (model) config.model = model;
