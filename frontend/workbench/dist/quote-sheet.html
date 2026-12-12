@@ -7,13 +7,13 @@
   <script>try{var t=localStorage.getItem('freightpilot-theme');if(t!=='day'&&t!=='night')t=matchMedia('(prefers-color-scheme: light)').matches?'day':'night';document.documentElement.dataset.theme=t}catch(e){}</script>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="qs-page">
   <div class="shell">
   <aside class="sidebar" data-page="rates"><a href="index.html">返回工作台首页</a></aside>
   <main class="main content">
     <h1>客户报价单</h1>
     <p class="tiny no-print">价格由本机运价库按已确认的运价卡重新计算，加价后生成。报价单只在这里预览、打印或下载，系统不会发给客户，请核对后自己发送。</p>
-    <p id="qs-missing" class="notice" hidden>还没有试算。请先在 <a href="rates.html">运价确认</a> 页用已确认的运价卡试算，再点「生成客户报价单」。</p>
+    <p id="qs-missing" class="notice" hidden>请从 <a href="./">模型询价</a> 或 <a href="rates.html">运价确认</a> 完成试算，30 分钟内在同一登录会话点「生成客户报价单」。</p>
     <form id="qs-form" class="card card-body spaced no-print" hidden>
       <p id="qs-source" class="tiny"></p>
       <div class="form-grid">

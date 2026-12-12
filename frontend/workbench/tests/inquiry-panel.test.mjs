@@ -28,8 +28,9 @@ function workbench(saved=new Map()){
     addEventListener(type,callback){if(type==='click')listeners.push(callback);},
     body:{append(element){dialogs.push(element);}},
   };
+  const location={};
   vm.runInNewContext(source,{
-    document,
+    document,location,
     sessionStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     async fetch(path,options){
       requests.push({path,method:options?.method??'GET',body:options?.body?JSON.parse(options.body):undefined});
@@ -50,8 +51,29 @@ function workbench(saved=new Map()){
   async function open(){
     for(const listener of listeners)await listener({target:{closest:selector=>selector==='#local-inquiry'}});
   }
-  return {el,button,requests,responses,poll,timers,open};
+  return {el,button,requests,responses,poll,timers,open,location};
 }
+
+test('only a completed priced inquiry passes its opaque trial to the customer sheet in this tab',async()=>{
+  const storage=new Map(),w=workbench(storage);
+  const trial={book:2,id:'synthetic-trial'};
+  w.el('textarea').value='合成询价';
+  w.responses.push(()=>response(202,pending),()=>response(200,{...done,trial}));
+  await w.button('send').onclick();
+  assert.equal(w.button('sheet').hidden,true);
+  await w.button('yes').onclick();
+  assert.equal(w.button('sheet').hidden,false);
+  w.button('sheet').onclick();
+  assert.equal(w.location.href,'quote-sheet.html');
+  assert.deepEqual(JSON.parse(storage.get('freightpilot.quoteTrial')),trial);
+  w.el('textarea').value='改过的合成询价';
+  w.el('textarea').oninput();
+  assert.equal(w.button('sheet').hidden,true);
+  assert.match(w.el('pre').textContent,/重新试算/);
+  w.responses.push(()=>response(200,{...done,status:'not_calculated',trial}));
+  await w.button('send').onclick();
+  assert.equal(w.button('sheet').hidden,true);
+});
 
 test('a missing inquiry after server restart unlocks the original text and allows a new request',async()=>{
   const w=workbench();

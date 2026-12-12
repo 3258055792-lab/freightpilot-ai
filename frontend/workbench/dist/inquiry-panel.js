@@ -1,11 +1,27 @@
 const panel=document.createElement('dialog');
-panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><label data-choice-label hidden>按这张运价卡计算<select data-choice style="width:100%"></select></label><button data-send>开始询价</button> <button data-yes hidden class="primary">确认本次试算</button> <button data-no hidden class="danger">拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-close>关闭</button>';
+panel.innerHTML='<h2>本地模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre><label data-choice-label hidden>按这张运价卡计算<select data-choice style="width:100%"></select></label><button data-send>开始询价</button> <button data-yes hidden class="primary">确认本次试算</button> <button data-no hidden class="danger">拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-sheet hidden class="primary">生成客户报价单</button> <button data-close>关闭</button>';
 panel.className='inquiry-dialog';
 document.body.append(panel);
 const field=panel.querySelector('textarea'),output=panel.querySelector('pre');
 const button=name=>panel.querySelector('[data-'+name+']');
 const activeInquiryKey='freightpilot.activeLocalInquiry';
 let jobId, timer, needsOriginal=false;
+let currentTrial=null;
+function setTrial(trial){
+  currentTrial=trial;
+  button('sheet').hidden=!trial;
+}
+field.oninput=()=>{
+  if(!currentTrial)return;
+  setTrial(null);
+  output.textContent='询价内容已修改，请重新试算。';
+};
+button('sheet').onclick=()=>{
+  if(!currentTrial)return;
+  try{sessionStorage.setItem('freightpilot.quoteTrial',JSON.stringify(currentTrial));}
+  catch{output.textContent='无法保存试算编号，请允许本标签页使用浏览器存储。';return;}
+  location.href='quote-sheet.html';
+};
 document.addEventListener('click',async event=>{
   if(!event.target.closest('#local-inquiry'))return;
   panel.showModal();
@@ -29,6 +45,7 @@ async function api(path,body){
   return data;
 }
 function display(job){
+  setTrial(job.status==='done'?job.trial:null);
   needsOriginal=false;
   const busy=['running','review'].includes(job.status);
   if(!busy || jobId!==job.id){
@@ -85,9 +102,11 @@ async function refresh(id){
 }
 button('refresh').onclick=()=>refresh(jobId);
 button('send').onclick=async()=>{
-  button('send').disabled=true;
+  setTrial(null);
+  field.disabled=button('send').disabled=true;
+  output.textContent='正在提交询价…';
   try{display(await api('/inquiries',{prompt:field.value}));}
-  catch(e){output.textContent=e.message;button('send').disabled=false;}
+  catch(e){output.textContent=e.message;field.disabled=button('send').disabled=false;}
 };
 for(const [name,decision] of [['yes','approve'],['no','reject']]){
   button(name).onclick=async()=>{

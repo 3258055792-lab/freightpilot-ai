@@ -25,7 +25,13 @@ async function start(t, {users = {'核对员甲': 'synthetic-key-1'}, roles = {}
     const xlsx = join(dir, 'synthetic-quotes.xlsx');
     const env = {...process.env, PYTHONUTF8: '1'};
     execFileSync(python, ['-c', 'import sys; from tests.synthetic_workbook import build; build(sys.argv[1])', xlsx], {cwd: prototype, env});
-    execFileSync(python, ['rate_store.py', 'import', xlsx, template, '--db', rateDb], {cwd: prototype, env, stdio: 'ignore'});
+    let source = template;
+    if (rates === 'current') {
+      source = join(dir, 'synthetic-current.json');
+      const data = JSON.parse(readFileSync(template, 'utf8'), (key, value) => key === 'until' ? '2099-12-31' : value);
+      writeFileSync(source, JSON.stringify(data));
+    }
+    execFileSync(python, ['rate_store.py', 'import', xlsx, source, '--db', rateDb], {cwd: prototype, env, stdio: 'ignore'});
   }
   const server = startWorkbench({port: 0, operatorsFile, rateDb, archiveDir: join(dir, 'cases')});
   t.after(() => new Promise(resolve => {
@@ -50,6 +56,45 @@ async function start(t, {users = {'核对员甲': 'synthetic-key-1'}, roles = {}
   };
   return {dir, operatorsFile, port, request, login, setCookie: c => { cookie = c; }, cookie: () => cookie};
 }
+
+test('customer sheets use the original trial, session and live card approval through print and export', async t => {
+  const w = await start(t, {rates: 'current'});
+  const post = (path, body) => w.request('/rate-books/1/' + path, {method:'POST', body});
+  const sheet = {customer:'合成客户', markup_percent:'10', valid_until:new Date().toLocaleDateString('sv-SE')};
+  const card = 'EXP-德国';
+  const shipment = {destination_country:'德国', category:'普货', weight_kg:'12', volume_m3:'0.06'};
+  const review = action => post('reviews', {action, cards:[card], note:'合成测试'});
+  await w.login('核对员甲', 'synthetic-key-1');
+  const session = w.cookie();
+  assert.equal((await review('confirm')).status, 200);
+  const quote = await (await post('quote', {card, shipment})).json();
+  const trialId = quote.trial.id;
+  const read = {trialId, inspect:true};
+  const source = await (await post('quote-sheet', read)).json();
+  assert.deepEqual(source.shipment, shipment);
+  assert.equal(source.review_id, quote.review_id);
+  assert.equal((await post('quote-sheet', {card, shipment, sheet})).status, 409);
+  assert.equal((await post('quote-sheet', {trialId, shipment:{weight_kg:'1'}, sheet})).status, 400);
+  const preview = await (await post('quote-sheet', {trialId, sheet})).json();
+  assert.equal(preview.internal.cost_totals.CNY, '901.88');
+  assert.equal(preview.sheet.prepared_by, '核对员甲');
+  const excel = {trialId, export:preview.sheet.number};
+  const print = {...excel, validate_only:true};
+  assert.deepEqual((await (await post('quote-sheet', print)).json()).sheet, preview.sheet);
+  assert.match((await post('quote-sheet', excel)).headers.get('content-type'), /spreadsheetml/);
+  const other = await (await post('quote', {card, shipment})).json();
+  assert.equal((await post('quote-sheet', {...print, trialId:other.trial.id})).status, 409);
+  await w.login('核对员甲', 'synthetic-key-1');
+  for (const request of [read, {trialId, sheet}, print, excel]) {
+    assert.equal((await post('quote-sheet', request)).status, 409, 'a new session cannot reuse a previous trial');
+  }
+  w.setCookie(session);
+  assert.equal((await review('return')).status, 200);
+  assert.equal((await review('confirm')).status, 200);
+  for (const request of [{trialId, sheet}, print, excel]) {
+    assert.equal((await post('quote-sheet', request)).status, 409, 'reconfirmation invalidates both source and preview');
+  }
+});
 
 test('operator file keeps only a salted scrypt hash, readable by the owner only', t => {
   const dir = mkdtempSync(join(tmpdir(), 'fp-ops-'));

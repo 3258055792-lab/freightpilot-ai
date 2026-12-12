@@ -559,3 +559,7 @@ html[data-theme=night] .globe-stage{background:radial-gradient(ellipse at 50% 45
 .quote-sheet .quote-extra{margin-top:16px}
 .quote-sheet ol,.quote-sheet ul{padding-left:20px}
 @media print{.no-print,#qs-missing{display:none!important}.quote-sheet{border:0;padding:0;max-width:none}main.content>h1{display:none}}
+@media print {
+  .qs-page:not(.qs-print-ready) .shell { display:none!important }
+  .qs-page:not(.qs-print-ready)::before { content:"请先在报价页面点击「打印 / 存为 PDF」，核对当前运价及有效期后再打印。" }
+}

@@ -74,6 +74,7 @@ const OPEN_READS=[/^\/container-tracking$/,/^\/sop-lookup$/,/^\/rate-books\/\d{1
 const NEEDS=[[/^\/(inquiries(\/.*)?|drafts|case-intake|case-archive)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/quote-sheet$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
 function forbidden(who,method,path){
   if(who.role==='admin')return null;
+  if(path.startsWith('/inquiries/')&&!who.perms.includes('quotes'))return '请先取得询价报价权限。';
   if(ADMIN_ONLY.some(r=>r.test(path))||(method!=='GET'&&ADMIN_WRITE.some(r=>r.test(path))))return '只有管理员能做这个操作。';
   if(method==='GET'||OPEN_READS.some(r=>r.test(path)))return null;
   const need=NEEDS.find(([r])=>r.test(path));
@@ -132,9 +133,19 @@ async function handleAccounts(req,res,{origin,auth,me},path,json){
 }
 function snapshot(job) {
   const {id,status,detail,choices}=job;
+  if(job.trial)return {id,status,detail,trial:job.trial};
   return status==='review'&&choices?.length>1?{id,status,detail,choices}:{id,status,detail};
 }
-async function processInquiry(job,prompt,jobs,rateDb) {
+// 两个试算入口共用同一条出单路径。浏览器只携带本次试算编号，不能改写运价卡、货量或核对版本。
+function rememberTrial(trials,owner,{book,card,shipment,date},result) {
+  if(result.status!=='ok'||!result.lines?.length||result.pending_lines?.some(p=>p.kind==='freight'))return;
+  const id=randomUUID();
+  const source={book,card,shipment,date,review_id:result.review_id};
+  trials.set(id,{owner,source,previews:new Set()});
+  setTimeout(()=>trials.delete(id),30*60*1000).unref();
+  return {id,book};
+}
+async function processInquiry(job,prompt,jobs,rateDb,trials) {
   const approval={request:({reason,signal,choices})=>new Promise(resolve=>{
     job.status='review';
     job.detail=reason;
@@ -158,6 +169,10 @@ async function processInquiry(job,prompt,jobs,rateDb) {
     if(receipt) {
       job.status=receipt.ok?'done':'not_calculated';
       job.detail=receipt.ok?receipt.text:'本次未试算。\n'+receipt.text;
+      if(receipt.ok){
+        const {card,shipment,date,result}=r.quote;
+        job.trial=rememberTrial(trials,job.owner,{book:card.book,card:card.card,shipment,date},result);
+      }
     } else if(r.status==='not_calculated') {
       job.status='not_calculated';
       job.detail=r.reason;
@@ -252,7 +267,7 @@ async function handleWatch(req,res,{origin,watcher,getSource,user},json){
   }
   return json(404,{error:'不存在'});
 }
-async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,rateDb,auth,watcher,archiveDir}) {
+async function handleRequest(req,res,{origin,trackingSource:fixedSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir}) {
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   try {
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
@@ -260,6 +275,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     const path=url.pathname;
     const who=currentUser(req,auth);
     const user=who?.name;
+    const owner=auth?.sessions.get(cookies(req)[auth.cookie]);
     if(auth){
       if(path==='/auth-status'&&req.method==='GET')return json(200,{hasUsers:Object.keys(readOperators(auth.file)).length>0,signedIn:Boolean(who)});
       if(path==='/login'||path==='/logout'||path==='/register'){
@@ -327,15 +343,35 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     const rateBook=/^\/rate-books(?:\/(\d{1,9})(?:\/(reviews|quote|quote-sheet))?)?$/.exec(path);
     if(rateBook){
       const [,number,action]=rateBook;
-      let request;
+      let request,trial;
       if(req.method==='GET' && !number && !action)request={op:'list'};
       else if(req.method==='GET' && number && !action)request={op:'show',book:Number(number)};
       else if(req.method==='POST' && number && action==='reviews')request={...await payload(req,origin,200000),op:'review',book:Number(number),...(user?{by:user}:{})};
-      else if(req.method==='POST' && number && action==='quote')request={...await payload(req,origin),op:'quote',book:Number(number)};
-      // 客户报价单：价格由运价库重新算，报价人取登录账号，不用页面传来的
-      else if(req.method==='POST' && number && action==='quote-sheet'){const {by:ignored,...input}=await payload(req,origin,20000);request={...input,op:'quote_sheet',book:Number(number),...(user?{by:user}:{})};}
+      else if(req.method==='POST' && number && action==='quote'){
+        request={...await payload(req,origin),op:'quote',book:Number(number)};
+        request.date ||= new Date().toLocaleDateString('sv-SE');
+      }
+      else if(req.method==='POST' && number && action==='quote-sheet'){
+        const input=await payload(req,origin,20000);
+        trial=trials.get(input.trialId);
+        if(!trial||trial.owner!==owner||trial.source.book!==Number(number))
+          return json(409,{error:'本次试算已失效，请用原登录会话重新试算。'});
+        if(input.export){
+          if(!trial.previews.has(input.export))return json(409,{error:'请核对当前试算并重新生成预览。'});
+          request={op:'quote_sheet',book:Number(number),export:input.export,validate_only:input.validate_only===true};
+        }else{
+          if(input.inspect===true)return json(200,trial.source);
+          if(Object.keys(input).some(k=>k!=='trialId'&&k!=='sheet'))
+            return json(400,{error:'修改货物或运价卡后请重新试算。'});
+          request={...trial.source,sheet:input.sheet,op:'quote_sheet',...(user?{by:user}:{})};
+        }
+      }
       else return json(405,{error:'请求无效'});
       const answer=await rateStore(request,rateDb);
+      if(trial&&answer.http_status===200&&!request.export)trial.previews.add(answer.body.sheet.number);
+      if(action==='quote'&&answer.http_status===200){
+        answer.body.trial=rememberTrial(trials,owner,request,answer.body);
+      }
       if(action==='quote-sheet'&&answer.http_status===200&&answer.body.xlsx){
         res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':'attachment; filename="'+answer.body.sheet.number+'.xlsx"','Cache-Control':'no-store'});
         return res.end(Buffer.from(answer.body.xlsx,'base64'));
@@ -385,12 +421,12 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       const {prompt}=await payload(req,origin);
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
-      const job={id:randomUUID(),prompt,status:'running',detail:'本地模型正在读取客户询价'};
-      jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb);return json(202,snapshot(job));
+      const job={id:randomUUID(),owner,prompt,status:'running',detail:'模型正在读取客户询价'};
+      jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb,trials);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
       const job=jobs.get(path.slice('/inquiries/'.length));
-      if(!job)return json(404,{error:'询价不存在或已过期'});
+      if(!job||job.owner!==owner)return json(404,{error:'询价不存在或已过期'});
       if(req.method==='POST'){
         const {decision,card}=await payload(req,origin);
         if(!job.decide||!['approve','reject'].includes(decision))return json(409,{error:'当前无法确认'});
@@ -425,11 +461,12 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
     throw TypeError('箱货跟踪来源配置无效。');
   }
   const jobs=new Map();
+  const trials=new Map();
   let origin;
   const auth=operatorsFile?{file:operatorsFile,sessions:new Map(),failures:0,lockedUntil:0,cookie:'fp_session'}:undefined;
   const getSource=()=>trackingSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
   const watcher=watchFile?createWatcher(watchFile,getSource):undefined;
-  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,rateDb,auth,watcher,archiveDir}));
+  const server=createServer((req,res)=>handleRequest(req,res,{origin,trackingSource,trackingFile,jobs,trials,rateDb,auth,watcher,archiveDir}));
   if(watcher&&watchSeconds>0){
     const timer=setInterval(()=>watcher.checkAll().catch(()=>{}),watchSeconds*1000);
     timer.unref();

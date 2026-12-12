@@ -362,7 +362,7 @@ quoteForm.addEventListener('submit', event => {
     if (value) shipment[name] = value;
   }
   const date = quoteForm.elements.date.value || new Date().toLocaleDateString('sv-SE');
-  trial.run({book: current.number, card: card.id, cardName: card.name, shipment, date, review_id: card.review.review_id});
+  trial.run({book: current.number, card: card.id, shipment, date, review_id: card.review.review_id});
 });
 
 const makeSheet = document.querySelector('#make-quote-sheet');
@@ -376,7 +376,7 @@ const trial = createTrial({
     return call('/rate-books/' + book + '/quote', {card, shipment, date, review_id});
   },
   render(result) {
-    makeSheet.hidden = !trial.current;
+    makeSheet.hidden = !trial.current?.result.trial;
     const parts = [];
     const totals = Object.entries(result.totals || {}).map(([c, a]) => a + ' ' + c).join(' + ');
     parts.push(element('p', (result.complete ? '合计 ' : '已计部分合计 ') + (totals || '无'), 'price'));
@@ -395,8 +395,9 @@ quoteForm.addEventListener('input', trial.reset);
 quoteForm.addEventListener('change', trial.reset);
 window.addEventListener('pageshow', event => { if (event.persisted) trial.reset(); });
 makeSheet.addEventListener('click', () => {
-  if (!trial.current || loadingBook) return;
-  localStorage.setItem('freightpilot.quoteSheetRequest', JSON.stringify(trial.current.input));
+  if (!trial.current?.result.trial || loadingBook) return;
+  try { sessionStorage.setItem('freightpilot.quoteTrial', JSON.stringify(trial.current.result.trial)); }
+  catch { status.textContent = '无法保存试算编号，请允许本标签页使用浏览器存储。'; return; }
   location.href = 'quote-sheet.html';
 });
 

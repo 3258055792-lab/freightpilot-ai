@@ -1,7 +1,7 @@
-// 客户报价单（P4-6）。运价确认页试算后，把「哪本运价簿、哪张卡、什么货、哪天」放进 localStorage，跳到这里。
+// 客户报价单（P4-6）。运价试算和模型询价只在当前标签页传递临时试算编号，货量和运价版本取自服务端。
 // 这里只填客户、加价、有效期和条款；价格由服务端运价库重新算（/rate-books/N/quote-sheet），页面传的不算数。
 // 报价单里的值一律用 textContent 写入。系统不发送报价单，由人核对后自己发。
-export const REQUEST_KEY = 'freightpilot.quoteSheetRequest';
+export const REQUEST_KEY = 'freightpilot.quoteTrial';
 const REMEMBER = {company: 'freightpilot.quoteCompany', contact: 'freightpilot.quoteContact', markup_percent: 'freightpilot.quoteMarkup'};
 
 export function addDays(iso, days) {
@@ -62,7 +62,7 @@ export function createPreview({send, render, clear, say, refuse}) {
   };
 }
 
-const CARGO = {weight_kg: ['实重', 'kg'], volume_m3: ['体积', 'm³'], pieces: ['件数', '件']};
+const CARGO = {weight_kg: ['实重', 'kg'], volume_m3: ['体积', 'm³'], pieces: ['件数', '件'], postcode: ['收件邮编', '']};
 
 // 报价单正文（打印的就是这一块）：只有给客户看的内容，没有成本、加价和来源
 export function renderSheet(doc, sheet) {
@@ -114,17 +114,9 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   const form = document.querySelector('#qs-form');
   const status = document.querySelector('#qs-status');
   const result = document.querySelector('#qs-result');
-  let request = null;
-  try { request = JSON.parse(localStorage.getItem(REQUEST_KEY) || 'null'); } catch {}
-  if (!request?.book || !request?.card || !request?.shipment) {
-    document.querySelector('#qs-missing').hidden = false;
-  } else {
-    form.hidden = false;
-    const cargo = Object.entries(request.shipment).filter(([k]) => CARGO[k]).map(([k, v]) => CARGO[k][0] + ' ' + v + ' ' + CARGO[k][1]).join('，');
-    document.querySelector('#qs-source').textContent = '运价簿 ' + request.book + ' · 运价卡 ' + (request.cardName || request.card) + ' · 报价日 ' + request.date + (cargo ? ' · ' + cargo : '');
-    form.elements.valid_until.value = addDays(request.date, 7);
-    for (const [name, key] of Object.entries(REMEMBER)) { const v = localStorage.getItem(key); if (v) form.elements[name].value = v; }
-  }
+  const missing = document.querySelector('#qs-missing');
+  let trial;
+  try { trial = JSON.parse(sessionStorage.getItem(REQUEST_KEY)); } catch {}
 
   const values = () => {
     const v = Object.fromEntries(new FormData(form));
@@ -132,15 +124,38 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
     v.confirm_validity = form.elements.confirm_validity.checked;
     return v;
   };
-  const post = body => fetch('/rate-books/' + request.book + '/quote-sheet', {
+  const post = body => fetch('/rate-books/' + trial.book + '/quote-sheet', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store', body: JSON.stringify(body),
   });
-  const call = () => post({card: request.card, shipment: request.shipment, date: request.date, sheet: sheetInput(values())});
+  async function loadTrial() {
+    if (!Number.isSafeInteger(trial?.book) || !trial.id) { missing.hidden = false; return; }
+    try {
+      const response = await post({trialId: trial.id, inspect: true});
+      const request = await response.json();
+      if (!response.ok) throw Error(request.error || '无法读取试算，请重新试算。');
+      const cargo = Object.entries(request.shipment).filter(([k]) => Object.hasOwn(CARGO, k)).map(([k, v]) => CARGO[k][0] + ' ' + v + ' ' + CARGO[k][1]).join('，');
+      document.querySelector('#qs-source').textContent = '运价簿 ' + request.book + ' · 运价卡 ' + request.card + ' · 报价日 ' + request.date + (cargo ? ' · ' + cargo : '');
+      form.elements.valid_until.value = addDays(request.date, 7);
+      try {
+        for (const [name, key] of Object.entries(REMEMBER)) { const v = localStorage.getItem(key); if (v) form.elements[name].value = v; }
+      } catch { /* 记忆抬头是可选的。 */ }
+      form.hidden = false;
+    } catch (error) {
+      missing.prepend(error.message + ' ');
+      missing.hidden = false;
+    }
+  }
+  loadTrial();
 
   // 预览之后表单有任何改动，旧预览连同打印、下载一起收起来，必须重新预览（Pachat #1419）；还在等的回包也作废（#1436）
   const flow = createPreview({
-    send: () => call(),
-    clear: () => { result.hidden = true; document.querySelector('#qs-sheet').replaceChildren(); },
+    send: () => post({trialId: trial.id, sheet: sheetInput(values())}),
+    clear: () => {
+      result.hidden = true;
+      document.body.classList.remove('qs-print-ready');
+      document.querySelector('#qs-sheet').replaceChildren();
+      document.querySelector('#qs-internal').replaceChildren();
+    },
     say: text => { status.textContent = text; },
     // 系统算不了的费项、没写有效期的运价：要人勾选确认后才能生成
     refuse: body => {
@@ -153,7 +168,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
       return error;
     },
     render: body => {
-      for (const [name, key] of Object.entries(REMEMBER)) localStorage.setItem(key, form.elements[name].value.trim());
+      try { for (const [name, key] of Object.entries(REMEMBER)) localStorage.setItem(key, form.elements[name].value.trim()); } catch {}
       document.querySelector('#qs-sheet').replaceChildren(...renderSheet(document, body.sheet));
       const internal = body.internal;
       const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
@@ -167,22 +182,45 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   });
   form.addEventListener('input', () => flow.edit());
   form.addEventListener('change', () => flow.edit());
+  form.elements.valid_until.addEventListener('input', () => { form.elements.confirm_validity.checked = false; });
   form.addEventListener('submit', event => { event.preventDefault(); flow.preview(); });
 
-  document.querySelector('#qs-print').addEventListener('click', () => window.print());
-  document.querySelector('#qs-xlsx').addEventListener('click', async () => {
+  window.addEventListener('afterprint', () => document.body.classList.remove('qs-print-ready'));
+  async function exportSheet(print) {
     const last = flow.last;
     if (!last) return;
+    status.textContent = '正在核验预览、运价与有效期…';
     try {
-      // 服务端按单号取预览时存下的那一份生成 Excel，不再读表单
-      const response = await post({export: last.sheet.number});
-      if (!response.ok) throw Error((await response.json()).error || '下载失败');
-      const url = URL.createObjectURL(await response.blob());
+      const response = await post({trialId: trial.id, export: last.sheet.number, validate_only: print});
+      if (!response.ok) {
+        const {error} = await response.json();
+        if (flow.last !== last) return;
+        flow.edit();
+        status.textContent = error || '核验失败，请重新试算。';
+        return;
+      }
+      const data = print ? await response.json() : await response.blob();
+      if (flow.last !== last) return;
+      if (print) {
+        if (data.sheet?.number !== last.sheet.number) throw Error('报价单号不符，请重新预览。');
+        document.querySelector('#qs-sheet').replaceChildren(...renderSheet(document, data.sheet));
+        document.body.classList.add('qs-print-ready');
+        status.textContent = '报价单核验通过。请在打印前核对客户信息。';
+        window.print();
+        return;
+      }
+      const url = URL.createObjectURL(data);
       const a = document.createElement('a');
       a.href = url; a.download = last.sheet.number + '.xlsx'; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status.textContent = '已请求下载 Excel，请核对后再发送。';
     } catch (error) {
-      status.textContent = error.message;
+      if (flow.last === last) {
+        document.body.classList.remove('qs-print-ready');
+        status.textContent = error.message;
+      }
     }
-  });
+  }
+  document.querySelector('#qs-print').addEventListener('click', () => exportSheet(true));
+  document.querySelector('#qs-xlsx').addEventListener('click', () => exportSheet(false));
 }
