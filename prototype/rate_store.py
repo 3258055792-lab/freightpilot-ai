@@ -23,7 +23,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import base64
+
 import import_rates
+import quote_sheet
 import rate_model
 
 DEFAULT_DB = Path.home() / 'FreightPilot-private' / 'workbench' / 'rates.db'
@@ -77,6 +80,16 @@ def connect(path):
             by TEXT NOT NULL,
             at TEXT NOT NULL,
             note TEXT
+        );
+        CREATE TABLE IF NOT EXISTS quote_sheets (
+            number TEXT PRIMARY KEY,
+            book INTEGER NOT NULL REFERENCES books(id),
+            card_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            by TEXT NOT NULL,
+            request_json TEXT NOT NULL,
+            priced_json TEXT NOT NULL,
+            body_json TEXT NOT NULL
         );
         CREATE TRIGGER IF NOT EXISTS events_append_only_update BEFORE UPDATE ON events
             BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
@@ -236,6 +249,61 @@ def quote(connection, number, payload):
         raise StoreError(400, f'货物信息有误：{error}')
 
 
+def priced(result):
+    """What the rate store priced, to tell whether the rates changed between preview and export."""
+    return {'status': result.get('status'), 'lines': [[l['name'], l['amount'], l['currency']] for l in result.get('lines') or []],
+            'pending': [p['name'] for p in result.get('pending_lines') or []]}
+
+
+def export_quote_sheet(connection, number, payload):
+    """Excel from the sheet saved at preview, never from the form again (Pachat #1419)."""
+    sheet_number = payload.get('export')
+    if not isinstance(sheet_number, str):
+        raise StoreError(400, '报价单号无效')
+    row = connection.execute('SELECT * FROM quote_sheets WHERE number = ? AND book = ?', (sheet_number, number)).fetchone()
+    if not row:
+        raise StoreError(404, '没有这张报价单，请重新预览')
+    request = json.loads(row['request_json'])
+    try:
+        now_priced = priced(quote(connection, number, request))
+    except StoreError:
+        now_priced = None
+    if now_priced != json.loads(row['priced_json']):
+        raise StoreError(409, '预览之后运价有变化（例如运价卡被退回），这张报价单不能再导出，请重新预览')
+    built = json.loads(row['body_json'])
+    built['xlsx'] = base64.b64encode(quote_sheet.to_xlsx(built['sheet'])).decode('ascii')
+    return built
+
+
+def make_quote_sheet(connection, number, payload):
+    """Price the shipment again on a confirmed card, build the customer quote sheet (quote_sheet.py) and save it."""
+    if payload.get('export') is not None:
+        return export_quote_sheet(connection, number, payload)
+    result = quote(connection, number, payload)
+    card_id = payload['card']
+    card = next(c for c in json.loads(load_book(connection, number)['book_json'])['cards'] if c['id'] == card_id)
+    facts = {'book': number, 'card': card_id, 'country': card['destination']['country'],
+             'mode_label': MODES.get(card.get('mode'), card.get('mode')), 'transit': (card.get('transit') or {}).get('text'),
+             'validity': card.get('validity') or {}}
+    day = payload.get('date') or dt.date.today().isoformat()
+    by = text(payload['by'], '报价人', 64) if payload.get('by') else ''
+    try:
+        built = quote_sheet.build(facts, result, payload.get('sheet'), by, day, payload['shipment'])
+    except quote_sheet.SheetError as error:
+        raise StoreError(error.status, error.message)
+    request = {'card': card_id, 'shipment': payload['shipment'], 'date': day}
+    for _ in range(5):
+        try:
+            with connection:
+                connection.execute('INSERT INTO quote_sheets VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                                   (built['sheet']['number'], number, card_id, now(), by, json.dumps(request, ensure_ascii=False),
+                                    json.dumps(priced(result), ensure_ascii=False), json.dumps(built, ensure_ascii=False)))
+            return built
+        except sqlite3.IntegrityError:  # the same random number on the same day: draw another
+            built['sheet']['number'] = built['sheet']['number'][:-6] + quote_sheet.secrets.token_hex(3).upper()
+    raise StoreError(500, '报价单号重复，请重试')
+
+
 MODES = {'express': '快递', 'air': '空运', 'sea': '海运', 'truck': '卡派', 'rail': '铁路', 'other': '其他'}
 
 
@@ -311,6 +379,8 @@ def handle(request, path=None):
                 return 200, review(connection, number, request)
             if op == 'quote':
                 return 200, quote(connection, number, request)
+            if op == 'quote_sheet':
+                return 200, make_quote_sheet(connection, number, request)
             raise StoreError(400, '未知操作')
         finally:
             connection.close()

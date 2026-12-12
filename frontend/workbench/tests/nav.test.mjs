@@ -44,7 +44,7 @@ test('every page loads the shared sidebar before its own script', () => {
 test('greyed-out entries cover every permission item and point at real controls', () => {
   // 页面上的授权项要和服务端的一致，不然收回授权后有入口没变灰
   assert.deepEqual(Object.keys(NEEDS).sort(),Object.keys(PERMS).sort());
-  const pages=['app.js','index.html','rates.html','tracking.html','tracking-watch.js'].map(f=>readFileSync(new URL('../dist/'+f,import.meta.url),'utf8')).join('\n');
+  const pages=['app.js','index.html','rates.html','tracking.html','tracking-watch.js','quote-sheet.html'].map(f=>readFileSync(new URL('../dist/'+f,import.meta.url),'utf8')).join('\n');
   for (const {sel} of Object.values(NEEDS)) {
     for (const id of sel.match(/#[\w-]+/g)||[]) assert.match(pages,new RegExp('id="'+id.slice(1)+'"'),id);
     for (const [,action] of sel.matchAll(/data-action="([^"]+)"/g)) assert.match(pages,new RegExp("btn\\('[^']+','"+action+"'"),action);

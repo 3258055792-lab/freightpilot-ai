@@ -543,3 +543,19 @@ html[data-theme=night] .globe-stage{background:radial-gradient(ellipse at 50% 45
 .invite-result p{flex-basis:100%;margin:0}
 .signed-in .role{font-size:11px;color:var(--muted);margin-left:6px}
 
+
+/* 客户报价单：预览时是一张白纸样的单据（日夜主题都一样），打印时只印这一张 */
+.quote-sheet{background:#fff;color:#1d1c1a;padding:40px 48px;max-width:820px;border:1px solid var(--line2)}
+.quote-sheet h2{font-size:24px;margin:0 0 4px;color:#1d1c1a}
+.quote-sheet h3{font-size:15px;margin:24px 0 8px;color:#1d1c1a}
+.quote-sheet .quote-sub{margin:0 0 20px;color:#6b665e;letter-spacing:.08em}
+.quote-sheet .quote-meta{display:grid;grid-template-columns:120px 1fr;gap:6px 16px;margin:0 0 20px}
+.quote-sheet .quote-meta dt{color:#6b665e}
+.quote-sheet .quote-meta dd{margin:0}
+.quote-sheet table{width:100%;border-collapse:collapse;color:#1d1c1a}
+.quote-sheet th,.quote-sheet td{border-bottom:1px solid #d8d4cc;padding:8px 6px;text-align:left;background:none;color:#1d1c1a}
+.quote-sheet tfoot th{border-top:2px solid #1d1c1a;font-weight:700}
+.quote-sheet .num{text-align:right;font-variant-numeric:tabular-nums}
+.quote-sheet .quote-extra{margin-top:16px}
+.quote-sheet ol,.quote-sheet ul{padding-left:20px}
+@media print{.no-print,#qs-missing{display:none!important}.quote-sheet{border:0;padding:0;max-width:none}main.content>h1{display:none}}

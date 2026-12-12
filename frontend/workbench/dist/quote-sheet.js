@@ -1,0 +1,188 @@
+// 客户报价单（P4-6）。运价确认页试算后，把「哪本运价簿、哪张卡、什么货、哪天」放进 localStorage，跳到这里。
+// 这里只填客户、加价、有效期和条款；价格由服务端运价库重新算（/rate-books/N/quote-sheet），页面传的不算数。
+// 报价单里的值一律用 textContent 写入。系统不发送报价单，由人核对后自己发。
+export const REQUEST_KEY = 'freightpilot.quoteSheetRequest';
+const REMEMBER = {company: 'freightpilot.quoteCompany', contact: 'freightpilot.quoteContact', markup_percent: 'freightpilot.quoteMarkup'};
+
+export function addDays(iso, days) {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// 表单 → 发给服务端的 sheet
+export function sheetInput(values) {
+  const terms = String(values.terms || '').split('\n').map(t => t.trim()).filter(Boolean);
+  const out = {
+    customer: values.customer, company: values.company, contact: values.contact, note: values.note,
+    markup_percent: values.markup_percent, valid_until: values.valid_until,
+    accept_pending: values.accept_pending === true, confirm_validity: values.confirm_validity === true,
+  };
+  if (terms.length) out.terms = terms;
+  return out;
+}
+
+// 预览只认最新的一次（Pachat #1436）：每次点预览记下表单修订号和请求序号，回包时两者都还是最新才显示。
+// 回包前改了表单（比如客户 A 改成 B），或者后面又点了一次预览，这个回包就作废，不显示、也不给打印和下载。
+export function createPreview({send, render, clear, say, refuse}) {
+  let revision = 0, seq = 0, waiting = 0, last = null;
+  const latest = ticket => ticket.revision === revision && ticket.seq === seq;
+  return {
+    get last() { return last; },
+    edit() {
+      revision++;
+      if (!last && !waiting) return;
+      last = null;
+      clear();
+      say('表单改过了，请重新生成预览后再打印或下载。');
+    },
+    async preview(input) {
+      const ticket = {revision, seq: ++seq};
+      waiting++;
+      last = null;
+      clear();
+      say('正在生成…');
+      let response, body;
+      try {
+        response = await send(input);
+        body = await response.json();
+      } catch (error) {
+        if (latest(ticket)) say(error.message || '生成失败');
+        return null;
+      } finally {
+        waiting--;
+      }
+      if (!latest(ticket)) return null;
+      if (!response.ok) { say(refuse(body) || '生成失败'); return null; }
+      last = body;
+      render(body);
+      say('已生成预览。核对无误后打印或下载，自己发给客户。');
+      return body;
+    },
+  };
+}
+
+const CARGO = {weight_kg: ['实重', 'kg'], volume_m3: ['体积', 'm³'], pieces: ['件数', '件']};
+
+// 报价单正文（打印的就是这一块）：只有给客户看的内容，没有成本、加价和来源
+export function renderSheet(doc, sheet) {
+  const el = (tag, text, cls) => { const e = doc.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+  const parts = [];
+  parts.push(el('h2', sheet.company || '报价单'));
+  parts.push(el('p', '报价单 Quotation', 'quote-sub'));
+  const meta = el('dl', undefined, 'quote-meta');
+  const pairs = [['报价单号', sheet.number], ['客户', sheet.customer], ['报价日', sheet.issued], ['有效期至', sheet.valid_until]];
+  if (sheet.prepared_by) pairs.push(['报价人', sheet.prepared_by]);
+  if (sheet.contact) pairs.push(['联系方式', sheet.contact]);
+  const route = [sheet.route.country, sheet.route.mode, sheet.route.transit ? '时效 ' + sheet.route.transit : ''].filter(Boolean).join(' · ');
+  pairs.push(['线路', route]);
+  for (const [key, value] of Object.entries(sheet.cargo || {})) pairs.push([CARGO[key][0], value + ' ' + CARGO[key][1]]);
+  if (sheet.chargeable_weight_kg) pairs.push(['计费重', sheet.chargeable_weight_kg + ' kg']);
+  for (const [k, v] of pairs) meta.append(el('dt', k), el('dd', v));
+  parts.push(meta);
+  const table = el('table');
+  const head = table.createTHead().insertRow();
+  for (const h of ['费用', '金额', '币种']) head.append(el('th', h));
+  const body = table.createTBody();
+  for (const line of sheet.lines) {
+    const r = body.insertRow();
+    r.append(el('td', line.name), el('td', line.amount, 'num'), el('td', line.currency));
+  }
+  const foot = table.createTFoot();
+  for (const [currency, amount] of Object.entries(sheet.totals)) {
+    const r = foot.insertRow();
+    r.append(el('th', '合计'), el('th', amount, 'num'), el('th', currency));
+  }
+  parts.push(table);
+  if (sheet.extra.length) {
+    parts.push(el('p', '以下费用不含在合计内，按实际发生另计：', 'quote-extra'));
+    const ul = el('ul');
+    for (const item of sheet.extra) ul.append(el('li', item.name));
+    parts.push(ul);
+  }
+  if (sheet.terms.length) {
+    parts.push(el('h3', '条款'));
+    const ol = el('ol');
+    for (const term of sheet.terms) ol.append(el('li', term));
+    parts.push(ol);
+  }
+  if (sheet.note) parts.push(el('p', '备注：' + sheet.note));
+  return parts;
+}
+
+if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
+  const form = document.querySelector('#qs-form');
+  const status = document.querySelector('#qs-status');
+  const result = document.querySelector('#qs-result');
+  let request = null;
+  try { request = JSON.parse(localStorage.getItem(REQUEST_KEY) || 'null'); } catch {}
+  if (!request?.book || !request?.card || !request?.shipment) {
+    document.querySelector('#qs-missing').hidden = false;
+  } else {
+    form.hidden = false;
+    const cargo = Object.entries(request.shipment).filter(([k]) => CARGO[k]).map(([k, v]) => CARGO[k][0] + ' ' + v + ' ' + CARGO[k][1]).join('，');
+    document.querySelector('#qs-source').textContent = '运价簿 ' + request.book + ' · 运价卡 ' + (request.cardName || request.card) + ' · 报价日 ' + request.date + (cargo ? ' · ' + cargo : '');
+    form.elements.valid_until.value = addDays(request.date, 7);
+    for (const [name, key] of Object.entries(REMEMBER)) { const v = localStorage.getItem(key); if (v) form.elements[name].value = v; }
+  }
+
+  const values = () => {
+    const v = Object.fromEntries(new FormData(form));
+    v.accept_pending = form.elements.accept_pending.checked;
+    v.confirm_validity = form.elements.confirm_validity.checked;
+    return v;
+  };
+  const post = body => fetch('/rate-books/' + request.book + '/quote-sheet', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store', body: JSON.stringify(body),
+  });
+  const call = () => post({card: request.card, shipment: request.shipment, date: request.date, sheet: sheetInput(values())});
+
+  // 预览之后表单有任何改动，旧预览连同打印、下载一起收起来，必须重新预览（Pachat #1419）；还在等的回包也作废（#1436）
+  const flow = createPreview({
+    send: () => call(),
+    clear: () => { result.hidden = true; document.querySelector('#qs-sheet').replaceChildren(); },
+    say: text => { status.textContent = text; },
+    // 系统算不了的费项、没写有效期的运价：要人勾选确认后才能生成
+    refuse: body => {
+      const error = String(body?.error || '');
+      if (/另计/.test(error)) {
+        document.querySelector('#qs-pending-row').hidden = false;
+        document.querySelector('#qs-pending-text').textContent = error.replace(/，请确认.*$/, '') + '：我确认在报价单上写成「另计」';
+      }
+      if (/人工确认运价仍然有效/.test(error)) document.querySelector('#qs-validity-row').hidden = false;
+      return error;
+    },
+    render: body => {
+      for (const [name, key] of Object.entries(REMEMBER)) localStorage.setItem(key, form.elements[name].value.trim());
+      document.querySelector('#qs-sheet').replaceChildren(...renderSheet(document, body.sheet));
+      const internal = body.internal;
+      const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
+      document.querySelector('#qs-internal').replaceChildren(
+        el('h2', '内部核对（不打印、不导出）'),
+        el('p', '成本合计 ' + Object.entries(internal.cost_totals).map(([c, a]) => a + ' ' + c).join(' + ') + '，加价 ' + internal.markup_percent + '%，报价合计 ' + Object.entries(body.sheet.totals).map(([c, a]) => a + ' ' + c).join(' + ') + '。'),
+        el('p', '来源：' + internal.file + ' · 运价卡 ' + internal.card + ' · 运价簿 ' + internal.book),
+        ...internal.warnings.map(w => el('p', w)));
+      result.hidden = false;
+    },
+  });
+  form.addEventListener('input', () => flow.edit());
+  form.addEventListener('change', () => flow.edit());
+  form.addEventListener('submit', event => { event.preventDefault(); flow.preview(); });
+
+  document.querySelector('#qs-print').addEventListener('click', () => window.print());
+  document.querySelector('#qs-xlsx').addEventListener('click', async () => {
+    const last = flow.last;
+    if (!last) return;
+    try {
+      // 服务端按单号取预览时存下的那一份生成 Excel，不再读表单
+      const response = await post({export: last.sheet.number});
+      if (!response.ok) throw Error((await response.json()).error || '下载失败');
+      const url = URL.createObjectURL(await response.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = last.sheet.number + '.xlsx'; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+}

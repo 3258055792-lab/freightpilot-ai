@@ -361,8 +361,14 @@ quoteForm.addEventListener('submit', async event => {
   }
   const date = quoteForm.elements.date.value || undefined;
   quoteResult.replaceChildren(element('p', '正在试算…'));
+  makeSheet.hidden = true;
   try {
     const result = await call('/rate-books/' + current.number + '/quote', {card: card.id, shipment, date});
+    // 试算通过（没有被拦下）才能出客户报价单；报价单页面会让服务端按同样的条件重新算一遍
+    if (result.status === 'ok') {
+      sheetRequest = {book: current.number, card: card.id, cardName: card.name, shipment, date: date || new Date().toLocaleDateString('sv-SE')};
+      makeSheet.hidden = false;
+    }
     const parts = [];
     const totals = Object.entries(result.totals || {}).map(([c, a]) => a + ' ' + c).join(' + ');
     parts.push(element('p', (result.complete ? '合计 ' : '已计部分合计 ') + (totals || '无'), 'price'));
@@ -374,6 +380,14 @@ quoteForm.addEventListener('submit', async event => {
   } catch (error) {
     quoteResult.replaceChildren(element('p', error.message, 'notice'));
   }
+});
+
+const makeSheet = document.querySelector('#make-quote-sheet');
+let sheetRequest = null;
+makeSheet.addEventListener('click', () => {
+  if (!sheetRequest) return;
+  localStorage.setItem('freightpilot.quoteSheetRequest', JSON.stringify(sheetRequest));
+  location.href = 'quote-sheet.html';
 });
 
 sheetFilter.addEventListener('change', renderSheets);

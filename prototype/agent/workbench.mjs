@@ -31,6 +31,8 @@ files.set('fx.html', 'text/html');
 files.set('fx.js', 'text/javascript');
 files.set('rates.html', 'text/html');
 files.set('rates.js', 'text/javascript');
+files.set('quote-sheet.html', 'text/html');
+files.set('quote-sheet.js', 'text/javascript');
 files.set('rates-review.js', 'text/javascript');
 files.set('nav.js', 'text/javascript');
 files.set('login.html', 'text/html');
@@ -69,7 +71,7 @@ function failed(auth,now,json,message){
 const ADMIN_ONLY=[/^\/accounts(\/|$)/,/^\/tracking-probe$/,/^\/model-probe$/];
 const ADMIN_WRITE=[/^\/tracking-settings$/,/^\/model-settings$/];
 const OPEN_READS=[/^\/container-tracking$/,/^\/sop-lookup$/,/^\/rate-books\/\d{1,9}\/quote$/];
-const NEEDS=[[/^\/(inquiries(\/.*)?|drafts|case-intake|case-archive)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
+const NEEDS=[[/^\/(inquiries(\/.*)?|drafts|case-intake|case-archive)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/quote-sheet$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
 function forbidden(who,method,path){
   if(who.role==='admin')return null;
   if(ADMIN_ONLY.some(r=>r.test(path))||(method!=='GET'&&ADMIN_WRITE.some(r=>r.test(path))))return '只有管理员能做这个操作。';
@@ -322,7 +324,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       }
       return;
     }
-    const rateBook=/^\/rate-books(?:\/(\d{1,9})(?:\/(reviews|quote))?)?$/.exec(path);
+    const rateBook=/^\/rate-books(?:\/(\d{1,9})(?:\/(reviews|quote|quote-sheet))?)?$/.exec(path);
     if(rateBook){
       const [,number,action]=rateBook;
       let request;
@@ -330,8 +332,14 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       else if(req.method==='GET' && number && !action)request={op:'show',book:Number(number)};
       else if(req.method==='POST' && number && action==='reviews')request={...await payload(req,origin,200000),op:'review',book:Number(number),...(user?{by:user}:{})};
       else if(req.method==='POST' && number && action==='quote')request={...await payload(req,origin),op:'quote',book:Number(number)};
+      // 客户报价单：价格由运价库重新算，报价人取登录账号，不用页面传来的
+      else if(req.method==='POST' && number && action==='quote-sheet'){const {by:ignored,...input}=await payload(req,origin,20000);request={...input,op:'quote_sheet',book:Number(number),...(user?{by:user}:{})};}
       else return json(405,{error:'请求无效'});
       const answer=await rateStore(request,rateDb);
+      if(action==='quote-sheet'&&answer.http_status===200&&answer.body.xlsx){
+        res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':'attachment; filename="'+answer.body.sheet.number+'.xlsx"','Cache-Control':'no-store'});
+        return res.end(Buffer.from(answer.body.xlsx,'base64'));
+      }
       return json(answer.http_status,answer.body);
     }
     if(path==='/model-settings' && req.method==='GET')return json(200,publicSettings(settings()));

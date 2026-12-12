@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>客户报价单 · FreightPilot</title>
+  <script>try{var t=localStorage.getItem('freightpilot-theme');if(t!=='day'&&t!=='night')t=matchMedia('(prefers-color-scheme: light)').matches?'day':'night';document.documentElement.dataset.theme=t}catch(e){}</script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+  <aside class="sidebar" data-page="rates"><a href="index.html">返回工作台首页</a></aside>
+  <main class="main content">
+    <h1>客户报价单</h1>
+    <p class="tiny no-print">价格由本机运价库按已确认的运价卡重新计算，加价后生成。报价单只在这里预览、打印或下载，系统不会发给客户，请核对后自己发送。</p>
+    <p id="qs-missing" class="notice" hidden>还没有试算。请先在 <a href="rates.html">运价确认</a> 页用已确认的运价卡试算，再点「生成客户报价单」。</p>
+    <form id="qs-form" class="card card-body spaced no-print" hidden>
+      <p id="qs-source" class="tiny"></p>
+      <div class="form-grid">
+        <label>客户名称<input name="customer" maxlength="100" required autocomplete="off"></label>
+        <label>报价方抬头（公司名）<input name="company" maxlength="100" autocomplete="organization"></label>
+        <label>联系方式<input name="contact" maxlength="200" autocomplete="off"></label>
+        <label>加价 %<input name="markup_percent" inputmode="decimal" value="0"></label>
+        <label>报价有效期至<input name="valid_until" type="date" required></label>
+        <label class="full">条款（每行一条；留空用默认条款）<textarea name="terms" rows="4" maxlength="6000"></textarea></label>
+        <label class="full">备注<input name="note" maxlength="500" autocomplete="off"></label>
+      </div>
+      <label class="check" id="qs-pending-row" hidden><input type="checkbox" name="accept_pending"> <span id="qs-pending-text"></span></label>
+      <label class="check" id="qs-validity-row" hidden><input type="checkbox" name="confirm_validity"> 我已人工确认这张运价卡在报价有效期内仍然有效（报价表没有写明有效期）</label>
+      <div class="actions spaced">
+        <button type="submit" class="primary" id="qs-preview">生成预览</button>
+      </div>
+      <p id="qs-status" role="status" aria-live="polite"></p>
+    </form>
+    <section id="qs-result" hidden>
+      <div class="actions no-print">
+        <button type="button" id="qs-print" class="primary">打印 / 存为 PDF</button>
+        <button type="button" id="qs-xlsx">下载 Excel</button>
+      </div>
+      <div id="qs-internal" class="card card-body spaced no-print"></div>
+      <article id="qs-sheet" class="quote-sheet spaced"></article>
+    </section>
+  </main>
+  </div>
+  <script type="module" src="nav.js"></script>
+  <script type="module" src="quote-sheet.js"></script>
+</body>
+</html>
