@@ -120,6 +120,7 @@ test('explicit route conflicts stop before approval even when the wrong card and
     [inquiry.replace('目的国：美国', '目的国美国，目的国已改为巴西'), quoteArgs, '目的国'],
     [inquiry.replace('目的国：美国', '经美国中转，最终发往巴西'), quoteArgs, '目的国'],
     [inquiry.replace('空运', '海运'), quoteArgs, '运输方式'],
+    [inquiry.replace('空运', '空运，改为海运'), quoteArgs, '运输方式'],
     ['从中国走海运到美国，带电，0.3CBM，50kg，3箱', quoteArgs, '运输方式'],
     ['Country of destination: Germany; Transport mode: air; 带电，0.3CBM，50kg，3箱', quoteArgs, '目的国'],
     ['País de destino: Estados Unidos; Modal: marítimo; 带电，0.3CBM，50kg，3箱', quoteArgs, '运输方式'],
@@ -147,6 +148,8 @@ test('origin, transit, old and negated statements do not overrule a current requ
     ['From Germany via Brazil to USA; Mode of transport: air freight; 带电', false],
     ['发件地：德国，经巴西中转，海运或空运，货类待核实', true],
     ['目的国：美国，空运，海运，带电', true],
+    ['发往美国，海运，改为空运，带电', false],
+    ['发往美国纽约，空运，带电', true],
   ]) {
     const approval = approve('allowed-once');
     const result = await runRateInquiry({date: day, rateDb, prompt: route + '，0.3CBM，50kg，3箱', approval, baseUrl,
@@ -225,6 +228,55 @@ test('an unsupported route with complete quantities does not produce a customer 
   assert.equal(result.question,undefined);
   assert.match(result.reason,/操作员核对/);
   assert.doesNotMatch(result.reason,/USD/);
+});
+
+test('a known destination or service outside the confirmed routes needs an operator, not another customer question', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const route of ['想从中国走海运到巴西', '目的国：巴西，运输方式：空运', '发往美国，海运',
+    'Destination country: Brazil; transport mode: sea', 'País de destino: Brasil; modal: marítimo']) {
+    const result = await runRateInquiry({date: day, rateDb, baseUrl,
+      prompt: '你好，我们有一批塑料收纳盒，' + route + '。货物共 30 箱，整票总体积 3 立方米，总毛重 400 公斤。',
+      fetchImpl: model({role: 'assistant', content: '请补充目的国、货类和运输方式、邮编。报价 USD 300。'}).fetchImpl});
+    assert.equal(result.status, 'not_calculated', route);
+    assert.equal(result.question, undefined, route);
+    assert.match(result.reason, /未匹配到已确认的运价卡.*人工询价/, route);
+    assert.doesNotMatch(result.reason, /USD|300|无法承运/);
+  }
+});
+
+test('an unsupported previous route does not hide missing details for the current shipment', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const text of ['上一票海运到巴西', '发件国：巴西', '不要发到巴西', '经巴西中转']) {
+    const result = await runRateInquiry({date: day, rateDb, baseUrl, prompt: text + '。这次美国空运，带电，3箱。',
+      fetchImpl: model({role: 'assistant', content: '请补充目的国、运输方式和毛重。'}).fetchImpl});
+    assert.match(result.question, /总毛重/, text);
+    assert.doesNotMatch(result.question, /哪个国家|运输方式/, text);
+  }
+});
+
+test('a supported destination alias keeps the weight question without re-asking the route', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const route of ['Destination country: United States; transport mode: air', '目的国：美国', 'País de destino: Estados Unidos; modal: aéreo']) {
+    const result = await runRateInquiry({date: day, rateDb, baseUrl, prompt: route + '，带电，3箱。',
+      fetchImpl: model({role: 'assistant', content: '请补充目的国、货类和毛重。'}).fetchImpl});
+    assert.match(result.question, /总毛重/, route);
+    assert.doesNotMatch(result.question, /哪个国家|具体是什么货物/, route);
+  }
+});
+
+test('manual routing still asks for missing quantities, and a city suffix never confirms the country', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const [route,expected] of [['海运到巴西', /未匹配/], ['海运到巴西圣保罗', /线路待核实/],
+    ['发往美国，海运，改为空运', /请补充整票总毛重/]]) {
+    const result = await runRateInquiry({date: day, rateDb, baseUrl, prompt: route + '，普货，30箱。',
+      fetchImpl: model({role: 'assistant', content: '请补充目的地、运输方式、总毛重和邮编。'}).fetchImpl});
+    assert.match(result.reason, expected, route);
+    assert.equal(result.question, '您好，想跟您确认一下，含包装在内，整票总毛重是多少公斤？谢谢！', route);
+  }
 });
 
 test('only routes requiring a delivery zone ask the customer for a postcode',async t=>{
