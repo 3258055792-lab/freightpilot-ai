@@ -1,8 +1,11 @@
 import base64
 import io
 import json
+import sqlite3
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,6 +46,108 @@ class QuoteSheetStoreTests(unittest.TestCase):
     def confirm(self):
         status, _ = rate_store.handle({'op': 'review', 'book': self.number, 'action': 'confirm', 'cards': ['EXP-德国'], 'by': '核对人甲'}, self.db)
         self.assertEqual(status, 200)
+
+    def pending_sheet(self, **fields):
+        status, preview = self.api(sheet=form(**fields), by='报价员甲', require_decision=True)
+        self.assertEqual(status, 200)
+        return preview['sheet']['number']
+
+    def test_print_and_excel_require_a_persisted_decision_for_this_preview(self):
+        self.confirm()
+        number = self.pending_sheet()
+        other = self.pending_sheet()
+        for validate in (True, False):
+            status, body = self.api(export=number, validate_only=validate, require_decision=False, approved=True)
+            self.assertEqual(status, 409)
+            self.assertNotIn('xlsx', body)
+        status, approved = self.api(export=number, decision='approve', by='报价员甲')
+        self.assertEqual(status, 200)
+        self.assertEqual(approved, {'decision': 'approve', 'by': '报价员甲', 'at': self.clock.return_value})
+        self.clock.return_value = DAY + 'T12:00:01+08:00'
+        self.assertEqual(self.api(export=number, decision='approve', by='报价员甲'), (200, approved))
+        self.assertEqual(self.api(export=number, decision='reject', by='报价员甲')[0], 409)
+        self.assertEqual(self.api(export=other, validate_only=True)[0], 409)
+        status, printed = self.api(export=number, validate_only=True)
+        self.assertEqual(status, 200)
+        self.assertNotIn('decision', printed['sheet'])
+        self.assertNotIn('xlsx', printed)
+        status, downloaded = self.api(export=number)
+        self.assertEqual(status, 200)
+        self.assertEqual(downloaded['sheet'], printed['sheet'])
+        self.assertIn('xlsx', downloaded)
+
+    def test_rejection_is_final_and_cannot_be_overridden_at_export(self):
+        self.confirm()
+        number = self.pending_sheet()
+        status, rejected = self.api(export=number, decision='reject', by='报价员甲')
+        self.assertEqual(status, 200)
+        self.assertEqual(rejected['decision'], 'reject')
+        self.assertEqual(self.api(export=number, decision='reject', by='报价员甲'), (200, rejected))
+        self.assertEqual(self.api(export=number, decision='approve', by='报价员甲')[0], 409)
+        for validate in (True, False):
+            self.assertEqual(self.api(export=number, validate_only=validate, approved=True)[0], 409)
+
+    def test_decision_needs_an_existing_preview_actor_and_action(self):
+        self.confirm()
+        number = self.pending_sheet()
+        for invalid in (None, 'approved', ['approve'], False):
+            self.assertEqual(self.api(export=number, decision=invalid, by='甲')[0], 400)
+        self.assertEqual(self.api(export=number, decision='approve', by=' ')[0], 400)
+        self.assertEqual(self.api(export=number, decision='approve', by='甲', validate_only=True)[0], 400)
+        self.assertEqual(self.api(export=number, decision='approve', by='甲', book=999)[0], 404)
+        self.assertEqual(self.api(sheet=form(), decision='approve', by='甲')[0], 400)
+        self.assertEqual(self.api(sheet=form(), require_decision='true', by='甲')[0], 400)
+        self.assertEqual(self.api(export=number, validate_only=True)[0], 409)
+        _, plain = self.api(sheet=form())
+        legacy = plain['sheet']['number']
+        self.assertEqual(self.api(export=legacy, decision='reject', by='甲')[0], 409)
+        self.assertEqual(self.api(export=legacy)[0], 200)
+
+    def test_stale_sheets_cannot_be_approved_or_exported_but_can_be_rejected(self):
+        self.confirm()
+        for reason in ('review', 'expired'):
+            with self.subTest(reason=reason):
+                pending = self.pending_sheet(valid_until=DAY)
+                allowed = self.pending_sheet(valid_until=DAY)
+                self.assertEqual(self.api(export=allowed, decision='approve', by='报价员甲')[0], 200)
+                if reason == 'review':
+                    self.assertEqual(self.api(op='review', action='return', cards=['EXP-德国'], by='甲', note='待核')[0], 200)
+                    self.confirm()
+                else:
+                    self.clock.return_value = '2026-12-11T00:00:00+08:00'
+                self.assertEqual(self.api(export=pending, decision='approve', by='报价员甲')[0], 409)
+                self.assertEqual(self.api(export=pending, decision='reject', by='报价员甲')[0], 200)
+                self.assertEqual(self.api(export=allowed, decision='approve', by='报价员甲')[0], 409)
+                self.assertEqual(self.api(export=allowed, validate_only=True)[0], 409)
+                self.assertEqual(self.api(export=allowed)[0], 409)
+
+    def test_concurrent_decisions_leave_one_immutable_receipt(self):
+        self.confirm()
+        number = self.pending_sheet()
+        barrier = threading.Barrier(8)
+
+        def submit(action):
+            barrier.wait(timeout=10)
+            return self.api(export=number, decision=action, by='报价员甲')
+
+        actions = ['approve', 'reject'] * 4
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            replies = list(pool.map(submit, actions))
+        conn = rate_store.connect(self.db)
+        self.addCleanup(conn.close)
+        records = conn.execute('SELECT decision, by, at FROM quote_sheet_decisions WHERE number = ?', (number,)).fetchall()
+        with self.assertRaises(sqlite3.IntegrityError), conn:
+            conn.execute("UPDATE quote_sheet_decisions SET by = '乙' WHERE number = ?", (number,))
+        with self.assertRaises(sqlite3.IntegrityError), conn:
+            conn.execute('DELETE FROM quote_sheet_decisions WHERE number = ?', (number,))
+        self.assertEqual(len(records), 1)
+        winner = dict(records[0])
+        for action, (status, body) in zip(actions, replies):
+            if action == winner['decision']:
+                self.assertEqual((status, body), (200, winner))
+            else:
+                self.assertEqual(status, 409)
+        self.assertEqual(self.api(export=number, validate_only=True)[0], 200 if winner['decision'] == 'approve' else 409)
 
     def test_only_confirmed_cards_become_quote_sheets(self):
         status, body = self.api(sheet=form())

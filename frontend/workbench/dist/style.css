@@ -558,6 +558,14 @@ html[data-theme=night] .globe-stage{background:radial-gradient(ellipse at 50% 45
 .quote-sheet .num{text-align:right;font-variant-numeric:tabular-nums}
 .quote-sheet .quote-extra{margin-top:16px}
 .quote-sheet ol,.quote-sheet ul{padding-left:20px}
+.qs-page [hidden]{display:none!important}
+.qs-page .qs-review{margin-top:12px}
+.qs-page .qs-review p{margin:0 0 12px;overflow-wrap:anywhere}
+.qs-page .quote-sheet{overflow-wrap:anywhere}
+.qs-page .quote-sheet th.num{text-align:right}
+.qs-page .quote-sheet .quote-meta{grid-template-columns:minmax(66px,22%) minmax(0,1fr)}
+@media screen and (max-width:600px){.qs-page .quote-sheet{padding:18px 14px}}
+@media print{.qs-page .quote-sheet tr,.qs-page .quote-sheet li{break-inside:avoid}.qs-page .quote-sheet h3{break-after:avoid}}
 @media print{.no-print,#qs-missing{display:none!important}.quote-sheet{border:0;padding:0;max-width:none}main.content>h1{display:none}}
 @media print {
   .qs-page:not(.qs-print-ready) .shell { display:none!important }

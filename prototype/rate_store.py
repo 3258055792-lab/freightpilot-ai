@@ -91,6 +91,16 @@ def connect(path):
             priced_json TEXT NOT NULL,
             body_json TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS quote_sheet_decisions (
+            number TEXT NOT NULL PRIMARY KEY REFERENCES quote_sheets(number),
+            decision TEXT NOT NULL CHECK (decision IN ('approve', 'reject')),
+            by TEXT NOT NULL,
+            at TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS quote_sheet_decisions_no_update BEFORE UPDATE ON quote_sheet_decisions
+            BEGIN SELECT RAISE(ABORT, 'quote decisions are final'); END;
+        CREATE TRIGGER IF NOT EXISTS quote_sheet_decisions_no_delete BEFORE DELETE ON quote_sheet_decisions
+            BEGIN SELECT RAISE(ABORT, 'quote decisions are final'); END;
         CREATE TRIGGER IF NOT EXISTS events_append_only_update BEFORE UPDATE ON events
             BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
         CREATE TRIGGER IF NOT EXISTS events_append_only_delete BEFORE DELETE ON events
@@ -281,18 +291,11 @@ def require_current_sheet(sheet, today):
         raise StoreError(409, '报价单已过期，请重新试算并预览')
 
 
-def export_quote_sheet(connection, number, payload):
-    """Printing and Excel both use the saved preview and the same validity checks."""
-    sheet_number = payload.get('export')
-    if not isinstance(sheet_number, str):
-        raise StoreError(400, '报价单号无效')
-    connection.execute('BEGIN')  # Read the card, its audit history and the snapshot at one consistent revision.
-    row = connection.execute('SELECT * FROM quote_sheets WHERE number = ? AND book = ?', (sheet_number, number)).fetchone()
-    if not row:
-        raise StoreError(404, '没有这张报价单，请重新预览')
-    request = json.loads(row['request_json'])
+def checked_preview(connection, row, request, payload, at):
+    """Approval, printing and Excel all validate the same stored preview."""
+    number = row['book']
     built = json.loads(row['body_json'])
-    require_current_sheet(built['sheet'], dt.datetime.fromisoformat(now()).date())
+    require_current_sheet(built['sheet'], dt.datetime.fromisoformat(at).date())
     if 'review_id' not in request:
         # Older previews lack an event id. If a return is in the same second we cannot establish order.
         returned = connection.execute(
@@ -308,7 +311,49 @@ def export_quote_sheet(connection, number, payload):
     if priced(result) != json.loads(row['priced_json']):
         raise StoreError(409, '预览之后运价有变化，请重新预览')
     quote_sheet.require_freight(result)
-    connection.commit()  # Release the read transaction before building the workbook.
+    return built
+
+
+def export_quote_sheet(connection, number, payload):
+    """One final decision per preview. Never accept approval flags from an export request."""
+    sheet_number = payload.get('export')
+    if not isinstance(sheet_number, str) or not sheet_number.strip():
+        raise StoreError(400, '报价单号无效')
+    decide = 'decision' in payload
+    if decide:
+        action = payload['decision']
+        if action not in ('approve', 'reject') or payload.get('validate_only') is True:
+            raise StoreError(400, '请单独提交批准或拒绝决定')
+        by = text(payload.get('by'), '确认人', 64)
+    with connection:
+        # Check and record a decision under one lock. Exports need only a consistent read.
+        connection.execute('BEGIN IMMEDIATE' if decide else 'BEGIN')
+        row = connection.execute('SELECT * FROM quote_sheets WHERE number = ? AND book = ?', (sheet_number, number)).fetchone()
+        if not row:
+            raise StoreError(404, '没有这张报价单，请重新预览')
+        request = json.loads(row['request_json'])
+        at = now()
+        if request.get('require_decision'):
+            previous = connection.execute('SELECT decision, by, at FROM quote_sheet_decisions WHERE number = ?',
+                                          (sheet_number,)).fetchone()
+            if decide:
+                if previous and previous['decision'] != action:
+                    raise StoreError(409, '这张报价单已有最终决定，不能更改，请重新预览')
+                if action == 'approve':
+                    checked_preview(connection, row, request, payload, at)
+                if previous:
+                    return dict(previous)
+                connection.execute('INSERT INTO quote_sheet_decisions (number, decision, by, at) VALUES (?, ?, ?, ?)',
+                                   (sheet_number, action, by, at))
+                return {'decision': action, 'by': by, 'at': at}
+            if not previous:
+                raise StoreError(409, '报价单尚未人工批准，不能打印或导出')
+            if previous['decision'] != 'approve':
+                raise StoreError(409, '报价单已拒绝，不能打印或导出，请重新预览')
+        elif decide:
+            raise StoreError(409, '这张旧报价单未启用人工确认，请重新预览')
+        built = checked_preview(connection, row, request, payload, at)
+    # Release the read transaction before building the workbook.
     if payload.get('validate_only') is not True:
         built['xlsx'] = base64.b64encode(quote_sheet.to_xlsx(built['sheet'])).decode('ascii')
     return built
@@ -316,8 +361,10 @@ def export_quote_sheet(connection, number, payload):
 
 def make_quote_sheet(connection, number, payload):
     """Price the shipment again on a confirmed card, build the customer quote sheet (quote_sheet.py) and save it."""
-    if payload.get('export') is not None or payload.get('validate_only') is True:
+    if payload.get('export') is not None or payload.get('validate_only') is True or 'decision' in payload:
         return export_quote_sheet(connection, number, payload)
+    if not isinstance(payload.get('require_decision', False), bool):
+        raise StoreError(400, 'require_decision 应为布尔值')
     # A return/reconfirmation cannot slip between the price check and saving its review history.
     connection.execute('BEGIN IMMEDIATE')
     created_at = now()
@@ -333,7 +380,7 @@ def make_quote_sheet(connection, number, payload):
     built = quote_sheet.build(facts, result, payload.get('sheet'), by, day, payload['shipment'])
     require_current_sheet(built['sheet'], today)
     request = {'card': card_id, 'shipment': payload['shipment'], 'date': day,
-               'review_id': result['review_id']}
+               'review_id': result['review_id'], 'require_decision': payload.get('require_decision', False)}
     for _ in range(5):
         try:
             connection.execute('INSERT INTO quote_sheets VALUES (?, ?, ?, ?, ?, ?, ?, ?)',

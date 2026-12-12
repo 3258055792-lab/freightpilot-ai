@@ -56,7 +56,7 @@ export function createPreview({send, render, clear, say, refuse}) {
       if (!response.ok) { say(refuse(body) || '生成失败'); return null; }
       last = body;
       render(body);
-      say('已生成预览。核对无误后打印或下载，自己发给客户。');
+      say('已生成预览。请核对本版内容，再决定是否批准导出。');
       return body;
     },
   };
@@ -82,7 +82,7 @@ export function renderSheet(doc, sheet) {
   parts.push(meta);
   const table = el('table');
   const head = table.createTHead().insertRow();
-  for (const h of ['费用', '金额', '币种']) head.append(el('th', h));
+  for (const h of ['费用', '金额', '币种']) head.append(el('th', h, h === '金额' ? 'num' : ''));
   const body = table.createTBody();
   for (const line of sheet.lines) {
     const r = body.insertRow();
@@ -114,6 +114,10 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   const form = document.querySelector('#qs-form');
   const status = document.querySelector('#qs-status');
   const result = document.querySelector('#qs-result');
+  const decision = document.querySelector('#qs-decision');
+  const actions = document.querySelector('#qs-review-actions');
+  const exports = document.querySelector('#qs-export');
+  let approved = null;
   const missing = document.querySelector('#qs-missing');
   let trial;
   try { trial = JSON.parse(sessionStorage.getItem(REQUEST_KEY)); } catch {}
@@ -151,6 +155,10 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   const flow = createPreview({
     send: () => post({trialId: trial.id, sheet: sheetInput(values())}),
     clear: () => {
+      approved = null;
+      actions.hidden = false;
+      exports.hidden = true;
+      decision.textContent = '';
       result.hidden = true;
       document.body.classList.remove('qs-print-ready');
       document.querySelector('#qs-sheet').replaceChildren();
@@ -177,6 +185,8 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
         el('p', '成本合计 ' + Object.entries(internal.cost_totals).map(([c, a]) => a + ' ' + c).join(' + ') + '，加价 ' + internal.markup_percent + '%，报价合计 ' + Object.entries(body.sheet.totals).map(([c, a]) => a + ' ' + c).join(' + ') + '。'),
         el('p', '来源：' + internal.file + ' · 运价卡 ' + internal.card + ' · 运价簿 ' + internal.book),
         ...internal.warnings.map(w => el('p', w)));
+      const totals = Object.entries(body.sheet.totals).map(([c,a]) => a + ' ' + c).join(' + ');
+      decision.textContent = '待核对 · ' + body.sheet.customer + ' · ' + totals + ' · 有效期至 ' + body.sheet.valid_until + ' · ' + body.sheet.number;
       result.hidden = false;
     },
   });
@@ -185,10 +195,38 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   form.elements.valid_until.addEventListener('input', () => { form.elements.confirm_validity.checked = false; });
   form.addEventListener('submit', event => { event.preventDefault(); flow.preview(); });
 
+  async function decide(action) {
+    const preview = flow.last;
+    if (!preview || actions.hidden || actions.inert) return;
+    const number = preview.sheet.number;
+    actions.inert = form.inert = true;
+    try {
+      const response = await post({trialId: trial.id, export: number, decision: action});
+      const receipt = await response.json();
+      if (flow.last !== preview) return;
+      if (!response.ok) {
+        flow.edit();
+        status.textContent = receipt.error || '本次确认未成功，请重新预览。';
+        return;
+      }
+      if (receipt.decision !== action) throw Error('回执不匹配');
+      actions.hidden = true;
+      approved = action === 'approve' ? preview : null;
+      exports.hidden = !approved;
+      decision.textContent = number + (approved ? ' 已批准导出' : ' 已拒绝，无法导出') + ' · ' + receipt.by + ' · ' + receipt.at;
+      status.textContent = approved ? '本版已批准。打印或下载前系统会再次核验。' : '本版已停止。若需修改，请核对内容并重新生成预览。';
+    } catch {
+      if (flow.last === preview) decision.textContent = '未收到确认回执。请检查连接，再对 ' + number + ' 重试原决定。';
+    } finally {
+      actions.inert = form.inert = false;
+    }
+  }
+  document.querySelector('#qs-approve').addEventListener('click', () => decide('approve'));
+  document.querySelector('#qs-reject').addEventListener('click', () => decide('reject'));
   window.addEventListener('afterprint', () => document.body.classList.remove('qs-print-ready'));
   async function exportSheet(print) {
     const last = flow.last;
-    if (!last) return;
+    if (!last || approved !== last) return;
     status.textContent = '正在核验预览、运价与有效期…';
     try {
       const response = await post({trialId: trial.id, export: last.sheet.number, validate_only: print});

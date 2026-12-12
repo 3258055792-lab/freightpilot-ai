@@ -358,12 +358,14 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
           return json(409,{error:'本次试算已失效，请用原登录会话重新试算。'});
         if(input.export){
           if(!trial.previews.has(input.export))return json(409,{error:'请核对当前试算并重新生成预览。'});
-          request={op:'quote_sheet',book:Number(number),export:input.export,validate_only:input.validate_only===true};
+          if('decision' in input && 'validate_only' in input)return json(400,{error:'确认和导出需要分开操作。'});
+          request={op:'quote_sheet',book:Number(number),export:input.export,by:user,
+            ...('decision' in input?{decision:input.decision}:{validate_only:input.validate_only===true})};
         }else{
           if(input.inspect===true)return json(200,trial.source);
           if(Object.keys(input).some(k=>k!=='trialId'&&k!=='sheet'))
             return json(400,{error:'修改货物或运价卡后请重新试算。'});
-          request={...trial.source,sheet:input.sheet,op:'quote_sheet',...(user?{by:user}:{})};
+          request={...trial.source,sheet:input.sheet,op:'quote_sheet',require_decision:true,...(user?{by:user}:{})};
         }
       }
       else return json(405,{error:'请求无效'});

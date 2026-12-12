@@ -80,12 +80,26 @@ test('customer sheets use the original trial, session and live card approval thr
   assert.equal(preview.sheet.prepared_by, '核对员甲');
   const excel = {trialId, export:preview.sheet.number};
   const print = {...excel, validate_only:true};
+  assert.equal((await post('quote-sheet', {...excel, approved:true})).status, 409);
+  assert.equal((await post('quote-sheet', print)).status, 409);
+  assert.equal((await post('quote-sheet', {...print,decision:'approve'})).status, 400);
+  const approve = {...excel,decision:'approve',by:'模型声称的确认人'};
+  const receipt = await (await post('quote-sheet', approve)).json();
+  assert.equal(receipt.by, '核对员甲');
+  assert.deepEqual(await (await post('quote-sheet', approve)).json(), receipt);
   assert.deepEqual((await (await post('quote-sheet', print)).json()).sheet, preview.sheet);
   assert.match((await post('quote-sheet', excel)).headers.get('content-type'), /spreadsheetml/);
+  const changed = await (await post('quote-sheet', {trialId, sheet:{...sheet, markup_percent:'12'}})).json();
+  const next = {trialId, export:changed.sheet.number};
+  assert.notEqual(next.export, excel.export);
+  assert.equal((await post('quote-sheet', next)).status, 409);
+  assert.equal((await post('quote-sheet', {...next,decision:'reject'})).status, 200);
+  assert.equal((await post('quote-sheet', {...next,decision:'approve'})).status, 409);
+  assert.equal((await post('quote-sheet', {...next,validate_only:true})).status, 409);
   const other = await (await post('quote', {card, shipment})).json();
   assert.equal((await post('quote-sheet', {...print, trialId:other.trial.id})).status, 409);
   await w.login('核对员甲', 'synthetic-key-1');
-  for (const request of [read, {trialId, sheet}, print, excel]) {
+  for (const request of [read, {trialId, sheet}, approve, print, excel]) {
     assert.equal((await post('quote-sheet', request)).status, 409, 'a new session cannot reuse a previous trial');
   }
   w.setCookie(session);
