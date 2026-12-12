@@ -19,7 +19,7 @@ function backendCase(){
   approval:{case:{id:c.id,version:3},scope:'internal_quote_review',state:'APPROVED',approval_id:'archive-review-3'}};
  return c;
 }
-function page(store={},readDraft,locks){
+function page(store={},readDraft,locks,archiveRequest){
  let html='',fields={};
  const appNode={set innerHTML(value){html=value;fields={};}};
  const toast={style:{}};
@@ -28,6 +28,7 @@ function page(store={},readDraft,locks){
   querySelector(selector){
    if(selector==='#app')return appNode;
    if(selector==='#toast')return toast;
+   if(selector==='meta[name="workbench-user"]')return archiveRequest?{}:null;
    if(selector==='meta[name=local-inquiries]')return readDraft?{}:null;
    if(!selector.startsWith('#') || !html.includes('id="'+selector.slice(1)+'"'))return null;
    if(!fields[selector]){
@@ -42,9 +43,13 @@ function page(store={},readDraft,locks){
   querySelectorAll(){return [];},
  };
  const context=vm.createContext({...core,document,navigator:{locks},FormData:class {constructor(form){return Object.entries(form.values);}},window:{},clearTimeout(){},setTimeout(){},localStorage:{
-  getItem:()=>store.value??null,
-  setItem(k,value){if(store.full)throw Error('QuotaExceededError');store.value=value;},
- },fetch:async(url,options)=>{
+  getItem:k=>k==='freightpilot-archive-version'?store.version??null:store.value??null,
+  setItem(k,value){
+   if(store.full)throw Error('QuotaExceededError');
+   if(k==='freightpilot-archive-version')store.version=value;else store.value=value;
+  },
+ },confirm:()=>true,fetch:async(url,options)=>{
+  if(url==='/case-archive')return archiveRequest(options.body?JSON.parse(options.body):null);
   assert.equal(url,'/drafts');
   const request=JSON.parse(options.body);
   requests.push(request);
@@ -63,6 +68,114 @@ function page(store={},readDraft,locks){
   state:()=>JSON.parse(run('JSON.stringify(state)')),
  };
 }
+
+// Mirror the service's version check, while controlling when each tab receives its response.
+function archiveService(text,version){
+ const saved={text,version};
+ const writes=[];
+ function request(update){
+  if(!update)return {ok:true,json:async()=>({...saved})};
+  writes.push(update.base);
+  if(update.base!==saved.version)return {ok:false,status:409,json:async()=>({version:saved.version})};
+  saved.text=update.text;
+  const result={version:++saved.version};
+  return {ok:true,json:async()=>result};
+ }
+ return {saved,writes,request};
+}
+
+test('an old tab waiting for startup cannot borrow another tab’s version to overwrite its newer case',async()=>{
+ const store={value:JSON.stringify(backup([])),version:'1'};
+ const disk=archiveService(store.value,1);
+ const startup=Promise.withResolvers();
+ const old=page(store,null,null,update=>update?disk.request(update):startup.promise);
+ await old.action('new');
+ const fresh=page(store,null,null,disk.request);
+ await fresh.run('restoring');
+ await fresh.action('new');
+ await fresh.run('archiveQueue');
+ assert.equal(JSON.parse(disk.saved.text).cases.length,2);
+ startup.resolve(disk.request(null));
+ await old.run('archiveQueue');
+ assert.deepEqual(disk.writes,[1]);
+ assert.equal(disk.saved.text,store.value);
+});
+
+test('an overwrite only replaces the conflicting version the operator actually saw',async()=>{
+ const store={value:JSON.stringify(backup([])),version:'1'};
+ const disk=archiveService(JSON.stringify(backup([core.newCase('旧存档')])),2);
+ const ui=page(store,null,null,disk.request);
+ await ui.run('restoring');
+ assert.match(ui.html(),/用本浏览器记录覆盖存档/);
+ const newer=JSON.stringify(backup([core.newCase('新存档')]));
+ disk.request({base:2,text:newer});
+ await ui.action('overwrite-archive');
+ await ui.run('archiveQueue');
+ assert.equal(disk.saved.text,newer);
+ assert.equal(store.version,'1');
+ assert.match(ui.html(),/用本浏览器记录覆盖存档/);
+ await ui.action('overwrite-archive');
+ await ui.run('archiveQueue');
+ assert.equal(disk.saved.text,store.value);
+ assert.equal(store.version,'4');
+ assert.doesNotMatch(ui.html(),/用本浏览器记录覆盖存档/);
+});
+
+test('a late archive conflict preserves the new inquiry being typed',async()=>{
+ const store={value:JSON.stringify(backup([])),version:'1'};
+ const disk=archiveService(store.value,1);
+ const response=Promise.withResolvers();
+ const ui=page(store,null,null,update=>update?response.promise:disk.request(null));
+ await ui.run('restoring');
+ await ui.action('new');
+ ui.run("$('#inquiry').value='客户临时改空运，原文待保存'");
+ response.resolve({ok:false,status:409,json:async()=>({version:2})});
+ await ui.run('archiveQueue');
+ assert.equal(ui.run("$('#inquiry').value"),'客户临时改空运，原文待保存');
+ await ui.action('overview');
+ assert.match(ui.html(),/用本浏览器记录覆盖存档/);
+});
+
+test('a late save receipt cannot promote a manually restored older snapshot',async()=>{
+ const store={value:JSON.stringify(backup([])),version:'1'};
+ const disk=archiveService(store.value,1);
+ const response=Promise.withResolvers();
+ let pending;
+ const ui=page(store,null,null,update=>{
+  if(!update)return disk.request(null);
+  if(pending)return disk.request(update);
+  pending=update;
+  return response.promise;
+ });
+ await ui.run('restoring');
+ await ui.action('new');
+ await ui.action('load-archive');
+ await ui.action('confirm-restore');
+ assert.equal(ui.state().cases.length,0);
+ response.resolve(disk.request(pending));
+ await ui.run('archiveQueue');
+ assert.equal(store.version,'1');
+ await ui.action('new');
+ await ui.run('archiveQueue');
+ assert.equal(disk.saved.text,pending.text);
+ assert.equal(disk.saved.version,2);
+});
+
+test('a clean tab restores once without writing and saves each subsequent revision in order',async()=>{
+ const disk=archiveService(JSON.stringify(backup([core.newCase('原案例')])),4);
+ const store={};
+ const ui=page(store,null,null,disk.request);
+ await ui.run('restoring');
+ assert.deepEqual(disk.writes,[]);
+ assert.equal(store.version,'4');
+ assert.equal(ui.state().cases[0].name,'原案例');
+ await Promise.all([ui.action('new'),ui.action('new')]);
+ await ui.run('archiveQueue');
+ assert.deepEqual(disk.writes,[4,5]);
+ assert.equal(store.version,'6');
+ assert.equal(disk.saved.text,store.value);
+ assert.equal(JSON.parse(store.value).cases.length,3);
+});
 test('empty workbench stages an old backup, then cancel or confirm preserves the intended data on reload',async()=>{
  const c=core.newCase('旧版浏览器案例');
  c.text='目的国：德国，货名：塑料收纳盒，货物类别：普货，3CBM，400kg，20箱，40天，派送需求：到门，清关需求：代理清关，税费需求：DAP';

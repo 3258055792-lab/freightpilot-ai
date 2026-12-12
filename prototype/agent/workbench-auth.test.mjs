@@ -301,17 +301,54 @@ test('an older or out-of-order save cannot overwrite a newer archive', t => {
   assert.equal(JSON.parse(readArchive(dir).text).cases[0].name, 'B3');
 });
 
+test('archive rotation only expires program snapshots and preserves manual backups', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeArchive(dir, record('初始版本'), 0);
+  const history = join(dir, 'history');
+  const manual = join(history, '000-人工备份.json');
+  writeFileSync(manual, record('转存副本'));
+  mkdirSync(join(history, '000-旧记录.json'));
+  for (let i = 1; i <= KEEP; i++) writeArchive(dir, record('案例' + i), i);
+  assert.equal(readFileSync(manual, 'utf8'), record('转存副本'));
+  assert.equal(existsSync(join(history, '00000001.json')), true);
+  // A manually replaced file with the same numeric name no longer belongs to the rotation.
+  const replaced = join(history, '00000001.json');
+  writeFileSync(replaced, record('单独留存'));
+  writeArchive(dir, record('后一版'), KEEP + 1);
+  writeArchive(dir, record('新一版'), KEEP + 2);
+  assert.equal(readFileSync(replaced, 'utf8'), record('单独留存'));
+  assert.equal(existsSync(join(history, '00000002.json')), false);
+});
+
+test('a colliding manual file is not overwritten when creating history', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeArchive(dir, record('上一版'), 0);
+  const collision = join(dir, 'history', '00000001.json');
+  writeFileSync(collision, record('人工留存'));
+  assert.throws(() => writeArchive(dir, record('下一版'), 1), /仍是上一版/);
+  assert.equal(readFileSync(collision, 'utf8'), record('人工留存'));
+  assert.equal(readArchive(dir).text, record('上一版'));
+  // A previous attempt may have finished the history copy but failed before the atomic rename.
+  writeFileSync(collision, readFileSync(join(dir, 'latest.json')));
+  assert.equal(writeArchive(dir, record('下一版'), 1).version, 2);
+});
+
 test('a failed write leaves the previous archive readable', t => {
   const dir = mkdtempSync(join(tmpdir(), 'fp-archive-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   writeArchive(dir, record('上一版'), 0);
   // 临时文件的位置被一个目录占住，写盘必然失败
-  mkdirSync(join(dir, 'latest.json.' + process.pid + '.tmp'));
-  writeFileSync(join(dir, 'latest.json.' + process.pid + '.tmp', 'x'), '');
+  const blocked = join(dir, 'latest.json.' + process.pid + '.tmp');
+  mkdirSync(blocked);
+  writeFileSync(join(blocked, 'x'), '手工备份');
   assert.throws(() => writeArchive(dir, record('写不进去'), 1), /仍是上一版/);
   const saved = readArchive(dir);
   assert.equal(saved.version, 1);
   assert.equal(JSON.parse(saved.text).cases[0].name, '上一版');
+  assert.equal(readFileSync(join(blocked, 'x'), 'utf8'), '手工备份');
+  rmSync(blocked, {recursive: true});
   assert.equal(writeArchive(dir, record('下一版'), 1).version, 2, 'the next save works again');
 });
 

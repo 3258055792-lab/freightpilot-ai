@@ -11,7 +11,7 @@
 // 和存档当前版本不一致就拒绝（ArchiveConflict），不管是请求乱序到达，还是另一个浏览器先存了。
 // 写入顺序：先写好临时文件，再把旧的最新一份复制进历史，最后原子替换；任何一步失败，latest.json 都还是上一版。
 // 默认目录在 ~/FreightPilot-private/workbench/cases，不进仓库。
-import {copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync} from 'node:fs';
+import {closeSync, constants, copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
@@ -28,6 +28,36 @@ export class ArchiveConflict extends Error {
 }
 
 const latestFile = dir => join(dir, 'latest.json');
+const versionFile = version => String(version).padStart(8, '0') + '.json';
+
+function saveHistory(latest, destination) {
+  try {
+    copyFileSync(latest, destination, constants.COPYFILE_EXCL);
+  } catch (error) {
+    // 上次可能已复制成功，但在替换 latest 前中断。只有同一份快照能复用。
+    if (error.code !== 'EEXIST') throw error;
+    if (!readFileSync(latest).equals(readFileSync(destination))) {
+      throw Error('历史存档已有同名文件，请先核对并移走该文件');
+    }
+  }
+}
+
+function pruneHistory(history, current) {
+  if (current <= KEEP) return;
+  for (const entry of readdirSync(history, {withFileTypes: true})) {
+    if (!entry.isFile()) continue;
+    const version = Number.parseInt(entry.name, 10);
+    if (entry.name !== versionFile(version) || version < 1 || version > current - KEEP) continue;
+    const path = join(history, entry.name);
+    // 手工备份即使恰好使用数字文件名，也不应计入轮替。
+    try {
+      const snapshot = parseRecord(readFileSync(path, 'utf8'));
+      if (snapshot.archiveVersion === version) rmSync(path);
+    } catch {
+      // 无法确认内容或无法清理时保留文件，下一次保存再检查。
+    }
+  }
+}
 
 function parseRecord(text) {
   let state;
@@ -58,16 +88,23 @@ export function writeArchive(dir, text, base, now = Date.now()) {
   mkdirSync(history, {recursive: true, mode: 0o700});
   const version = current + 1;
   const temp = latest + '.' + process.pid + '.tmp';
+  let created = false;
   try {
-    writeFileSync(temp, JSON.stringify({...state, archiveVersion: version}), {mode: 0o600});
+    const fd = openSync(temp, 'wx', 0o600);
+    created = true;
+    try {
+      writeFileSync(fd, JSON.stringify({...state, archiveVersion: version}));
+    } finally {
+      closeSync(fd);
+    }
     utimesSync(temp, new Date(now), new Date(now));
-    if (before) copyFileSync(latest, join(history, String(current).padStart(8, '0') + '.json'));
+    if (before) saveHistory(latest, join(history, versionFile(current)));
     renameSync(temp, latest);
   } catch (error) {
-    rmSync(temp, {force: true, recursive: true});
+    if (created) rmSync(temp, {force: true});
     throw Error('存档写入失败，本机存档仍是上一版：' + error.message);
   }
-  const old = readdirSync(history).filter(name => name.endsWith('.json')).sort();
-  for (const name of old.slice(0, Math.max(0, old.length - KEEP))) rmSync(join(history, name));
+  // 原子替换已完成。清理历史失败不应让客户端把已保存的版本当成写入失败。
+  try {pruneHistory(history, current);} catch {}
   return {version, savedAt: new Date(now).toISOString()};
 }
