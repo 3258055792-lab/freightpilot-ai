@@ -2,9 +2,12 @@ import io
 import json
 import sqlite3
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import rate_store
 from import_rates import import_workbook
@@ -101,6 +104,27 @@ class RateStoreTests(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             connection.execute('DELETE FROM events')
         connection.close()
+
+    def test_concurrent_review_records_each_transition_once(self):
+        def submit(i):
+            barrier.wait(timeout=10)
+            return self.api(op='review', book=self.number, action=action, cards=['EXP-德国'],
+                            by=f'核对人{i}', note='合成复核')[0]
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for action in ('confirm', 'return'):
+                barrier = threading.Barrier(8)
+                self.assertEqual(sorted(pool.map(submit, range(8))), [200] + [409] * 7)
+        _, shown = self.api(op='show', book=self.number)
+        self.assertEqual([e['action'] for e in shown['events']], ['return', 'confirm', 'import'])
+
+    def test_failed_validation_does_not_leave_a_confirmed_card_or_event(self):
+        with patch.object(rate_store.rate_model, 'validate', return_value=['合成校验错误']):
+            status, _ = self.api(op='review', book=self.number, action='confirm', cards=['EXP-德国', 'EXP-法国'], by='甲')
+        self.assertEqual(status, 500)
+        _, shown = self.api(op='show', book=self.number)
+        self.assertEqual({c['review']['state'] for c in shown['cards']}, {'pending'})
+        self.assertEqual([e['action'] for e in shown['events']], ['import'])
 
     def test_command_line_import(self):
         db = str(Path(self.tmp.name) / 'cli.db')

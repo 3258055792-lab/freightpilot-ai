@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import load_workbook
 
@@ -23,6 +24,9 @@ def form(**extra):
 
 class QuoteSheetStoreTests(unittest.TestCase):
     def setUp(self):
+        clock = patch.object(rate_store, 'now', return_value=DAY + 'T12:00:00+08:00')
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db = str(Path(self.tmp.name) / 'rates.db')
@@ -44,6 +48,90 @@ class QuoteSheetStoreTests(unittest.TestCase):
         status, body = self.api(sheet=form())
         self.assertEqual(status, 409)
         self.assertIn('还没有确认', body['error'])
+
+    def test_manual_freight_is_not_an_optional_extra(self):
+        card = 'AIR-美国-纺织'
+        self.assertEqual(self.api(op='review', action='confirm', cards=[card], by='核对人甲')[0], 200)
+        shipment = dict(destination_country='美国', category='纺织', weight_kg='50', volume_m3='0.1')
+        _, result = self.api(op='quote', card=card, shipment=shipment)
+        self.assertEqual(result['pending_lines'][0]['kind'], 'freight')
+        status, body = self.api(card=card, shipment=shipment, sheet=form(accept_pending=True))
+        self.assertEqual(status, 409)
+        self.assertIn('运费', body['error'])
+        self.assertNotIn('sheet', body)
+        shipment['weight_kg'] = '100'
+        self.assertEqual(self.api(card=card, shipment=shipment, sheet=form())[0], 200)
+
+    def test_only_current_sheets_can_be_created_printed_or_exported(self):
+        self.confirm()
+        self.assertEqual(self.api(date=None, sheet=form())[1]['sheet']['issued'], DAY)
+        self.assertEqual(self.api(date='2026-12-11', sheet=form())[0], 409)
+        status, preview = self.api(sheet=form(valid_until=DAY))
+        self.assertEqual(status, 200)
+        number = preview['sheet']['number']
+        self.assertEqual(self.api(export=number, validate_only=True), (200, preview))
+        self.assertEqual(self.api(validate_only=True, sheet=form())[0], 400)
+        self.clock.return_value = '2026-12-11T00:00:00+08:00'
+        for request in ({'sheet': form(valid_until=DAY)}, {'export': number}, {'export': number, 'validate_only': True}):
+            with self.subTest(request=request):
+                status, body = self.api(**request)
+                self.assertEqual(status, 409)
+                self.assertIn('已过期', body['error'])
+                self.assertNotIn('xlsx', body)
+        self.assertEqual(self.api(op='quote')[0], 200, 'historical internal pricing remains available')
+
+    def test_return_and_reconfirmation_do_not_revive_an_old_sheet(self):
+        self.confirm()
+        _, preview = self.api(sheet=form())
+        number = preview['sheet']['number']
+        self.assertEqual(self.api(op='review', action='return', cards=['EXP-德国'], by='甲', note='待核')[0], 200)
+        self.confirm()  # even if the return, reconfirmation and preview were all in the same second
+        for validate in (True, False):
+            self.assertEqual(self.api(export=number, validate_only=validate)[0], 409)
+        _, refreshed = self.api(sheet=form())
+        self.assertEqual(self.api(export=refreshed['sheet']['number'])[0], 200)
+
+    def test_review_id_binds_match_pricing_preview_and_export_without_exposing_it(self):
+        self.confirm()
+        _, matches = self.api(op='match', destination_country='德国')
+        review_id = matches['cards'][0]['review_id']
+        self.assertIs(type(review_id), int)
+        _, shown = self.api(op='show')
+        card = next(c for c in shown['cards'] if c['id'] == 'EXP-德国')
+        self.assertEqual(card['review']['review_id'], review_id)
+        self.assertEqual(self.api(op='quote', review_id=review_id)[1]['review_id'], review_id)
+        for invalid in (str(review_id), None, True, review_id + 1):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.api(op='quote', review_id=invalid)[0], 409)
+                self.assertEqual(self.api(sheet=form(), review_id=invalid)[0], 409)
+
+        self.assertEqual(self.api(op='review', action='return', cards=['EXP-德国'], by='甲', note='核对')[0], 200)
+        self.confirm()
+        self.assertEqual(self.api(op='quote', review_id=review_id)[0], 409)
+        self.assertEqual(self.api(sheet=form(), review_id=review_id)[0], 409)
+        new_id = self.api(op='quote')[1]['review_id']
+        self.assertGreater(new_id, review_id)
+        status, preview = self.api(sheet=form(), review_id=new_id)
+        self.assertEqual(status, 200)
+        self.assertNotIn('review_id', json.dumps(preview))
+        number = preview['sheet']['number']
+        self.assertEqual(self.api(export=number, review_id=review_id)[0], 409)
+        self.assertEqual(self.api(export=number, review_id=new_id, validate_only=True), (200, preview))
+        self.assertEqual(self.api(export=number)[0], 200)
+
+    def test_existing_preview_without_event_id_stays_valid_until_the_card_is_returned(self):
+        self.confirm()
+        _, preview = self.api(sheet=form())
+        number = preview['sheet']['number']
+        legacy = {'card': 'EXP-德国', 'shipment': SHIPMENT, 'date': DAY}
+        conn = rate_store.connect(self.db)
+        with conn:
+            conn.execute('UPDATE quote_sheets SET request_json = ? WHERE number = ?', (json.dumps(legacy), number))
+        conn.close()
+        self.assertEqual(self.api(export=number, validate_only=True), (200, preview))
+        self.assertEqual(self.api(op='review', action='return', cards=['EXP-德国'], by='甲', note='待核')[0], 200)
+        self.confirm()
+        self.assertEqual(self.api(export=number)[0], 409)
 
     def test_markup_is_applied_per_line_and_cost_stays_internal(self):
         self.confirm()
@@ -103,6 +191,15 @@ class QuoteSheetStoreTests(unittest.TestCase):
         amounts = [format(quote_sheet.Decimal(c), '.2f') for c in cells if c.replace('.', '', 1).isdigit()]
         self.assertEqual(amounts, [l['amount'] for l in preview['sheet']['lines']] + [preview['sheet']['totals']['CNY']])
         self.assertNotIn(preview['internal']['cost_totals']['CNY'], text)
+
+    def test_excel_preserves_text_even_when_it_looks_like_a_formula_or_error(self):
+        self.confirm()
+        _, preview = self.api(sheet=form(customer='=1+2', note='#N/A'))
+        _, body = self.api(export=preview['sheet']['number'])
+        ws = load_workbook(io.BytesIO(base64.b64decode(body['xlsx']))).active
+        for label, expected in [('客户', '=1+2'), ('备注', '#N/A')]:
+            cell = next(row[1] for row in ws.iter_rows() if row[0].value == label)
+            self.assertEqual((cell.value, cell.data_type), (expected, 's'))
 
     def test_export_is_refused_for_unknown_numbers_and_after_the_rates_change(self):
         self.confirm()

@@ -2,7 +2,7 @@
 
 Rules:
 - Prices are recomputed here from the rate store; nothing the browser sends is taken as a price.
-- Only a quote that priced without blocks can become a sheet. Fees the system cannot price (pending lines)
+- Only a quote with priced freight and no blocks can become a sheet. Other fees the system cannot price
   and a card whose sheet gives no validity dates need the operator's explicit acknowledgement.
 - The markup is one percentage applied to every line, rounded half-up to cents per line; totals are summed
   from the rounded lines, per currency, with no currency conversion.
@@ -65,6 +65,12 @@ def _markup(value):
     return percent
 
 
+def require_freight(result):
+    """A manual freight band can leave only surcharges in the internal calculation."""
+    if not result.get('lines') or any(p['kind'] == 'freight' for p in result.get('pending_lines') or []):
+        raise SheetError(409, '基础运费尚未核定，请先人工询价或改选有运费的运价卡，再生成客户报价单')
+
+
 def build(card, result, form, prepared_by, quote_date, shipment):
     """card: the confirmed card's facts (with validity); result: rate_model.calculate(); form: what the operator filled in."""
     if not isinstance(form, dict):
@@ -72,6 +78,7 @@ def build(card, result, form, prepared_by, quote_date, shipment):
     if result.get('status') != 'ok':
         reasons = '；'.join(b['message'] for b in result.get('blocked') or []) or '试算没有通过'
         raise SheetError(409, '这次试算没有通过，不能出报价单：' + reasons)
+    require_freight(result)
     pending = result.get('pending_lines') or []
     if pending and form.get('accept_pending') is not True:
         raise SheetError(409, '有费项系统算不了（' + '、'.join(p['name'] for p in pending) + '），请确认它们在报价单上写成「另计」后再生成')
@@ -159,6 +166,9 @@ def to_xlsx(sheet):
         nonlocal row
         for col, value in enumerate(values, start=1):
             cell = ws.cell(row=row, column=col, value=value)
+            # Preserve preview text verbatim even when Excel would interpret it as a formula or error.
+            if isinstance(value, str):
+                cell.data_type = 's'
             if font:
                 cell.font = font
             if border:
