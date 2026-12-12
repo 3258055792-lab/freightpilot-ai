@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FreightPilot · 中转与到港预警</title>
+<style>
+:root{--ink:#153f36;--green:#13684e;--muted:#567369;--edge:#d7e3dc;--amber:#8a490b}
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f3;color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+header{background:white;border-bottom:1px solid var(--edge)}
+.wrap{width:min(1110px,94%);margin:auto}
+.bar,.row,.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.bar,.row{justify-content:space-between}.bar{padding:14px 0}
+.logo{background:var(--ink);color:#daef9f;font:bold 24px/34px sans-serif;width:34px;border-radius:10px;text-align:center}
+.brand{font-size:21px;letter-spacing:-.6px}a{color:var(--green);text-underline-offset:4px}
+button{border-radius:9px;border:1px solid var(--edge);background:#fff;color:var(--ink);font:inherit;font-weight:600;padding:8px 14px;cursor:pointer}
+button:hover{border-color:var(--green)}button:disabled{opacity:.5;cursor:default}
+.primary{background:var(--green);color:white;border-color:var(--green)}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #73b6a2;outline-offset:2px}
+h1,h2,p{margin:0}h1{font-size:27px;letter-spacing:-.8px}h2{font-size:17px}
+small,.mini,footer{font-size:13px;color:var(--muted)}
+.tag{display:inline-block;border-radius:6px;background:#e6f4ea;color:#185840;padding:4px 10px;font-size:13px;font-weight:600}
+.warn{background:#fff2db;color:var(--amber)}.top{margin:23px 0 14px}
+#notice:not(:empty){background:#fff3e1;color:#86461a;border-radius:9px;padding:9px 12px;margin-bottom:12px}
+.hero{border-radius:18px;overflow:hidden;background:radial-gradient(ellipse at 76% 0%,#216456,transparent 68%),#103e34;padding:21px 27px;color:white}
+.hero small{color:#d2e9dd}.hero strong{font-size:20px;letter-spacing:.3px}
+#stage{color:#203f31;background:#dbf6a2}.route{display:flex;justify-content:space-between;align-items:center;margin:22px 2px}
+.port{flex:1;text-align:center;position:relative;isolation:isolate;min-width:0;overflow-wrap:anywhere}
+.port b{font-size:22px;display:block}.port:first-child{text-align:left}.port:last-child{text-align:right}
+.port:before,.port:after{content:"";position:absolute;top:8px;width:50%;border-top:2px dashed #96b4ab;z-index:-1}
+.port:before{left:0}.port:after{right:0}.port:first-child:before,.port:last-child:after{display:none}
+.port:first-child:after,.port:last-child:before{width:100%}
+.port.reached:before,.port.past:after{border-top:2px solid #d7f699}
+.port i{display:block;border:3px solid #adc9bf;background:#125243;border-radius:50%;width:18px;height:18px;margin:0 auto 12px}
+.port:first-child i{margin-left:0}.port:last-child i{margin-right:0}
+.port.reached i{background:#d7f699;border-color:#d7f699}.port.current i{box-shadow:0 0 0 6px #dbf6a337}
+.facts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;border-top:1px solid #ffffff35;padding-top:12px}
+.facts b{display:block;font-size:18px}#delta{color:#e0f7a9}.hero .hot{color:#ffca81!important}
+.controls{display:flex;gap:5px;padding:11px 0}.controls button{flex:1;font-size:14px;padding:9px 2px;background:transparent}
+.controls button[aria-current=true]{color:#165c40;background:#e0efdf;border-color:#529570}
+.controls button:first-letter{font-family:ui-monospace,monospace}
+.grid{display:grid;grid-template-columns:1.17fr 1fr;align-items:start;gap:14px;margin:3px 0 14px}
+.card{border-radius:16px;background:white;border:1px solid var(--edge);padding:18px 21px;min-width:0}
+ol{margin:12px 0 4px;padding:0;list-style:none}
+li{display:grid;grid-template-columns:14px 95px minmax(74px,1fr) 1fr 42px;align-items:center;gap:6px;min-height:42px;font-size:14px;overflow-wrap:anywhere;position:relative}
+li:not(:last-child):before{content:'';position:absolute;top:50%;height:100%;left:4px;border-left:1px solid #a8c9b9}
+li i{position:relative;width:10px;height:10px;border-radius:50%;background:#197750;border:2px solid #197750}
+li time{font-size:13px;color:var(--muted)}li small{text-align:right;color:var(--green)}
+li.planned,li.planned small{color:#637a71}li.planned i{background:white;border-color:#93ac9e}
+li.latest{background:#f1f8e6;border-radius:5px}
+#reason{padding:11px 13px;border-radius:10px;margin:12px 0 5px;background:#edf6ef}
+#reason.alert{background:#fff3df;color:var(--amber)}#actions{font-size:14px;margin-bottom:16px}
+#draft{padding:11px 13px;border:1px solid var(--edge);border-radius:10px;margin:10px 0;background:#f7faf8;line-height:1.65}
+#copy{font-size:13px;padding:6px 10px}
+details{font-size:14px}summary{cursor:pointer;font-weight:600}details p{margin:10px 0}
+footer{margin:14px 0 28px}.screen{padding:22px 0} [hidden]{display:none!important}
+@media(max-width:840px){.grid{grid-template-columns:1fr}.hero{padding:17px}.facts b{font-size:16px}}
+@media(max-width:560px){.card{padding:14px}h1{font-size:23px}.port b{font-size:17px}.port small{font-size:11px}.controls button{font-size:12px}.bar{padding:10px 0}.brand{font-size:18px}.top{margin-top:13px}li{grid-template-columns:11px 77px 1fr .95fr 37px;gap:3px;font-size:12px}li time,li small{font-size:11px}.facts b{font-size:14px}.facts small{font-size:12px}.hero strong{font-size:18px}.tools{gap:7px}button{font-size:14px;padding:7px 10px}.route{margin:20px 0}.facts{gap:6px}.hero{padding:14px}body{font-size:14px}}
+</style>
+</head>
+<body>
+<header><div class="wrap bar">
+  <div class="tools"><b class="logo">↗</b><b class="brand">FreightPilot</b><span class="tag">海运跟踪</span></div>
+  <div class="tools"><a id="back" href="tracking.html" hidden>返回箱货工作台</a><span class="tag warn" id="mode">本地合成回放</span></div>
+</div></header>
+<main class="wrap">
+  <div class="row top">
+    <h1>中转与到港预警</h1>
+    <div class="tools">
+      <button id="play" class="primary">▶ 自动演示</button><button id="next">下一步 →</button>
+      <button id="connect" hidden>启动 HaulSense 测试</button><button id="stop" hidden>停止查询，返回回放</button>
+    </div>
+  </div>
+  <p id="notice" role="status"></p>
+  <div id="voyage">
+    <section class="hero">
+      <div class="row"><div class="tools"><small>箱号</small><strong>TSTU1234568</strong><span class="tag" id="stage"></span></div><small id="ship"></small></div>
+      <div id="route" class="route"></div>
+      <div class="facts">
+        <div><small>首次预计到港</small><b id="first"></b></div>
+        <div><small id="etaLabel">最新预计到港</small><b id="best"></b></div>
+        <div><small id="diffLabel">预计时间变化</small><b id="delta"></b></div>
+      </div>
+    </section>
+    <nav class="controls" id="controls" aria-label="选择回放阶段"></nav>
+    <div class="grid">
+      <section class="card"><div class="row"><h2>单箱轨迹</h2><small>北京时间 · UTC+8</small></div>
+        <ol id="events"></ol><small id="updated"></small>
+      </section>
+      <section class="card"><div class="row"><h2>异常核查</h2><span id="risk" class="tag"></span></div>
+        <p id="reason"></p><p id="actions"></p>
+        <div class="row"><h2>客户通知草稿</h2><button id="copy">复制草稿</button></div>
+        <p id="draft"></p><small>按规则生成，仅供人工审核。系统不会发送消息。</small>
+      </section>
+    </div>
+  </div>
+  <details class="card"><summary id="guide">HaulSense 测试接入说明</summary>
+    <p>本地回放由 FreightPilot 按接口格式构造，五个阶段均为模拟。选择「自动演示」后会依次展示上海装船、新加坡中转改期和印度到港。航线仅示意港序。</p>
+    <p id="keyStatus"></p>
+    <p>联网模式只处理指定测试箱，首次启动创建或复用一条测试记录。页面每 15 秒查一次，最长 10 分钟。退出查询只停止本页刷新，不删除服务商的记录。请勿提交真实单号。</p>
+    <a href="https://track.haulsense.com/developers" rel="noreferrer" target="_blank">获取测试密钥 ↗</a>　<a href="https://track.haulsense.com/docs#test-mode" rel="noreferrer" target="_blank">官方测试文档 ↗</a>
+  </details>
+  <footer>仅供比赛演示 · 上海经新加坡至印度那瓦舍瓦 · 不产生真实订单或对外通知</footer>
+</main>
+<script type="application/json" id="boot"><!--OCEAN_BOOT--></script>
+<script>
+'use strict';
+const $ = id=>document.getElementById(id);
+const show = (id,value)=>{$(id).textContent=value};
+const boot = JSON.parse($('boot').textContent);
+const names = ['上海装船','起运离港','中转改期','二程开航','目的港到港'];
+const clock = iso=>iso?new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Shanghai',hourCycle:'h23'}).format(new Date(iso)):'待核实';
+const node = (tag,txt='')=>{const n=document.createElement(tag);n.textContent=txt;return n};
+let step=0, playing=false, online=false, tick, poll, seq=0;
+function render(s){
+  $('voyage').hidden=false;
+  const confirmed=s.events.filter(e=>e.actual), last=confirmed.at(-1);
+  const vessel=s.vessel||last?.vessel;
+  show('ship',vessel?'最近船名 · '+vessel+(last?.voyage&&vessel===last.vessel?' / '+last.voyage:''):'暂未确认船名');
+  show('stage',s.note?last?.label||'跟踪已结束':s.actual?'目的港到港':last?.label||'等待节点');
+  const ports=[s.origin,...s.stops,s.dest];
+  const at=s.actual?ports.length-1:ports.findIndex(p=>p.code && p.code===last?.place.code);
+  $('route').replaceChildren(...ports.map((p,i)=>{
+    const col=node('div');
+    col.className='port'+(i<=at?' reached':'')+(i===at?' current':i<at?' past':'');
+    col.append(node('i'),node('b',p.name||'待核实'),node('small',[(i===0?'起运港':i===ports.length-1?'目的港':'中转港'),p.code].filter(Boolean).join(' · ')));
+    return col;
+  }));
+  const delta = s.actual && s.first ? (Date.parse(s.actual)-Date.parse(s.first))/60000 : s.actual?null:s.deltaMinutes;
+  const diff = delta===null?'缺少对照':delta===0?'无变化':(delta>0?'推迟 ':'提前 ')+Math.floor(Math.abs(delta)/60)+' 小时'+(Math.abs(delta)%60?' '+Math.round(Math.abs(delta)%60)+' 分钟':'');
+  show('first',clock(s.first));show('best',clock(s.actual||s.best));
+  show('etaLabel',s.actual?'实际到港':'最新预计到港');show('diffLabel',s.actual?'相较首次预计':'预计时间变化');
+  show('delta',diff);$('delta').className=delta>0?'hot':'';
+  $('events').replaceChildren(...s.events.map(e=>{
+    const item=node('li');item.className=!e.actual?'planned':e===last?'latest':'';
+    item.append(node('i'),node('time',clock(e.at)),node('b',e.label),node('span',e.place.name||'地点待核'),node('small',!e.actual?'预计':e===last?'最新':'已发生'));return item;
+  }));
+  show('updated',(online?'接口更新时间 ':'模拟时间 ')+clock(s.asOf)+' · 已发生 '+confirmed.length+' 项，计划 '+(s.events.length-confirmed.length)+' 项');
+  const alert=s.level!=='info'||s.risk;
+  $('risk').className='tag'+(alert?' warn':'');
+  show('risk',s.note?'需核实':s.actual?'已到港':s.level==='critical'?'严重延误':s.risk?'延误预警':alert?'船期调整':'跟进中');
+  $('reason').className=alert?'alert':'';
+  show('reason',s.note?s.note:s.actual?'目的港已有到港记录。到港不代表已交付。':alert?(delta===null?'来源提示延误，暂缺可比较的到港时间。':'相较首次预计，目的港到港时间'+diff+'。'):'暂未触发改期预警。只把已发生的事件计入运输进度。');
+  show('actions',s.note?'':s.actual?'核对卸船、清关和提货安排。':s.actions.length?s.actions.join('，')+'。':'继续核对船期与中转节点。');
+  show('draft',s.draft);show('copy','复制草稿');
+}
+function pause(){clearTimeout(tick);playing=false;show('play',step===4?'↻ 重新演示':'▶ 自动演示')}
+function frame(i){
+  step=i;render(boot.frames[i]);
+  Array.from($('controls').children).forEach((b,n)=>b.setAttribute('aria-current',String(i===n)));
+  show('next',step===4?'回到起点':'下一步 →');
+  if(step===4||!playing)pause();
+  else tick=setTimeout(()=>frame(i+1),i===2?9500:4500);
+}
+names.forEach((name,i)=>{
+  const b=node('button',(i+1)+' '+name);b.onclick=()=>{pause();frame(i)};$('controls').append(b);
+});
+$('play').onclick=()=>{if(playing)return pause();playing=true;show('play','暂停演示');frame(step===4?0:step)};
+$('next').onclick=()=>{pause();frame((step+1)%5)};
+$('copy').onclick=async()=>{
+  const content=$('draft').textContent;
+  try{await navigator.clipboard.writeText(content);if($('draft').textContent===content)show('copy','已复制')}
+  catch{show('copy','请手动复制')}
+};
+function mode(on){
+  online=on;pause();clearTimeout(poll);seq++;
+  $('controls').hidden=$('next').hidden=$('play').hidden=on;
+  $('connect').hidden=on||!boot.enabled;$('stop').hidden=!on;
+  $('voyage').hidden=on;
+  show('notice','');show('mode',on?'HaulSense · 测试模式':'本地合成回放 · 未联网');
+  if(!on)frame(0);
+}
+const states={pending:'服务商正在查找测试箱…',not_found:'未查到测试箱。',stopped:'服务商已停止跟踪。',expired:'测试跟踪已过期。'};
+async function query(id,deadline,action){
+  if(id!==seq)return;
+  if(Date.now()>=deadline){show('notice','已到 10 分钟，自动查询结束。');$('connect').hidden=false;return}
+  try{
+    const response=await fetch('/ocean-demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action}),signal:AbortSignal.timeout(25000)});
+    const s=await response.json();
+    if(id!==seq)return;
+    if(!response.ok)throw Error(s.error||'查询失败');
+    if(['active','completed'].includes(s.state)){
+      render(s);show('notice',s.state==='completed'?'测试航程已结束。':'正在跟踪，每 15 秒查询一次。');
+    }else{
+      $('voyage').hidden=true;show('notice',states[s.state]||'测试状态待核实');
+    }
+    if(['pending','active'].includes(s.state))poll=setTimeout(()=>query(id,deadline,'read'),15000);
+    else $('connect').hidden=false;
+  }catch(error){
+    if(id!==seq)return;
+    $('voyage').hidden=true;$('connect').hidden=false;
+    show('notice','查询已暂停。'+error.message+' 请重新启动测试。');
+  }
+}
+$('stop').onclick=()=>mode(false);
+$('connect').onclick=()=>{mode(true);show('notice','请求 HaulSense 测试航程…');query(seq,Date.now()+600000,'start')};
+window.addEventListener('pagehide',()=>{pause();clearTimeout(poll);seq++});
+window.addEventListener('pageshow',e=>{if(e.persisted)mode(false)});
+$('back').hidden=!boot.back;
+show('guide',boot.enabled?'HaulSense 测试已配置 · 查看说明':'如何连接 HaulSense 测试接口？');
+show('keyStatus',!boot.canWatch?'当前账号只能回放。联网测试需要货箱监控权限。':boot.enabled?'点击启动测试后才会请求外部接口。':'当前为离线演示。请使用带 hs_test_ 测试密钥的本机启动入口开启联网模式。');
+mode(false);
+</script>
+</body></html>
