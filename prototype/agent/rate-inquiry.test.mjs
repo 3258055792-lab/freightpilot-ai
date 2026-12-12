@@ -65,8 +65,23 @@ test('an inquiry finds a confirmed card, waits for the operator, then prices it 
   assert.deepEqual(result.quote.result.totals, direct.body.totals);
   const receipt = rateQuoteReceipt(result.quote);
   assert.equal(receipt.ok, true);
+  assert.match(receipt.text,/依据 横向重量档!D4/);
   assert.match(receipt.text, /^运价卡：AIR 美国 带电（运价簿 1 · synthetic-quotes\.xlsx）\n线路：美国 · 空运/);
   assert.match(receipt.text, new RegExp('合计：' + Object.entries(direct.body.totals).map(([c, a]) => a + ' ' + c).join('，')));
+});
+
+test('a missing base rate never leaves a zero or surcharge-only total in a model receipt',()=>{
+  const card={name:'合成',country:'美国',mode_label:'空运'};
+  for(const lines of [[],[{kind:'fee',name:'其他费用',amount:'20.00',currency:'CNY',source:{page:2}}]]){
+    const result={status:'ok',lines,totals:lines.length?{CNY:'20.00'}:{},pending_lines:[
+      {name:'运费',kind:'freight',note:'单询',source:{sheet:'合成表',range:'E4:F4'}}]};
+    const receipt=rateQuoteReceipt({card,result});
+    assert.equal(receipt.ok,false);
+    assert.match(receipt.text,/基础运费尚未核定/);
+    assert.match(receipt.text,/合成表!E4:F4/);
+    if(lines.length)assert.match(receipt.text,/第 2 页/);
+    assert.doesNotMatch(receipt.text,/合计：/);
+  }
 });
 
 test('a rejected review prices nothing', async t => {

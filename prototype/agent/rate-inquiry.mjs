@@ -268,6 +268,14 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
   return done({status: 'not_calculated', reason: '本次未试算。模型没有在限定轮数内完成，请操作员核对询价。'});
 }
 
+function sourceText(source) {
+  if(!source)return '';
+  const where=source.cell||source.range;
+  const label=where?[source.sheet,where].filter(Boolean).join('!'):
+    source.page?'第 '+source.page+' 页':source.note;
+  return label?' · 依据 '+label:'';
+}
+
 // Plain-text receipt for the operator. Returns {ok, text}.
 export function rateQuoteReceipt(quote) {
   const {card, result} = quote ?? {};
@@ -278,10 +286,12 @@ export function rateQuoteReceipt(quote) {
   }
   const lines = [head];
   if (result.chargeable_weight_kg) lines.push(`计费重：${result.chargeable_weight_kg} kg`);
-  for (const line of result.lines) lines.push(`${line.name}：${line.detail ? line.detail + ' = ' : ''}${line.amount} ${line.currency}`);
+  const missingFreight = !result.lines.some(l=>l.kind==='freight') || result.pending_lines?.some(l=>l.kind==='freight');
+  if(missingFreight)lines.push('基础运费尚未核定，请人工询价或改选运价卡。下列已计费用不能作为整票报价。');
+  for (const line of result.lines) lines.push(`${line.name}：${line.detail ? line.detail + ' = ' : ''}${line.amount} ${line.currency}${sourceText(line.source)}`);
   const totals = Object.entries(result.totals).map(([currency, amount]) => `${amount} ${currency}`).join('，');
-  lines.push((result.complete ? '合计：' : '已计部分合计：') + (totals || '0'));
-  for (const pending of result.pending_lines || []) lines.push(`待核：${pending.name}${pending.note ? '（' + pending.note + '）' : ''}`);
+  if(!missingFreight&&totals)lines.push((result.complete ? '合计：' : '已计部分合计：') + totals);
+  for (const pending of result.pending_lines || []) lines.push(`待核：${pending.name}${pending.note ? '（' + pending.note + '）' : ''}${sourceText(pending.source)}`);
   for (const warning of result.warnings || []) lines.push('提示：' + warning);
-  return {ok: true, text: lines.join('\n')};
+  return {ok: !missingFreight, text: lines.join('\n')};
 }

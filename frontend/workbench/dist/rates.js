@@ -348,7 +348,10 @@ async function decide(action) {
 }
 
 function money(lines) {
-  return table(['费项', '金额', '币种', '说明'], lines.map(l => [l.name, l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '']));
+  return table(['费项', '金额', '币种', '说明', '计价依据'], lines.map(l => [
+    l.name, l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '',
+    cell(l.source) || (l.source?.page ? '第 '+l.source.page+' 页' : l.source?.note || '待核'),
+  ]));
 }
 
 quoteForm.addEventListener('submit', event => {
@@ -379,7 +382,11 @@ const trial = createTrial({
     makeSheet.hidden = !trial.current?.result.trial;
     const parts = [];
     const totals = Object.entries(result.totals || {}).map(([c, a]) => a + ' ' + c).join(' + ');
-    parts.push(element('p', (result.complete ? '合计 ' : '已计部分合计 ') + (totals || '无'), 'price'));
+    if(result.status==='ok'&&(!result.lines?.some(l=>l.kind==='freight')||result.pending_lines?.some(l=>l.kind==='freight'))){
+      parts.push(element('p', '基础运费尚未核定，请人工询价或改选运价卡。下列已计费用不能作为整票报价。', 'notice'));
+    }else if(result.status==='ok'&&totals){
+      parts.push(element('p', (result.complete ? '合计 ' : '已计部分合计 ') + totals, 'price'));
+    }
     if (result.lines?.length) parts.push(money(result.lines));
     for (const line of result.pending_lines || []) parts.push(element('p', '待核：' + line.name + (line.note ? '，' + line.note : ''), 'notice'));
     for (const block of result.blocked || []) parts.push(element('p', '未能计算：' + block.message, 'notice'));
