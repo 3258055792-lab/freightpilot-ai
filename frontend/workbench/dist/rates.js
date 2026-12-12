@@ -1,5 +1,5 @@
 // Rate review page (P4-5a). Every value from the rate store is written with textContent: books hold real quote data.
-import {reviewPlan, reviewList, submitReview, pendingInView} from './rates-review.js';
+import {reviewPlan, reviewList, submitReview, pendingInView, createTrial} from './rates-review.js';
 const status = document.querySelector('#rates-status');
 const booksBox = document.querySelector('#books');
 const bookSection = document.querySelector('#book');
@@ -249,6 +249,7 @@ async function call(path, body) {
 }
 
 async function openBook(number) {
+  trial.reset();
   const request = ++bookRequests;
   loadingBook = request;
   confirmButton.disabled = returnButton.disabled = true;
@@ -350,25 +351,32 @@ function money(lines) {
   return table(['费项', '金额', '币种', '说明'], lines.map(l => [l.name, l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '']));
 }
 
-quoteForm.addEventListener('submit', async event => {
+quoteForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (!current || loadingBook) return;
   const card = current.cards.find(c => c.id === quoteForm.elements.card.value);
-  if (!card) return;
+  if (!card || card.review.state !== 'confirmed') return;
   const shipment = {destination_country: card.destination?.country, category: (card.categories || [])[0]};
   for (const name of ['weight_kg', 'volume_m3', 'pieces', 'postcode']) {
     const value = quoteForm.elements[name].value.trim();
     if (value) shipment[name] = value;
   }
-  const date = quoteForm.elements.date.value || undefined;
-  quoteResult.replaceChildren(element('p', '正在试算…'));
-  makeSheet.hidden = true;
-  try {
-    const result = await call('/rate-books/' + current.number + '/quote', {card: card.id, shipment, date});
-    // 试算通过（没有被拦下）才能出客户报价单；报价单页面会让服务端按同样的条件重新算一遍
-    if (result.status === 'ok') {
-      sheetRequest = {book: current.number, card: card.id, cardName: card.name, shipment, date: date || new Date().toLocaleDateString('sv-SE')};
-      makeSheet.hidden = false;
-    }
+  const date = quoteForm.elements.date.value || new Date().toLocaleDateString('sv-SE');
+  trial.run({book: current.number, card: card.id, cardName: card.name, shipment, date, review_id: card.review.review_id});
+});
+
+const makeSheet = document.querySelector('#make-quote-sheet');
+const trial = createTrial({
+  clear() {
+    quoteResult.replaceChildren();
+    makeSheet.hidden = true;
+  },
+  send({book, card, shipment, date, review_id}) {
+    quoteResult.replaceChildren(element('p', '正在试算…'));
+    return call('/rate-books/' + book + '/quote', {card, shipment, date, review_id});
+  },
+  render(result) {
+    makeSheet.hidden = !trial.current;
     const parts = [];
     const totals = Object.entries(result.totals || {}).map(([c, a]) => a + ' ' + c).join(' + ');
     parts.push(element('p', (result.complete ? '合计 ' : '已计部分合计 ') + (totals || '无'), 'price'));
@@ -377,16 +385,18 @@ quoteForm.addEventListener('submit', async event => {
     for (const block of result.blocked || []) parts.push(element('p', '未能计算：' + block.message, 'notice'));
     for (const warning of result.warnings || []) parts.push(element('p', warning, 'tiny'));
     quoteResult.replaceChildren(...parts);
-  } catch (error) {
+  },
+  fail(error) {
+    makeSheet.hidden = true;
     quoteResult.replaceChildren(element('p', error.message, 'notice'));
-  }
+  },
 });
-
-const makeSheet = document.querySelector('#make-quote-sheet');
-let sheetRequest = null;
+quoteForm.addEventListener('input', trial.reset);
+quoteForm.addEventListener('change', trial.reset);
+window.addEventListener('pageshow', event => { if (event.persisted) trial.reset(); });
 makeSheet.addEventListener('click', () => {
-  if (!sheetRequest) return;
-  localStorage.setItem('freightpilot.quoteSheetRequest', JSON.stringify(sheetRequest));
+  if (!trial.current || loadingBook) return;
+  localStorage.setItem('freightpilot.quoteSheetRequest', JSON.stringify(trial.current.input));
   location.href = 'quote-sheet.html';
 });
 

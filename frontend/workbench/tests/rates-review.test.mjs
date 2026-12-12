@@ -1,6 +1,58 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {reviewPlan, reviewList, sameIds, submitReview, pendingInView} from '../dist/rates-review.js';
+import {reviewPlan, reviewList, sameIds, submitReview, pendingInView, createTrial} from '../dist/rates-review.js';
+
+function trialPage() {
+  const page = {pending: [], amount: null, error: null};
+  const trial = createTrial({
+    send: () => new Promise((resolve, reject) => page.pending.push({resolve, reject})),
+    clear: () => { page.amount = null; page.error = null; },
+    render: result => { page.amount = result.total; },
+    fail: error => { page.error = error.message; },
+  });
+  return {page, trial};
+}
+
+test('editing shipment weight clears the price and quote-sheet source immediately', async () => {
+  const {page, trial} = trialPage();
+  const run = trial.run({book: 2, weight_kg: 12});
+  page.pending[0].resolve({status: 'ok', total: '901.88'});
+  await run;
+  assert.equal(trial.current.input.weight_kg, 12);
+  trial.reset();
+  assert.equal(page.amount, null);
+  assert.equal(trial.current, null);
+});
+
+test('late 22 kg results and errors cannot replace the newer 32 kg quote', async () => {
+  for (const error of [false, true]) {
+    const {page, trial} = trialPage();
+    const a = trial.run({book: 2, weight_kg: 22});
+    const b = trial.run({book: 2, weight_kg: 32});
+    page.pending[1].resolve({status: 'ok', total: '1959.16'});
+    await b;
+    if (error) page.pending[0].reject(Error('旧请求失败'));
+    else page.pending[0].resolve({status: 'ok', total: '1410.36'});
+    await a;
+    assert.equal(page.amount, '1959.16');
+    assert.equal(page.error, null);
+    assert.equal(trial.current.input.weight_kg, 32);
+  }
+});
+
+test('opening another book invalidates even a pending quote before the book loads', async () => {
+  const {page, trial} = trialPage();
+  const old = trial.run({book: 2});
+  trial.reset();
+  page.pending[0].resolve({status: 'ok', total: '1959.16'});
+  await old;
+  assert.equal(page.amount, null);
+  assert.equal(trial.current, null);
+  const next = trial.run({book: 1});
+  page.pending[1].resolve({status: 'blocked'});
+  await next;
+  assert.equal(trial.current, null);
+});
 
 // 最小的假 document：只够 reviewList 建节点、按 data-id 读回条目
 function fakeDocument() {

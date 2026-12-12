@@ -76,3 +76,30 @@ export async function submitReview({plan, state, ask, post}) {
 export function pendingInView(cards) {
   return cards.filter(card => card.review.state === 'pending').map(card => card.id);
 }
+// 每次编辑、切换运价簿或重新试算都使在途请求失效。只允许从当前回执生成客户单。
+export function createTrial({send, clear, render, fail}) {
+  let revision = 0, current = null;
+  function reset() {
+    revision++;
+    current = null;
+    clear();
+  }
+  return {
+    reset,
+    get current() { return current; },
+    async run(input) {
+      reset();
+      const ticket = revision;
+      try {
+        const result = await send(input);
+        if (ticket !== revision) return;
+        if (result.status === 'ok') current = {input, result};
+        render(result);
+      } catch (error) {
+        if (ticket !== revision) return;
+        current = null;
+        fail(error);
+      }
+    },
+  };
+}
