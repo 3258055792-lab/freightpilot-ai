@@ -51,7 +51,7 @@ function followup(prompt, text, routes) {
     && !routes.some(r => r.categories.some(c => prompt.includes(c)))) ask.push('货类');
   if (!fields.weight) ask.push('整票总毛重');
   if (!fields.volume && /体积|方数|cbm|volume/i.test(hint)) ask.push('总体积');
-  if (/件数|箱数|cartons?|pieces?/i.test(hint) && !pieceCount(prompt, extracted)) ask.push('件数');
+  if (/件数|箱数|cartons?|pieces?/i.test(hint) && !pieceEvidence(prompt, extracted).fields.boxes) ask.push('件数');
   // Do not ask for personal location information solely on a model's suggestion.
   // Mixed routes can wait for a specific card to require a recipient zone.
   const matching=routes.filter(r=>prompt.includes(r.country)&&prompt.includes(r.mode_label));
@@ -75,11 +75,11 @@ function positiveDecimal(value) {
   return whole.replace(/^0+/, '') + '.' + fraction.replace(/0+$/, '');
 }
 
-function pieceCount(prompt, {fields, evidence}) {
-  if (evidence.boxes) return fields.boxes;
+function pieceEvidence(prompt, extracted) {
+  if (extracted.evidence.boxes) return extracted;
   // Reuse the same checks for fractions, ranges and per-package amounts.
   const normalized = prompt.replace(/(\d)\s*(?:件|纸箱|木箱|托盘|(?:cartons?|ctns?|box(?:es)?|pcs?|pieces?|pallets?|caixas?|paletes?)\b)/gi, '$1箱');
-  return extract(normalized).fields.boxes;
+  return normalized === prompt ? extracted : extract(normalized);
 }
 
 function normalizePostcode(code) {
@@ -98,9 +98,16 @@ function recipientPostcode(prompt) {
   if (values.size === 1) return [...values][0];
 }
 
-function quantityIssue(prompt, args) {
-  const extracted = extract(prompt);
+function quantityIssue(prompt, extracted, count, args) {
   const {fields, evidence} = extracted;
+  // A model may omit optional tool arguments even when the customer gave
+  // exact totals. Put those back on the operator's review, never overwrite
+  // a conflicting value or infer a shipment total from a unit quantity.
+  if ((args.volume_m3 === undefined || args.volume_m3 === '') && evidence.volume) {
+    if (!fields.volume) return '本次未试算。请核对整票总体积，不能按单件体积或不确定的体积试算。';
+    args.volume_m3 = fields.volume;
+  }
+  if ((args.pieces === undefined || args.pieces === '') && count) args.pieces = Number(count);
   for (const [field, parameter, label] of [['weight', 'weight_kg', '整票总毛重'], ['volume', 'volume_m3', '整票总体积']]) {
     const submitted = args[parameter];
     if (field === 'volume' && (submitted === undefined || submitted === '')) continue;
@@ -110,7 +117,6 @@ function quantityIssue(prompt, args) {
     args[parameter] = fields[field]; // The pricing engine takes decimal strings, not JSON floats.
   }
   if (args.pieces !== undefined && args.pieces !== '') {
-    const count = pieceCount(prompt, extracted);
     const submitted = typeof args.pieces === 'string' && /^\d+$/.test(args.pieces) ? Number(args.pieces) : args.pieces;
     if (!count || Number(count) !== submitted) {
       return '本次未试算。请核对原文中的整票件数，须为明确的正整数。';
@@ -209,6 +215,13 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
   const {routes} = answer.body;
   if (!routes.length) return done({status: 'not_calculated', reason: '本次未试算。运价库里还没有已确认的运价卡，请先在「运价确认」页核对并确认。'});
 
+  const extracted = extract(prompt);
+  const packages = pieceEvidence(prompt, extracted);
+  if (packages.evidence.boxes && !packages.fields.boxes) {
+    return done({status: 'not_calculated',
+      reason: '本次未试算。整票件数须为明确的正整数。请核对并修正询价原文中的件数。',
+      question: customerQuestion(['件数'])});
+  }
   const config = approvedConfig ? {...approvedConfig} : settings();
   if (model) config.model = model;
   if (baseUrl) { config.baseUrl = baseUrl; config.mode = 'local'; delete config.apiKey; }
@@ -238,9 +251,9 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
       try { args = JSON.parse(call.function.arguments); } catch { throw Error('Invalid tool JSON'); }
       if (!args || Array.isArray(args) || typeof args !== 'object') throw Error('Tool arguments must be an object');
       if (tool.name === 'rate_quote') {
-        const issue = quantityIssue(prompt, args);
+        const issue = quantityIssue(prompt, extracted, packages.fields.boxes, args);
         if (issue) return done({status: 'not_calculated', reason: issue,
-          ...(!extract(prompt).fields.weight ? {question: customerQuestion(['整票总毛重'])} : {})});
+          ...(!extracted.fields.weight ? {question: customerQuestion(['整票总毛重'])} : {})});
       }
       emit({type: 'tool_call', id: call.id, name: tool.name, args});
       let result;

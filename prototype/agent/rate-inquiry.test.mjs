@@ -237,6 +237,41 @@ test('only routes requiring a delivery zone ask the customer for a postcode',asy
   assert.doesNotMatch(result.question,/毛重/);
 });
 
+test('invalid shipment counts get a targeted question without asking the model to coerce them', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const stub = model();
+  const approval = approve('allowed-once');
+  for (const token of ['1.5箱', '1/2箱', '0箱', '3至5箱', '1.5 CTNS', '2箱、4箱']) {
+    const result = await runRateInquiry({date: day, prompt: inquiry.replace('3箱', token), rateDb, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', token);
+    assert.match(result.reason, /整票件数须为明确的正整数/);
+    assert.match(result.question, /一共多少件/);
+    assert.doesNotMatch(result.question, /公斤|体积/);
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+});
+
+test('customer totals omitted by the model are visible at approval and determine chargeable weight', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = approve('allowed-once');
+  const submit = prompt => runRateInquiry({date: day, prompt, rateDb, approval, baseUrl,
+    fetchImpl: model(call('rate_quote', {...quoteArgs, pieces: undefined, volume_m3: ''}, 'a')).fetchImpl});
+  const result = await submit(inquiry.replace('0.3CBM', '整票总体积0.48CBM'));
+  assert.equal(result.status, 'quoted', result.reason);
+  assert.match(approval.calls[0].reason, /总体积：0.48 m³/);
+  assert.match(approval.calls[0].reason, /件数：3/);
+  assert.deepEqual(result.quote.result.totals, {CNY: '2960.00'});
+  for (const q of ['单件体积0.48方', '0.48方，0.3方']) {
+    const blocked = await submit(inquiry.replace('0.3CBM，50kg，3箱', q + '，总毛重50kg，共3箱'));
+    assert.equal(blocked.status, 'not_calculated');
+    assert.match(blocked.reason, /整票总体积/);
+  }
+  assert.equal(approval.calls.length, 1);
+});
+
 test('a wrong zone, changed quantities or missing gross weight stop before operator review', async t => {
   const {rateDb, ready} = store(t, ['TRUCK']);
   await ready;
