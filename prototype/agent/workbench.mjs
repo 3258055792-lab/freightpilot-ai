@@ -140,22 +140,31 @@ function snapshot(job) {
   return status==='review'&&choices?.length>1?{id,status,detail,choices}:{id,status,detail};
 }
 // 两个试算入口共用同一条出单路径。浏览器只携带本次试算编号，不能改写运价卡、货量或核对版本。
+const trialLifetime=30*60*1000;
+const reviewLifetime=3*60*1000;
+// Laptop sleep can pause timers. Check wall time as well as the original
+// monotonic timers, especially when the user returns to an old browser tab.
+function expireReview(job) {
+  if(job.status==='review'&&Date.now()>=job.reviewUntil)job.decide('timed-out');
+}
 function rememberTrial(trials,owner,{book,card,shipment,date},result) {
   if(result.status!=='ok'||!result.lines?.length||result.pending_lines?.some(p=>p.kind==='freight'))return;
   const id=randomUUID();
   const source={book,card,shipment,date,review_id:result.review_id};
-  trials.set(id,{owner,source,previews:new Set()});
-  setTimeout(()=>trials.delete(id),30*60*1000).unref();
+  trials.set(id,{owner,source,previews:new Set(),until:Date.now()+trialLifetime});
+  setTimeout(()=>trials.delete(id),trialLifetime).unref();
   return {id,book};
 }
 async function processInquiry(job,prompt,jobs,rateDb,trials,config) {
   const approval={request:({reason,signal,choices})=>new Promise(resolve=>{
     job.status='review';
+    job.reviewUntil=Date.now()+reviewLifetime;
     job.detail=reason;
     job.choices=Array.isArray(choices)?choices:[];
     const finish=decision=>{
       signal.removeEventListener('abort',expire);
       delete job.decide;
+      delete job.reviewUntil;
       delete job.choices;
       job.status='running';
       job.detail='正在处理决定';
@@ -193,7 +202,10 @@ async function processInquiry(job,prompt,jobs,rateDb,trials,config) {
     job.status='error';
     job.detail=inquiryRetryMessage;
   }
-  finally {setTimeout(()=>jobs.delete(job.id),30*60*1000).unref();}
+  finally {
+    job.until=trials.get(job.trial?.id)?.until??(Date.now()+trialLifetime);
+    setTimeout(()=>jobs.delete(job.id),trialLifetime).unref();
+  }
 }
 async function payload(req,origin,limit=40000) {
   if(req.headers.origin!==origin || req.headers['content-type']!=='application/json') throw Error('请求来源无效');
@@ -364,6 +376,10 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       else if(req.method==='POST' && number && action==='quote-sheet'){
         const input=await payload(req,origin,20000);
         trial=trials.get(input.trialId);
+        if(trial&&Date.now()>=trial.until){
+          trials.delete(input.trialId);
+          trial=undefined;
+        }
         if(!trial||trial.owner!==owner||trial.source.book!==Number(number))
           return json(409,{error:'本次试算已失效，请用原登录会话重新试算。'});
         if(input.export){
@@ -434,6 +450,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     if(req.method==='POST' && path==='/inquiries'){
       const {prompt,consentId}=await payload(req,origin);
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
+      for(const active of jobs.values())expireReview(active);
       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
       // Pin the destination for the whole run. Only a digest and a one-use handle
       // survive between presenting the notice and the operator's explicit action.
@@ -456,9 +473,15 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     }
     if(path.startsWith('/inquiries/')){
       const job=jobs.get(path.slice('/inquiries/'.length));
+      if(job?.until&&Date.now()>=job.until){
+        jobs.delete(job.id);
+        return json(404,{error:'询价不存在或已过期'});
+      }
       if(!job||job.owner!==owner)return json(404,{error:'询价不存在或已过期'});
+      expireReview(job);
       if(req.method==='POST'){
         const {decision,card}=await payload(req,origin);
+        expireReview(job);
         if(!job.decide||!['approve','reject'].includes(decision))return json(409,{error:'当前无法确认'});
         if(card!==undefined&&(decision!=='approve'||!job.choices?.some(c=>c.key===card)))return json(409,{error:'所选运价卡不在候选里'});
         job.decide(decision==='approve'?(card?{outcome:'allowed-once',choice:card}:'allowed-once'):'denied');

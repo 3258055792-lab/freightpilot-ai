@@ -162,4 +162,43 @@ test('external inquiry consent is specific to one session, inquiry and model con
     assert.equal(calls.length, before + 2);
     for (const call of calls.slice(before)) assert.equal(call.url, local.baseUrl + '/chat/completions');
   });
+
+  await t.test('a suspended process cannot extend pending reviews, completed jobs or quotation links', async sub => {
+    configure(local);
+    // Only the wall clock advances. Simulate sleep without waiting for Node timers.
+    let wall = Date.now();
+    sub.mock.method(Date, 'now', () => wall);
+    const args = {book:2, card:'AIR-美国-带电', destination_country:'美国', category:'带电',
+      weight_kg:'50', volume_m3:'0.3', pieces:3};
+    const message = {role:'assistant', tool_calls:[{type:'function', id:'quote', function:{
+      name:'rate_quote', arguments:JSON.stringify(args),
+    }}]};
+    sub.mock.method(globalThis, 'fetch', async () => Response.json({choices:[{message, finish_reason:'stop'}]}));
+    const begin = async () => {
+      const {id} = await request('/inquiries', 202, alice, {prompt});
+      assert.equal((await waitForResult(request, alice, id)).status, 'review');
+      return id;
+    };
+    const late = await begin();
+    wall += 180000;
+    await request('/inquiries/' + late, 409, alice, {decision:'approve'});
+    const expired = await request('/inquiries/' + late, 200, alice);
+    assert.equal(expired.status, 'not_calculated');
+    assert.match(expired.detail, /已超时/);
+    assert(!expired.trial);
+
+    const next = await begin();
+    wall += 179999;
+    await request('/inquiries/' + next, 200, alice, {decision:'approve'});
+    const done = await waitForResult(request, alice, next);
+    assert.equal(done.status, 'done', done.detail);
+    const inspect = {trialId:done.trial.id, inspect:true};
+    const sheet = '/rate-books/2/quote-sheet';
+    wall += 30 * 60000 - 1;
+    await request(sheet, 200, alice, inspect);
+    await request('/inquiries/' + next, 200, alice);
+    wall += 1;
+    await request(sheet, 409, alice, inspect);
+    await request('/inquiries/' + next + '?include=prompt', 404, alice);
+  });
 });

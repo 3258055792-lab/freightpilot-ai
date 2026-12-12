@@ -136,7 +136,9 @@ export function rateToolRegistry({approval, rateDb, date: quoteDate, checkRoute}
       } catch {
         if (!exec.signal.aborted) return JSON.stringify(blocked('操作员确认通道不可用，停止试算。'));
       }
-      if (exec.signal.aborted && exec.signal.reason?.name === 'TimeoutError') return JSON.stringify(blocked('等待操作员确认已超时，本次未试算。'));
+      if (outcome === 'timed-out' || (exec.signal.aborted && exec.signal.reason?.name === 'TimeoutError')) {
+        return JSON.stringify(blocked('等待操作员确认已超时，本次未试算。'));
+      }
       const decision = typeof outcome === 'object' && outcome ? outcome.outcome : outcome;
       if (decision !== 'allowed-once' || exec.signal.aborted) return JSON.stringify(blocked('操作员没有确认。'));
       const chosenKey = typeof outcome === 'object' && outcome.choice ? outcome.choice : cardKey(proposed);
