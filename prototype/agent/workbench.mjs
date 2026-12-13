@@ -135,9 +135,17 @@ async function handleAccounts(req,res,{origin,auth,me},path,json){
 }
 function snapshot(job) {
   const {id,status,detail,choices}=job;
-  if(job.trial)return {id,status,detail,trial:job.trial};
-  if(status==='not_calculated'&&job.question)return {id,status,detail,question:job.question};
-  return status==='review'&&choices?.length>1?{id,status,detail,choices}:{id,status,detail};
+  // Expose only counters from observed events, never model content, tool arguments or settings.
+  const activity={...job.activity};
+  if(status==='review')activity.remainingSeconds=Math.max(0,Math.ceil((job.reviewUntil-Date.now())/1000));
+  const result={id,status,detail,activity};
+  if(job.trial){
+    result.trial=job.trial;
+    result.trialRemainingMs=Math.max(0,job.until-Date.now());
+  }
+  if(status==='not_calculated'&&job.question)result.question=job.question;
+  if(status==='review'&&choices?.length>1)result.choices=choices;
+  return result;
 }
 // 两个试算入口共用同一条出单路径。浏览器只携带本次试算编号，不能改写运价卡、货量或核对版本。
 const trialLifetime=30*60*1000;
@@ -162,6 +170,8 @@ async function processInquiry(job,prompt,jobs,rateDb,trials,config) {
     job.detail=reason;
     job.choices=Array.isArray(choices)?choices:[];
     const finish=decision=>{
+      const outcome=decision?.outcome??decision;
+      job.activity.decision=outcome==='allowed-once'?'approved':outcome==='timed-out'?'expired':'rejected';
       signal.removeEventListener('abort',expire);
       delete job.decide;
       delete job.reviewUntil;
@@ -170,17 +180,25 @@ async function processInquiry(job,prompt,jobs,rateDb,trials,config) {
       job.detail='正在处理决定';
       resolve(decision);
     };
-    const expire=()=>finish('denied');
+    const expire=()=>finish('timed-out');
     job.decide=finish;
     if(signal.aborted) expire();
     else signal.addEventListener('abort',expire,{once:true});
   })};
   try {
-    const r=await runRateInquiry({prompt,rateDb,approval,config,onEvent:({type,name})=>{
+    const r=await runRateInquiry({prompt,rateDb,approval,config,onEvent:({type,name,result})=>{
       if(job.status!=='running')return;
+      if(type==='model_response')job.activity.responses++;
       if(type==='tool_call'&&name==='rate_cards_find')job.detail='正在查找已确认的运价卡…';
-      if(type==='tool_result'&&name==='rate_cards_find')job.detail='已查运价库，正在核对询价条件…';
-      if(type==='tool_call'&&name==='rate_quote')job.detail='正在核对运价卡与货量，尚未试算…';
+      if(type==='tool_result'&&name==='rate_cards_find'&&Array.isArray(result?.cards)){
+        job.activity.searches++;
+        job.activity.lastMatches=result.cards.length;
+        job.detail='已查运价库，正在核对询价条件…';
+      }
+      if(type==='tool_call'&&name==='rate_quote'){
+        job.activity.requests++;
+        job.detail='正在核对运价卡与货量，尚未试算…';
+      }
     }});
     const receipt=r.status==='quoted'?rateQuoteReceipt(r.quote):null;
     if(receipt) {
@@ -304,7 +322,11 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
         if(req.method==='POST')return await handleLogin(req,res,{origin,auth},json);
         if((path==='/login'||path==='/register')&&req.method==='GET'){
           if(user){res.writeHead(302,{Location:'/'});return res.end();}
-          const page=await readFile(new URL('../../frontend/workbench/dist/login.html',import.meta.url));
+          let page=await readFile(new URL('../../frontend/workbench/dist/login.html',import.meta.url),'utf8');
+          if(localMode==='demo'&&auth.demoLogin){
+            const preset=auth.demoLogin.admin?'<meta name="demo-admin" content="'+escapeAttr(auth.demoLogin.admin)+'">':'';
+            page=page.replace('</head>','<meta name="local-mode" content="demo">'+preset+'</head>');
+          }
           res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(page);
         }
         return json(405,{error:'请求无效'});
@@ -388,7 +410,12 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
           request={op:'quote_sheet',book:Number(number),export:input.export,by:user,
             ...('decision' in input?{decision:input.decision}:{validate_only:input.validate_only===true})};
         }else{
-          if(input.inspect===true)return json(200,trial.source);
+          if(input.inspect===true){
+            // The client may show a countdown, but only this server can
+            // decide whether a preview, decision or export is still valid.
+            res.setHeader('X-Trial-Remaining-Ms',String(Math.max(0,trial.until-Date.now())));
+            return json(200,trial.source);
+          }
           if(Object.keys(input).some(k=>k!=='trialId'&&k!=='sheet'))
             return json(400,{error:'修改货物或运价卡后请重新试算。'});
           request={...trial.source,sheet:input.sheet,op:'quote_sheet',require_decision:true,...(user?{by:user}:{})};
@@ -468,7 +495,8 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       }else if(consentId){
         return json(409,{error:'模型已切换为本地，请重新开始询价。'});
       }
-      const job={id:randomUUID(),owner,prompt,status:'running',detail:'模型正在读取客户询价'};
+      const job={id:randomUUID(),owner,prompt,status:'running',detail:'正在核对询价与运价库',
+        activity:{responses:0,searches:0,requests:0,decision:'none'}};
       jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb,trials,config);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
@@ -510,14 +538,14 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
 // operatorsFile：给了就要求登录（命令行入口都会给）；不给只用于测试。
 // archiveDir：给了就把页面交来的案例记录存到这个目录（命令行入口都会给）。
 // watchFile：给了就开放货箱监控，并每隔 watchSeconds 秒查一遍监控中的提单。
-export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsFile, watchFile, archiveDir, watchSeconds=Number(process.env.FREIGHT_WATCH_MINUTES || 30)*60, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
+export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsFile, demoLogin, watchFile, archiveDir, watchSeconds=Number(process.env.FREIGHT_WATCH_MINUTES || 30)*60, port=Number(process.env.FREIGHT_PORT || 4178)}={}) {
   if (trackingSource != null && typeof trackingSource.searchByBill !== 'function') {
     throw TypeError('箱货跟踪来源配置无效。');
   }
   const jobs=new Map();
   const trials=new Map();
   let origin;
-  const auth=operatorsFile?{file:operatorsFile,sessions:new Map(),failures:0,lockedUntil:0,cookie:'fp_session'}:undefined;
+  const auth=operatorsFile?{file:operatorsFile,demoLogin,sessions:new Map(),failures:0,lockedUntil:0,cookie:'fp_session'}:undefined;
   const getSource=()=>trackingSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
   const watcher=watchFile?createWatcher(watchFile,getSource):undefined;
   const localMode=process.env.FREIGHT_MODEL_LOCAL_ONLY==='1' && !trackingFile ? (trackingSource?'demo':'pilot') : '';
@@ -536,14 +564,18 @@ export function startWorkbench({trackingSource, trackingFile, rateDb, operatorsF
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
+  // 仅替换跟踪来源会让合成监控读写日常工作台。演示必须由 demo.mjs 先隔离全部数据。
+  if(process.argv.slice(2).some(arg=>arg==='--tracking-demo'||arg.startsWith('--tracking-demo='))){
+    console.error('旧启动参数 --tracking-demo 已停用。请运行 npm run workbench:demo，使用独立的合成演示目录。');
+    process.exit(2);
+  }
   const pilot=process.argv.slice(2).includes('--local-pilot');
   if(pilot){
     process.env.FREIGHT_MODEL_LOCAL_ONLY='1';
     process.env.FREIGHT_MODEL_FILE=process.env.FREIGHT_PILOT_MODEL_FILE||join(homedir(),'.freightpilot','pilot-model.json');
     process.env.FREIGHT_PORT||='4189';
   }
-  const trackingSource=!pilot&&process.argv.slice(2).includes('--tracking-demo') ? demoTrackingSource : undefined;
-  const server=startWorkbench({trackingSource,trackingFile:pilot?undefined:defaultTrackingFile,
+  const server=startWorkbench({trackingFile:pilot?undefined:defaultTrackingFile,
     operatorsFile:process.env.FREIGHT_OPERATORS||defaultOperatorsFile,
     watchFile:pilot?undefined:process.env.FREIGHT_WATCH_FILE||defaultWatchFile,
     archiveDir:process.env.FREIGHT_CASE_ARCHIVE||defaultArchiveDir});

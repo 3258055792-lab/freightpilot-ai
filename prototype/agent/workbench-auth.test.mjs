@@ -70,7 +70,10 @@ test('customer sheets use the original trial, session and live card approval thr
   const quote = await (await post('quote', {card, shipment})).json();
   const trialId = quote.trial.id;
   const read = {trialId, inspect:true};
-  const source = await (await post('quote-sheet', read)).json();
+  const inspection = await post('quote-sheet', read);
+  const remaining = Number(inspection.headers.get('X-Trial-Remaining-Ms'));
+  assert.ok(remaining > 0 && remaining <= 30 * 60 * 1000);
+  const source = await inspection.json();
   assert.deepEqual(source.shipment, shipment);
   assert.equal(source.review_id, quote.review_id);
   assert.equal((await post('quote-sheet', {card, shipment, sheet})).status, 409);
@@ -180,6 +183,9 @@ test('without a session pages redirect to the login page and data routes answer 
   const page = await w.request('/login');
   assert.equal(page.status, 200);
   assert.match(await page.text(), /输入你的账号/);
+  for (const path of ['/login?demo=1', '/register']) {
+    assert.doesNotMatch(await (await w.request(path)).text(), /<meta name="(?:local-mode|demo-admin)"|演示核对人/);
+  }
   assert.equal((await w.request('/login.html')).status, 302);
 });
 

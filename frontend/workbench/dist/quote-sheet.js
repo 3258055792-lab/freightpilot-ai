@@ -118,6 +118,8 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   const exports = document.querySelector('#qs-export');
   let approved = null;
   const missing = document.querySelector('#qs-missing');
+  const clock = document.querySelector('#qs-clock');
+  let expiresAt, timer;
   let trial, inspection = 0;
   try { trial = JSON.parse(sessionStorage.getItem(REQUEST_KEY)); } catch {}
   form.autocomplete = form.elements.company.autocomplete = 'off';
@@ -139,6 +141,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   async function loadTrial(restored = false) {
     if (!Number.isSafeInteger(trial?.book) || !trial.id) { missing.hidden = false; return; }
     const ticket = ++inspection;
+    const started = Date.now();
     try {
       const response = await post({trialId: trial.id, inspect: true});
       const request = await response.json();
@@ -155,6 +158,13 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
       form.hidden = false;
       result.hidden = !flow.last;
       missing.hidden = true;
+      // Use the request's start time to avoid extending the server's TTL
+      // by the duration of a slow response. Never persist a browser deadline.
+      const ms = response.headers?.get('X-Trial-Remaining-Ms');
+      if (ms != null && Number.isFinite(Number(ms))) {
+        expiresAt = Math.min(expiresAt ?? Infinity, started + Number(ms));
+        updateClock();
+      }
     } catch (error) {
       if (!trial || ticket !== inspection) return;
       missing.prepend(error.message + ' ');
@@ -200,13 +210,41 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
       result.hidden = form.hidden;
     },
   });
-  function discard() {
+  function updateClock() {
+    if (timer !== undefined) clearTimeout(timer);
+    if (!trial || expiresAt === undefined) return;
+    const seconds = Math.ceil((expiresAt - Date.now()) / 1000);
+    if (seconds <= 0) {
+      // Keep unsaved input available to copy, but retire even an approved
+      // preview, and ignore a late response from a preview or an export.
+      forgetTrial();
+      document.querySelector('#qs-preview').disabled = true;
+      clock.hidden = true;
+      missing.hidden = false;
+      status.textContent = '试算已过期，预览和导出已停止。可先复制表单内容，再返回重新试算。';
+      return;
+    }
+    clock.textContent = '本次操作剩余 ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+      + ' · 请在倒计时结束前完成审核和导出。客户报价有效期另计。';
+    clock.className = seconds <= 120 ? 'notice' : 'tiny';
+    clock.hidden = false;
+    timer = setTimeout(updateClock, 1000);
+  }
+  window.addEventListener('focus', updateClock);
+  function forgetTrial() {
+    if (timer !== undefined) clearTimeout(timer);
+    expiresAt = undefined;
+    inspection++;
     if (!trial) return;
     try {
       if (JSON.parse(sessionStorage.getItem(REQUEST_KEY))?.id === trial.id) sessionStorage.removeItem(REQUEST_KEY);
     } catch {}
     trial = null;
     flow.edit(); // Ignore late previews, decisions and downloads.
+  }
+  function discard() {
+    forgetTrial();
+    clock.hidden = true;
     form.reset();
     form.hidden = result.hidden = true;
     status.textContent = document.querySelector('#qs-source').textContent = '';
@@ -227,7 +265,11 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   form.addEventListener('input', () => flow.edit());
   form.addEventListener('change', () => flow.edit());
   form.elements.valid_until.addEventListener('input', () => { form.elements.confirm_validity.checked = false; });
-  form.addEventListener('submit', event => { event.preventDefault(); flow.preview(); });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    updateClock();
+    if (trial) flow.preview();
+  });
 
   async function decide(action) {
     const preview = flow.last;

@@ -134,6 +134,10 @@ test('external inquiry consent is specific to one session, inquiry and model con
     const job = await request('/inquiries', 202, alice, {prompt, consentId});
     const result = await waitForResult(request, alice, job.id);
     assert.equal(result.status, 'not_calculated');
+    assert.deepEqual(result.activity,{responses:2,searches:1,requests:0,decision:'none',
+      lastMatches:JSON.parse(calls[1].body.messages.at(-1).content).cards.length});
+    await request('/inquiries/'+job.id,404,anotherSession);
+    await request('/inquiries/'+job.id,404,bob);
     assert.equal(calls.length, 2);
     for (const {url, body} of calls) {
       assert.equal(url, external.baseUrl + '/chat/completions');
@@ -180,23 +184,37 @@ test('external inquiry consent is specific to one session, inquiry and model con
       return id;
     };
     const late = await begin();
+    assert.deepEqual((await request('/inquiries/'+late,200,alice)).activity,
+      {responses:1,searches:0,requests:1,decision:'none',remainingSeconds:180});
     wall += 180000;
     await request('/inquiries/' + late, 409, alice, {decision:'approve'});
     const expired = await request('/inquiries/' + late, 200, alice);
     assert.equal(expired.status, 'not_calculated');
     assert.match(expired.detail, /已超时/);
+    assert.equal(expired.activity.decision,'expired');
+    assert(!('remainingSeconds' in expired.activity));
     assert(!expired.trial);
+
+    const declined=await begin();
+    await request('/inquiries/'+declined,200,alice,{decision:'reject'});
+    const stopped=await waitForResult(request,alice,declined);
+    assert.equal(stopped.activity.decision,'rejected');
+    assert.equal(stopped.status,'not_calculated');
+    assert(!stopped.trial);
 
     const next = await begin();
     wall += 179999;
+    assert.equal((await request('/inquiries/'+next,200,alice)).activity.remainingSeconds,1);
     await request('/inquiries/' + next, 200, alice, {decision:'approve'});
     const done = await waitForResult(request, alice, next);
     assert.equal(done.status, 'done', done.detail);
+    assert.equal(done.trialRemainingMs,30*60000);
+    assert.deepEqual(done.activity,{responses:1,searches:0,requests:1,decision:'approved'});
     const inspect = {trialId:done.trial.id, inspect:true};
     const sheet = '/rate-books/2/quote-sheet';
     wall += 30 * 60000 - 1;
     await request(sheet, 200, alice, inspect);
-    await request('/inquiries/' + next, 200, alice);
+    assert.equal((await request('/inquiries/'+next,200,alice)).trialRemainingMs,1);
     wall += 1;
     await request(sheet, 409, alice, inspect);
     await request('/inquiries/' + next + '?include=prompt', 404, alice);

@@ -206,14 +206,18 @@ function restoreControls(){
  const {name,data}=pendingRestore;
  return file+`<section class="notice" aria-label="确认导入备份"><strong>核对后替换本浏览器数据</strong><p>已读取 ${esc(name)}，包含 ${data.cases.length} 个案例、${data.rules.length} 条规则。当前浏览器有 ${state.cases.length} 个案例、${state.rules.length} 条规则。</p><p>确认后将替换当前浏览器的工作台记录。需要保留原数据时，请先导出备份。</p><div class="actions">${btn('取消导入','cancel-restore')}${btn('确认替换并导入','confirm-restore',true)}</div></section>`;
 }
+function inquiryActions(){
+ if(!document.querySelector('meta[name=local-inquiries]'))return btn('＋ 新建询价','new',true);
+ return '<button class="primary" id="local-inquiry" title="粘贴客户原文，查询已确认的运价卡">＋ 模型询价</button> '+
+   btn('新建流程案例','new',false,'title="用演示规则练习分类、渠道和订单流程"')+' <button id="model-settings">模型设置</button>';
+}
 function overview(){
  const cases=state.cases,pending=cases.filter(c=>draftSummary(c).pending).length;
  const ordered=cases.filter(c=>!['未下单','已停止'].includes(c.order)).length,issues=cases.filter(c=>c.exception!=='无异常').length;
- const model=document.querySelector('meta[name=local-inquiries]')?'<button id="local-inquiry">模型询价</button> <button id="model-settings">模型设置</button>':'';
  const day=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
  const stat=(label,value,foot,attrs)=>`<a class="stat" ${attrs}><div class="stat-label">${label}<span>→</span></div><div class="stat-value">${value}</div><div class="stat-foot">${foot}</div></a>`;
  const two=n=>String(n).padStart(2,'0');
- return heading('工作台',esc(day),btn('＋ 新建询价','new',true)+model)+
+ return heading('工作台',esc(day),inquiryActions())+
  `<div class="stats">${stat('待确认运价卡','<span id="rates-pending">—</span>','运价确认','href="rates.html"')}${stat('待审批试算',two(pending),'询价与案例','href="#cases" data-action="cases"')}${stat('已下单',two(ordered),'订单与物流','href="#orders" data-action="orders"')}${stat('物流异常','<span id="logistics-issues">'+two(issues)+'</span>','<span id="logistics-foot">订单与物流</span>','id="logistics-card" href="#orders" data-action="orders"')}</div>`+
  `<section class="card globe-card"><div class="card-head"><h2>在途货箱</h2><span class="tiny">拖动地球旋转 · 点货箱看详情 · 双击放大</span></div><div id="home-globe" class="globe-wrap"></div></section>`+
  `<div class="grid"><div><section class="card"><div class="card-head"><h2>最近的询价</h2>${btn('全部询价 →','cases')}</div>${caseTable(cases.slice(0,8))}</section></div>`+
@@ -268,7 +272,7 @@ function caseList(){
   (!filter.country||summary.country===filter.country) && (!filter.order||c.order===filter.order) &&
   (!filter.channel||summary.channel===filter.channel) && inCreationRange(c.created,filter.from,filter.to)
  ).map(({c})=>c);
- return heading('询价与案例','',btn('＋ 新建询价','new',true)+(document.querySelector('meta[name=local-inquiries]')?'<button id="model-settings">模型设置</button> <button id="local-inquiry">模型询价</button>':''))+`<div class="filters"><input aria-label="搜索客户询价" data-filter="q" placeholder="搜索客户或询价文本" value="${esc(filter.q||'')}"><select aria-label="国家筛选" data-filter="country">${selectOptions(countries,filter.country,'所有国家')}</select><select aria-label="订单状态筛选" data-filter="order">${selectOptions([...new Set(state.cases.map(c=>c.order))],filter.order,'所有订单状态')}</select><select aria-label="渠道筛选" data-filter="channel">${selectOptions(channels,filter.channel,'所有渠道')}</select><input aria-label="开始日期" type="date" data-filter="from" value="${esc(filter.from||'')}"><input aria-label="结束日期" type="date" data-filter="to" value="${esc(filter.to||'')}">${btn('清除筛选','clear-filters')}</div><section class="card">${caseTable(list)}</section><p>显示 ${list.length} / ${state.cases.length} 个案例。</p>`}
+ return heading('询价与案例',document.querySelector('meta[name=local-inquiries]')?'客户问价请用「模型询价」。下表仅列流程案例。':'',inquiryActions())+`<div class="filters"><input aria-label="搜索客户询价" data-filter="q" placeholder="搜索客户或询价文本" value="${esc(filter.q||'')}"><select aria-label="国家筛选" data-filter="country">${selectOptions(countries,filter.country,'所有国家')}</select><select aria-label="订单状态筛选" data-filter="order">${selectOptions([...new Set(state.cases.map(c=>c.order))],filter.order,'所有订单状态')}</select><select aria-label="渠道筛选" data-filter="channel">${selectOptions(channels,filter.channel,'所有渠道')}</select><input aria-label="开始日期" type="date" data-filter="from" value="${esc(filter.from||'')}"><input aria-label="结束日期" type="date" data-filter="to" value="${esc(filter.to||'')}">${btn('清除筛选','clear-filters')}</div><section class="card">${caseTable(list)}</section><p>显示 ${list.length} / ${state.cases.length} 个案例。</p>`}
 function followupMessage(id,draft,label,action){
  return '<div class="spaced"><label>'+label+'<textarea id="'+id+'" rows="4">'+esc(draft)+'</textarea></label><div class="actions">'+btn('复制补问给客户',action)+'</div></div>';
 }

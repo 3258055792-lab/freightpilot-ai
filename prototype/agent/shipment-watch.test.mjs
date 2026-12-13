@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {checkWatch, exceptionReports, newWatch, publicWatch, readWatchStore, snapshotOf} from './shipment-watch.mjs';
+import {checkWatch, exceptionReports, newWatch, publicWatch, readWatchStore, snapshotOf, writeWatchStore} from './shipment-watch.mjs';
 import {shipmentDemoSource} from './shipment-demo-source.mjs';
 import {startWorkbench} from './workbench.mjs';
 
@@ -41,6 +41,131 @@ const ev = (code, extra = {}) => ({code, at: iso(now - H), place: '港口', ...e
 const boxWith = (number, ...events) => ({number, type: '40HQ', events});
 const V1 = {vessel: '甲船', voyage: 'V1'}, V2 = {vessel: '乙船', voyage: 'V2'};
 const exceptionsFor = extra => exceptionReports(null, snapshotOf(order(extra)), now);
+
+// 每次查询都重读、重写临时文件，模拟每次轮询之间工作台都可能重启。
+function replay(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'fp-watch-replay-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const file = join(dir, 'watch.json');
+  let clock = now;
+  return async extra => {
+    const store = readWatchStore(file);
+    if (!store.watches.length) store.watches.push(newWatch(order(), clock));
+    const [watch] = store.watches;
+    const n = await checkWatch(store, watch, {async searchByBill() { return {orders: [order(extra)]}; }}, clock++);
+    writeWatchStore(file, store);
+    return {fresh: store.reports.slice(store.reports.length - n), history: store.reports, view: publicWatch(watch, store.reports)};
+  };
+}
+
+test('split bill: notify only the boxes that sailed, escalate evidence of a different voyage once', async t => {
+  const poll = replay(t);
+  const first = box('BOX0000001', 'GATE_IN'), second = box('BOX0000002', 'GATE_IN');
+  const input = {containers: [first, second]};
+  await poll(input);
+  input.atd = iso(now - H);
+  first.events.push(ev('LOADED', V1));
+  const partial = await poll(input);
+  assert.equal(partial.view.stage, 'GATE_IN');
+  const draft = partial.fresh.find(r => r.key.startsWith('stage:DEPARTED:')).customerDraft;
+  assert.match(draft, /BOX0000001/);
+  assert.match(draft, /1\/2/);
+  assert.doesNotMatch(draft, /BOX0000002/);
+  assert.ok(partial.fresh.some(r => /可能被甩柜/.test(r.title)));
+  second.events.push(ev('DEPARTED', V2));
+  const moved = await poll(input);
+  assert.ok(moved.fresh.some(r => /疑似被甩柜/.test(r.title)));
+  assert.ok(moved.fresh.every(r => !r.customerDraft.includes('已开船')));
+  const notice = moved.fresh.find(r => r.kind === 'milestone');
+  assert.match(notice.detail, /待核实/);
+  assert.doesNotMatch(notice.detail, /甲船/);
+  input.containers.reverse();
+  assert.deepEqual((await poll(input)).fresh, []);
+});
+
+test('a late batch never invites pickup of a box already picked up or returned', async t => {
+  const poll = replay(t);
+  const input = {containers: [box('BOX0000001', 'GATE_IN', 'LOADED')]};
+  await poll(input);
+  input.containers[0].events.push(ev('DEPARTED', V1), ev('ARRIVED', V1), ev('AVAILABLE'), ev('EMPTY_RETURN'));
+  const {fresh, view} = await poll({...input, lastFreeDay: iso(now - H)});
+  assert.equal(view.status, 'done');
+  assert.ok(fresh.every(r => !r.customerDraft && !r.key.startsWith('lfd:')));
+});
+
+test('an active hold blocks pickup and fee instructions until an explicit clearance, even across missing data', async t => {
+  const poll = replay(t);
+  const input = {containers: [box('BOX0000001', 'GATE_IN', 'LOADED', 'DEPARTED', 'ARRIVED')]};
+  const hold = {type: '海关查验', at: iso(now - H)};
+  await poll({...input, holds: [hold]});
+  input.containers[0].events.push(ev('AVAILABLE'));
+  input.lastFreeDay = iso(now - H);
+  const blocked = await poll(input);
+  assert.deepEqual(blocked.view.pendingHolds, ['海关查验']);
+  assert.deepEqual(kinds(blocked.fresh).sort(), ['lfd', 'stage']);
+  for (const r of blocked.fresh) {
+    assert.equal(r.customerDraft, '');
+    assert.match(r.detail, /放行待核/);
+    assert.doesNotMatch(r.detail + r.actions.join(''), /催收货人|已产生|可以安排提货/);
+  }
+  assert.deepEqual((await poll({...input, holds: []})).fresh, []);
+  input.holds = [{...hold, cleared: true}];
+  const cleared = await poll(input);
+  assert.deepEqual(cleared.view.pendingHolds, []);
+  assert.equal(cleared.fresh.length, 1);
+  assert.match(cleared.fresh[0].title, /海关查验已解除/);
+  assert.equal(cleared.fresh[0].customerDraft, '');
+  assert.match(cleared.history.find(r => r.key.startsWith('hold:')).superseded, /解除/);
+  assert.deepEqual((await poll(input)).fresh, []);
+});
+
+test('a later hold makes old pickup drafts historical, without deleting the original text or marking it read', async t => {
+  const poll = replay(t);
+  const input = {containers: [box('BOX0000001', 'GATE_IN', 'LOADED', 'DEPARTED', 'ARRIVED')]};
+  await poll(input);
+  input.containers[0].events.push(ev('AVAILABLE'));
+  input.lastFreeDay = iso(now + H);
+  const ready = await poll(input);
+  assert.equal(ready.fresh.filter(r => r.customerDraft).length, 2);
+  input.holds = [{type: '船司扣货', at: iso(now)}];
+  await poll(input);
+  const {history, fresh} = await poll(input);
+  assert.deepEqual(fresh, []);
+  for (const original of ready.fresh) {
+    const r = history.find(item => item.id === original.id);
+    assert.match(r.superseded, /放行/);
+    assert.equal(r.customerDraft, original.customerDraft);
+    assert.equal(r.read, false);
+  }
+});
+
+test('one collected box retires the earlier pickup notice, but the remaining box can get its own notice', async t => {
+  const poll = replay(t);
+  const boxes = ['BOX0000001', 'BOX0000002'].map(n => box(n, 'GATE_IN', 'LOADED', 'DEPARTED', 'ARRIVED'));
+  const input = {containers: boxes};
+  await poll(input);
+  boxes[0].events.push(ev('AVAILABLE'));
+  const ready = await poll(input);
+  boxes[1].events.push(ev('AVAILABLE'));
+  const next = await poll(input);
+  const second = next.fresh.find(r => r.key.startsWith('stage:AVAILABLE:'));
+  assert.match(second.customerDraft, /BOX0000002/);
+  boxes[0].events.push(ev('PICKED_UP'));
+  const {history} = await poll(input);
+  assert.match(history.find(r => r.id === ready.fresh[0].id).superseded, /提货/);
+  assert.equal(history.find(r => r.id === second.id).superseded, undefined);
+});
+
+test('a hold can recur after explicit release even when the source supplies no timestamp', async t => {
+  const poll = replay(t);
+  const hold = {type: '船司扣货'};
+  await poll({});
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(kinds((await poll({holds: [hold]})).fresh), ['hold']);
+    assert.deepEqual((await poll({holds: [hold]})).fresh, []);
+    assert.deepEqual(kinds((await poll({holds: [{...hold, cleared: true}]})).fresh), ['release']);
+  }
+});
 
 test('cutoff: a later actual event of this voyage proves the box was in port', () => {
   assert.deepEqual(exceptionsFor({cutoff: iso(now - 2 * H), containers: [boxWith('BOX0000001', ev('DISCHARGED', V1))]}), [], 'only an actual discharge on this voyage');

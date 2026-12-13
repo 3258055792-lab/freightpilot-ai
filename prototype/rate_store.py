@@ -296,6 +296,7 @@ def checked_preview(connection, row, request, payload, at):
     number = row['book']
     built = json.loads(row['body_json'])
     require_current_sheet(built['sheet'], dt.datetime.fromisoformat(at).date())
+    quote_sheet.require_exportable(built['sheet'], saved=True)
     if 'review_id' not in request:
         # Older previews lack an event id. If a return is in the same second we cannot establish order.
         returned = connection.execute(
@@ -375,6 +376,7 @@ def make_quote_sheet(connection, number, payload):
     source = load_book(connection, number)
     card = next(c for c in json.loads(source['book_json'])['cards'] if c['id'] == card_id)
     facts = {'book': number, 'card': card_id, 'country': card['destination']['country'],
+             'needs_postcode': bool(card['destination'].get('zone_map')),
              'mode_label': MODES.get(card.get('mode'), card.get('mode')), 'transit': (card.get('transit') or {}).get('text'),
              'validity': card.get('validity') or {}}
     by = text(payload['by'], '报价人', 64) if payload.get('by') else ''

@@ -21,6 +21,7 @@ node_tests = [
     'prototype/agent/external-consent.test.mjs',
     'prototype/agent/workbench-auth.test.mjs',
     'prototype/agent/shipment-watch.test.mjs',
+    'prototype/agent/shipment-demo-clock.test.mjs',
     'prototype/agent/demo-env.test.mjs',
 ]
 subprocess.run([node, '--test', *node_tests], cwd=root, env=env, check=True)
