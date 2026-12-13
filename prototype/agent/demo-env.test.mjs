@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {once} from 'node:events';
 import {existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createInterface} from 'node:readline';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import {demoDirectory, demoEnvironment, prepareDemoStore} from './demo-env.mjs';
 
 const python = process.env.FREIGHT_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -171,11 +174,89 @@ test('in the demo the model stays on this machine and everyday settings are unto
   assert.equal(digest(), before);
 });
 
+test('the old tracking flag stops before starting a daily workbench', t => {
+  const {root} = sandbox(t);
+  const script = fileURLToPath(new URL('./workbench.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script, '--tracking-demo'], {
+    timeout: 10000, encoding: 'utf8', env: {...process.env, FREIGHT_PORT: '0',
+      FREIGHT_DEMO_DIR: join(root, 'demo'), FREIGHT_WATCH_FILE: join(root, 'watch.json'),
+      FREIGHT_OPERATORS: join(root, 'operators.json'), FREIGHT_CASE_ARCHIVE: join(root, 'cases'),
+      FREIGHT_RATE_DB: join(root, 'rates.db'), FP_WORKBENCH_DB: join(root, 'approvals.db')},
+  });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /npm run workbench:demo/);
+  assert.doesNotMatch(result.stdout, /http:\/\//);
+  assert.deepEqual(readdirSync(root), ['home']);
+});
+
+test('both npm demo commands isolate login and watches and still serve the legacy shipment', async t => {
+  const {root, everyday, digest, before} = sandbox(t);
+  const {scripts} = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url)));
+  assert.equal(scripts['workbench:tracking-demo'], scripts['workbench:demo']);
+  assert.equal(scripts['workbench:demo'], 'node prototype/agent/demo.mjs');
+  const demo = join(root, 'demo'), daily = join(root, 'daily');
+  const script = fileURLToPath(new URL('./demo.mjs', import.meta.url));
+  const env = {...process.env, FREIGHT_PORT: '0', FREIGHT_DEMO_DIR: demo, FREIGHT_DEMO_KEY: '',
+    FREIGHT_DEMO_WATCH_SECONDS: '60', FREIGHT_WATCH_FILE: join(daily, 'watch.json'),
+    FREIGHT_OPERATORS: join(daily, 'operators.json'), FREIGHT_CASE_ARCHIVE: join(daily, 'cases'),
+    FREIGHT_RATE_DB: join(daily, 'rates.db'), FP_WORKBENCH_DB: join(daily, 'approvals.db'),
+    FREIGHT_MODEL_FILE: everyday};
+  async function run(check) {
+    const child = spawn(process.execPath, [script], {env, timeout: 60000, stdio: ['ignore', 'pipe', 'inherit']});
+    try {
+      for await (const line of createInterface({input: child.stdout})) {
+        const origin = line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+        if (origin) return await check(origin);
+      }
+      assert.fail('demo failed to start');
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const closed = once(child, 'exit');
+        child.kill();
+        await closed;
+      }
+    }
+  }
+  const keyFile = join(demo, 'demo-login.txt');
+  await run(async origin => {
+    const [user, key] = readFileSync(keyFile, 'utf8').split('\n');
+    assert.equal(user, '演示核对人');
+    assert.ok(key);
+    let cookie = '';
+    const request = (path, body) => fetch(origin + path, {
+      method: body ? 'POST' : 'GET', headers: {origin, cookie, 'Content-Type': 'application/json'},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    for (const path of ['/login', '/register']) {
+      const html = await (await request(path)).text();
+      assert.match(html, /<meta name="local-mode" content="demo">/);
+      assert.match(html, /<meta name="demo-admin" content="演示核对人">/);
+      assert.ok(!html.includes(key), 'a login page cannot contain the generated key');
+    }
+    const login = await request('/login', {user, key, role: 'admin'});
+    assert.equal(login.status, 200);
+    cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.equal((await login.json()).role, 'admin');
+    const tracking = await (await request('/tracking.html')).text();
+    assert.match(tracking, /data-demo-bill="DEMO-FP03-001"/);
+    assert.match(tracking, /DEMO-WATCH-005/);
+    const legacy = await (await request('/container-tracking', {bill: 'DEMO-FP03-001'})).json();
+    assert.deepEqual(legacy.orders[0].milestones.at(-1), {label: '装船', marked: false});
+    assert.equal((await request('/watches', {bill: 'DEMO-WATCH-003'})).status, 201);
+    assert.ok(existsSync(join(demo, 'shipment-watch.json')));
+  });
+  // An old key file must not trigger an unusable preset or change the saved role.
+  writeFileSync(keyFile, '演示核对人\nstale-demo-key\n');
+  await run(async origin => {
+    const html = await (await fetch(origin + '/login')).text();
+    assert.match(html, /<meta name="local-mode" content="demo">/);
+    assert.doesNotMatch(html, /<meta name="demo-admin"|stale-demo-key/);
+  });
+  assert.equal(existsSync(daily), false);
+  assert.equal(digest(), before);
+});
+
 test('local pilot isolates model settings and disables remote tracking and browser connections',async t=>{
-  const {spawn}=await import('node:child_process');
-  const {once}=await import('node:events');
-  const {createInterface}=await import('node:readline');
-  const {fileURLToPath}=await import('node:url');
   const {addOperator}=await import('./operators.mjs');
   const dir=mkdtempSync(join(tmpdir(),'fp-local-pilot-'));
   const operators=join(dir,'operators.json'),everyday=join(dir,'model.json'),pilot=join(dir,'pilot.json');
@@ -202,6 +283,9 @@ test('local pilot isolates model settings and disables remote tracking and brows
     method:body?'POST':'GET',headers:{origin,cookie,'Content-Type':'application/json'},
     body:body?JSON.stringify(body):undefined,
   });
+  for(const path of ['/login?demo=1','/register']){
+    assert.doesNotMatch(await (await request(path)).text(), /<meta name="(?:local-mode|demo-admin)"|演示核对人/);
+  }
   const login=await request('/login',{user:'试用员',key:'synthetic-key-1'});
   assert.equal(login.status,200);
   cookie=login.headers.get('set-cookie').split(';')[0];

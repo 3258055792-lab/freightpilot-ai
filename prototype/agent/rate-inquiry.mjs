@@ -171,11 +171,42 @@ function inquiryClauses(prompt) {
     .map(part => part.trim().replace(/\.$/, '').replace(/\s+/g, ' '));
 }
 
+// Cross-check the correction on its own. A unit that the full-text parser
+// skips (e.g. tonnes), a missing unit, or a newer estimate must never give
+// the old amount precedence. This is a veto, not a new source of quantities.
+function unresolvedCorrections(clauses, fields, count) {
+  const selected = {weight: fields.weight, volume: fields.volume, boxes: count};
+  const unresolved = new Set();
+  const change = /^(?:[改换变][为成回到至]|(?:更正|修正|调整|更新)为)\s*(.+)$/;
+  const subject = /^(?:整票|货物)?(?:(总毛重|毛重|总重量?|重量)|(总体积|体积|方数)|(总?[件箱]数))\s*(?:已经|已|现)?/;
+  const units = /^(?:大?约|预计|估计)?\s*[\d.]+\s*(?:(kg|公斤|千克|吨|t|斤|磅|lbs?)|(m3|立方米|cbm|方|升)|(箱|件|托盘|纸箱|木箱))(?:左右)?$/i;
+  for (const [index, clause] of clauses.entries()) {
+    const text = clause.replace(/^(?:这票|本票|这次|本次|现在|还是)?请?[把将按]?/, '');
+    const latest = /^(?:最新|实际|最终)的?/.exec(text);
+    const statement = text.slice(latest?.[0].length ?? 0);
+    const label = subject.exec(statement);
+    const rest = statement.slice(label?.[0].length ?? 0);
+    const revised = change.exec(rest);
+    const afterNotice = /^以(?:最新|实际|最终)(?:整票)?(?:总毛重|毛重|总重量?|重量|总体积|件数|箱数)为准$/.test(clauses[index-1] ?? '');
+    if (!revised && !latest && !afterNotice) continue;
+    const value = revised?.[1] ?? rest.replace(/^[:=为是]\s*/, '');
+    // Both expressions capture weight, volume and count in that order.
+    const hint = label ?? units.exec(value);
+    if (!hint) continue;
+    const field = hint[1] ? 'weight' : hint[2] ? 'volume' : 'boxes';
+    const parsed = extract(value);
+    const evidence = field === 'boxes' ? pieceEvidence(value, parsed) : parsed;
+    const amount = positiveDecimal(evidence.fields[field]);
+    if (!amount || amount !== positiveDecimal(selected[field])) unresolved.add(field);
+  }
+  return unresolved;
+}
+
 // Only explicit, unambiguous facts can veto a card. In particular, finding
 // a country somewhere in a sentence does not make it the destination.
 function statedRoute(clauses, routes) {
   const countries = new Set(), transport = new Set(), cargo = new Set(), cancelled = new Set();
-  let locationDetail = false, mentionedBattery = false;
+  let locationDetail = false, mentionedBattery = false, countryChanged = false;
   const categories = new Set(['普货', '带电', ...routes.flatMap(r => r.categories)]);
   const addCountry = (value, revised = false) => {
     const code = region(value);
@@ -200,7 +231,7 @@ function statedRoute(clauses, routes) {
     if (revised) cargo.clear();
     cargo.add(value);
   };
-  const revision = /^(?:本次|这次|现在|还是)?(?:请|已经|已|现)?改[为成回走用]\s*(.+)$/;
+  const revision = /^(?:本次|这次|现在|还是)?(?:请|已经|已|现)?(?:改[为成回走用到至]|换[为成回到至])\s*(.+)$/;
   for (const text of clauses) {
     if (!text || /之前|上一票|上次|此前|以前|原计划|原来|如果|假如|例如|先(?:到|发|寄|运|送)|\b(?:previous|previously|if|last time|antes|anterior)\b/i.test(text)) continue;
     // Only a standalone cancellation revokes a service. “不要取消空运”
@@ -213,8 +244,21 @@ function statedRoute(clauses, routes) {
       continue;
     }
     if (/不(?!丹)|并非|请勿|别走|别发|别寄|取消|\b(?:not|instead of|não)\b/i.test(text)) continue;
-    const destination = /^(?:最终|final )?(?:目的国|目的地|收件国家|destination(?: country)?|country of destination|pa[ií]s de destino|destino)\s*(?:(?:已经|已|现)?改[为成回]|[:=为是])?\s*(.+)$/i.exec(text);
-    if (destination) addCountry(destination[1], /改[为成回]|最终|final /i.test(text));
+    const destination = /^(?:最终|final |请[把将]?)?(目的国|目的地|收件国家|收货国|destination(?: country)?|country of destination|pa[ií]s de destino|destino)\s*[:=为是]?\s*(.+)$/i.exec(text);
+    const change = revision.exec(destination?.[2] ?? text);
+    const address = /^(?:收货|收件|派送)地址(?:改|换|变)(?:为|成|到)\s*(.+)$/.exec(text);
+    if (address && chineseRegions.some(label => address[1].startsWith(label))) {
+      // An address with a city suffix is not a verified replacement country.
+      countryChanged = true;
+      addCountry(address[1], true);
+    }
+    if (destination) {
+      addCountry(change?.[1] ?? destination[2], Boolean(change) || /^(?:最终|final )/i.test(text));
+      if (change && /目的国|收件国家|收货国/.test(destination[1])) countryChanged = true;
+    } else if (change && region(change[1])) {
+      // A bare “请改成德国” must name a country exactly, never a delivery option.
+      addCountry(change[1], true);
+    }
     const direction = /(?:到|至|寄往|发往|运往|送往|寄去|发去|(?<!始)发|寄|→|->|\bto |\bpara )\s*([^发寄到至→]{1,64})$/i.exec(text);
     if (direction) {
       const prefix = text.slice(0, direction.index).trim();
@@ -222,7 +266,7 @@ function statedRoute(clauses, routes) {
       // “改走海运到巴西” replaces both facts. A second route without
       // an explicit revision still needs the operator to resolve it.
       const revisedLeg = Boolean(leg && revision.exec(prefix)?.[1] === leg[1]);
-      addCountry(direction[1], revisedLeg || /改发|改寄|最终/.test(text));
+      addCountry(direction[1], revisedLeg || /改[为成]?[发寄]|最终/.test(text));
       // A city suffix can leave the country unverified without undoing
       // the explicit mode change in “改走海运到巴西圣保罗”.
       if (leg && (revisedLeg || region(direction[1]))) addMode(leg[1], revisedLeg);
@@ -243,7 +287,7 @@ function statedRoute(clauses, routes) {
       addCategory(short[3], Boolean(revisedMode));
     }
   }
-  return {countries, transport, cargo, locationDetail, cancelled, mentionedBattery};
+  return {countries, transport, cargo, locationDetail, cancelled, mentionedBattery, countryChanged};
 }
 
 function checkRoute({countries, transport, cargo, cancelled, mentionedBattery}, card, args) {
@@ -282,23 +326,36 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
 
   const extracted = extract(prompt);
   const packages = pieceEvidence(prompt, extracted);
+  const corrections = unresolvedCorrections(clauses, extracted.fields, packages.fields.boxes);
   // A model cannot resolve two competing totals, a range or a per-item
   // measurement. Ask once for all such fields before sending it the text.
   // Missing fields still go through the usual route-aware follow-up.
   const uncertain = [];
   for (const [field, label] of [['weight', '整票总毛重'], ['volume', '总体积']]) {
-    if (extracted.evidence[field] && !positiveDecimal(extracted.fields[field])) uncertain.push(label);
+    if ((extracted.evidence[field] && !positiveDecimal(extracted.fields[field])) || corrections.has(field)) uncertain.push(label);
   }
-  if (packages.evidence.boxes && !packages.fields.boxes) uncertain.push('件数');
+  if ((packages.evidence.boxes && !packages.fields.boxes) || corrections.has('boxes')) uncertain.push('件数');
+  const postalChange = /^请?[把将]?(?:收件人?|收货人?|目的地)?(?:邮编|邮政编码)\s*(?:[改换变][为成回到至]|(?:更正|修正|调整|更新)为)/;
+  const revisedCodes = clauses.filter(c => postalChange.test(c)).map(c => c.replace(postalChange, '收件邮编 '));
+  if (revisedCodes.length) {
+    const ask = recipientPostcode(revisedCodes.join('，')) ? uncertain : ['收件邮编', ...uncertain];
+    return done({status: 'not_calculated', reason: '收件邮编已变更。请核对分区，在原文中只保留最新的收件邮编后再试算。',
+      ...(ask.length ? {question: customerQuestion(ask)} : {})});
+  }
   if (uncertain.length) {
     const labels = uncertain.map(label => label === '总体积' ? '整票总体积' : label);
-    const note = uncertain.includes('件数') ? '整票件数须为明确的正整数。' : '';
+    const note = (uncertain.includes('件数') ? '整票件数须为明确的正整数。' : '') +
+      (uncertain.includes('整票总毛重') ? '请用公斤（kg）写明最新实测总毛重。' : '');
     return done({status: 'not_calculated',
       reason: '本次未试算。原文中无法确定唯一的' + new Intl.ListFormat('zh-CN').format(labels) + '。' + note
         + '核对后请在询价原文中保留确认的整票数值，再点「开始询价」。',
       question: customerQuestion(uncertain)});
   }
   const stated = statedRoute(clauses, routes);
+  if (stated.countryChanged && !stated.countries.size) {
+    return done({status: 'not_calculated', reason: '本次未试算。目的国已变更，请核对并在原文中写明最新目的国。',
+      question: customerQuestion(['目的国'])});
+  }
   if (stated.cancelled.size && !stated.transport.size) {
     const ask = extracted.fields.weight ? ['运输方式'] : ['运输方式', '整票总毛重'];
     return done({status: 'not_calculated', reason: '本次未试算。客户已取消运输方式，请确认新的运输方式。',

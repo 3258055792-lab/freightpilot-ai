@@ -17,6 +17,17 @@ export function visibleReports(reports, onlyAlerts) {
 }
 export function stageIndex(code) { return STAGE_CODES.indexOf(code); }
 
+// 查验是提单级记录。只列需要逐箱核对的范围，不能据此断定每只箱都被扣。
+export function pickupReview(w) {
+  if (!w.pendingHolds?.length) return null;
+  const pending = w.containers.filter(box => !['PICKED_UP', 'EMPTY_RETURN'].includes(box.stage));
+  const reason = [...new Set(w.pendingHolds)].join('、') + '尚未确认解除，暂停生成催提草稿。';
+  const scope = pending.length ? '待核箱号（尚无提货记录） ' + pending.map(box => box.number).join('、')
+    : w.containers.length ? '各箱已有提货或还箱记录，请核对提单上的未结事项。' : '暂无箱号，请凭提单号核实。';
+  const verify = '请向报关行或船司核实这票涉及哪些箱及其放行状态。数据源漏报或标为已读都不算放行，须由数据源逐项明确解除。';
+  return {reason, scope, verify: verify + (w.status === 'active' ? '更新后点「立即检查」复核。' : '')};
+}
+
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined && text !== null) node.textContent = text;
@@ -24,10 +35,13 @@ function el(tag, text, className) {
   return node;
 }
 
-function progress(code) {
+function progress(code, review) {
   const at = stageIndex(code);
   const list = el('ol', undefined, 'watch-steps');
-  STAGES.forEach((label, i) => list.append(el('li', label, i < at ? 'done' : i === at ? 'now' : '')));
+  STAGES.forEach((label, i) => {
+    const held = review && i === at && code === 'AVAILABLE';
+    list.append(el('li', held ? '可提箱（放行待核）' : label, i < at ? 'done' : i === at ? 'now' : ''));
+  });
   return list;
 }
 
@@ -39,8 +53,13 @@ function watchCard(w, onStop) {
   head.append(title, el('span', STATUS[w.status] || w.status, 'badge ' + (w.status === 'active' ? 'ok' : 'neutral')));
   if (w.alerts) head.append(el('span', w.alerts + ' 条突发情况未读', 'badge warn'));
   card.append(head);
-  if (w.pendingHolds?.length) {
-    card.append(el('p', '放行待核 · ' + w.pendingHolds.join('、') + '尚未确认解除。请先向报关行或船司核实，暂停安排提货。', 'badge danger'));
+  const review = pickupReview(w);
+  if (review) {
+    const notice = el('section', undefined, 'notice spaced sources');
+    notice.setAttribute('aria-label', '放行待核');
+    notice.append(el('span', '放行待核', 'badge danger'), el('strong', ' ' + review.reason),
+      el('div', review.scope), el('div', review.verify));
+    card.append(notice);
   }
   const facts = el('dl', undefined, 'tracking-fields');
   for (const [name, value] of [['船名航次', [w.vessel, w.voyage].filter(Boolean).join(' / ')], ['航线', [w.loadingPort, w.dischargePort].filter(Boolean).join(' → ')],
@@ -48,7 +67,7 @@ function watchCard(w, onStop) {
     ['到港', w.ata ? '已到 ' + when(w.ata) : w.eta && '预计 ' + when(w.eta)], ['最近查询', w.lastCheckAt && when(w.lastCheckAt)]]) {
     facts.append(el('dt', name), el('dd', value || '未提供'));
   }
-  card.append(facts, progress(w.stage));
+  card.append(facts, progress(w.stage, review));
   if (w.containers.length) {
     const table = el('table', undefined, 'watch-boxes');
     const row = table.createTHead().insertRow();
@@ -57,7 +76,8 @@ function watchCard(w, onStop) {
     for (const box of w.containers) {
       const last = box.events[box.events.length - 1];
       const r = body.insertRow();
-      for (const value of [box.number, box.type, box.stageLabel || '无动态', last ? when(last.at) + (last.place ? ' · ' + last.place : '') : '']) r.insertCell().textContent = value;
+      const stage = review && box.stage === 'AVAILABLE' ? '可提箱（放行待核）' : box.stageLabel || '无动态';
+      for (const value of [box.number, box.type, stage, last ? when(last.at) + (last.place ? ' · ' + last.place : '') : '']) r.insertCell().textContent = value;
     }
     card.append(table);
   }

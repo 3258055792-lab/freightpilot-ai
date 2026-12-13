@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {reportForDisplay, STAGES, stageIndex, visibleReports, when} from '../dist/tracking-watch.js';
+import {shipmentDemoSource} from '../../../prototype/agent/shipment-demo-source.mjs';
+import {checkWatch, newWatch, publicWatch} from '../../../prototype/agent/shipment-watch.mjs';
+import {pickupReview, reportForDisplay, STAGES, stageIndex, visibleReports, when} from '../dist/tracking-watch.js';
 
 const source = readFileSync(new URL('../dist/tracking-watch.js', import.meta.url), 'utf8');
 const page = readFileSync(new URL('../dist/tracking.html', import.meta.url), 'utf8');
@@ -19,6 +21,47 @@ test('the stage list matches the server order and the filter keeps only alerts',
 
 test('report text from the data source is never written as HTML', () => {
   assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|outerHTML/);
+});
+
+test('DEMO-WATCH-003 keeps the current box under review through a missed hold, until the source explicitly clears it', async () => {
+  let clock = Date.parse('2026-12-13T08:00:00Z');
+  const demo = shipmentDemoSource({clock: () => clock, stepSeconds: 20});
+  const watch = newWatch({bill: 'DEMO-WATCH-003'}, clock);
+  const store = {watches: [watch], reports: []};
+  const poll = async (seconds, source = demo) => {
+    clock += seconds * 1000;
+    await checkWatch(store, watch, source, clock);
+    return pickupReview(publicWatch(watch, store.reports));
+  };
+  assert.equal(await poll(0), null);
+  const review = await poll(60);
+  assert.match(review.reason, /海关查验.*暂停生成催提草稿/);
+  assert.match(review.scope, /FPDU3000002/);
+  assert.doesNotMatch(review.scope, /FPDU3000001/);
+  assert.match(review.verify, /报关行或船司.*漏报.*数据源逐项明确解除.*立即检查/);
+  for (const r of store.reports) r.read = true;
+  const missing = {async searchByBill(bill) {
+    const result = await demo.searchByBill(bill);
+    delete result.orders[0].holds;
+    return result;
+  }};
+  assert.deepEqual(await poll(5, missing), review);
+  assert.equal(await poll(15), null);
+  assert.ok(store.reports.some(r => r.key.startsWith('release:')));
+});
+
+test('the bill-level hold lists only boxes without collection records and never offers a manual override', () => {
+  const watch = {status: 'stopped', pendingHolds: ['海关查验', '船司扣货'], containers: [
+    {number: 'BOX001', stage: 'AVAILABLE'}, {number: 'BOX002', stage: 'PICKED_UP'}, {number: 'BOX003', stage: 'EMPTY_RETURN'},
+  ]};
+  const review = pickupReview(watch);
+  assert.match(review.reason, /海关查验、船司扣货/);
+  assert.match(review.scope, /BOX001/);
+  assert.doesNotMatch(review.scope, /BOX002|BOX003/);
+  assert.doesNotMatch(review.verify, /立即检查|手动放行/);
+  assert.match(pickupReview({...watch, containers: []}).scope, /暂无箱号/);
+  assert.match(pickupReview({...watch, containers: watch.containers.slice(1)}).scope, /已有提货或还箱记录/);
+  assert.equal(pickupReview({...watch, pendingHolds: []}), null);
 });
 
 test('polling keeps only the reviewed draft open and retires obsolete advice without changing history', () => {
