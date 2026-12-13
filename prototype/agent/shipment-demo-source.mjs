@@ -33,7 +33,7 @@ function normal(step, t0, now) {
   };
 }
 
-function rolled(step, t0, now) {
+function rolled(step, t0, now, stepMs) {
   const box = {number: 'FPDU2000001', type: '40GP', events: [ev('EMPTY_PICKUP', t0, '上海洋山堆场（演示）')]};
   if (step >= 1) box.events.push(ev('GATE_IN', now, '上海洋山码头（演示）'));
   if (step >= 4) box.events.push(ev('LOADED', now, '上海洋山码头（演示）'));
@@ -42,7 +42,8 @@ function rolled(step, t0, now) {
     bill: 'DEMO-WATCH-002', carrier: '演示船司', vessel: nextVoyage ? '合成演示三号' : '合成演示二号', voyage: nextVoyage ? 'E118' : 'E117',
     loadingPort: '上海（演示）', dischargePort: '洛杉矶（演示）', equipment: '1 × 40GP',
     cutoff: iso(t0 + (nextVoyage ? 5 * 24 : 20) * H), etd: iso(t0 + (nextVoyage ? 7 * 24 : 26) * H), eta: iso(t0 + (nextVoyage ? 21 : 15) * 24 * H),
-    ...(step === 2 ? {atd: iso(now)} : {}), ...(step >= 5 ? {atd: iso(now)} : {}),
+    // The sailing happened at the step boundary, not when the response was read.
+    ...(step === 2 ? {atd: iso(t0 + 2 * stepMs)} : {}), ...(step >= 5 ? {atd: iso(t0 + 5 * stepMs)} : {}),
     containers: [box],
   };
 }
@@ -97,7 +98,7 @@ export function shipmentDemoSource({stepSeconds = Number(process.env.FREIGHT_DEM
       if (!started.has(bill)) started.set(bill, now);
       const t0 = started.get(bill);
       const step = Math.min(scenario[1], Math.floor((now - t0) / (stepSeconds * 1000)));
-      const order = scenario[0](step, t0, now);
+      const order = scenario[0](step, t0, now, stepSeconds * 1000);
       // 旧版查询页仍按里程碑和进港 / 离港显示
       order.milestones = [];
       for (const box of order.containers) {
