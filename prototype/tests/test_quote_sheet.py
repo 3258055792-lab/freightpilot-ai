@@ -321,6 +321,94 @@ class QuoteSheetStoreTests(unittest.TestCase):
             cell = next(row[1] for row in ws.iter_rows() if row[0].value == label)
             self.assertEqual((cell.value, cell.data_type), (expected, 's'))
 
+    def test_excel_print_layout_repeats_notice_and_wraps_long_approved_text(self):
+        self.confirm()
+        note, term = '到仓前联系' * 100, '请核对货物' * 60
+        number = self.pending_sheet(company='合成货代有限公司', terms=[term], note=note)
+        self.assertEqual(self.api(export=number, decision='approve', by='报价员甲')[0], 200)
+        status, body = self.api(export=number)
+        self.assertEqual(status, 200)
+        ws = load_workbook(io.BytesIO(base64.b64decode(body['xlsx']))).active
+        self.assertEqual([ws['A1'].value, ws['A2'].value, ws['B3'].value],
+                         ['合成货代有限公司', '合成演示 · 非正式报价', number])
+        self.assertEqual(str(ws.print_title_rows).replace('$', ''), '1:3')
+        self.assertEqual(str(ws.page_setup.paperSize), ws.PAPERSIZE_A4)
+        self.assertTrue(ws.sheet_properties.pageSetUpPr.fitToPage)
+        self.assertEqual((ws.page_setup.fitToWidth, ws.page_setup.fitToHeight), (1, 0))
+        self.assertIn(f'$A$1:$C${ws.max_row}', str(ws.print_area))
+        self.assertFalse(ws.sheet_view.showGridLines)
+        self.assertTrue(ws['A2'].font.bold)
+        self.assertNotEqual(ws['A2'].fill.fgColor.rgb, ws['A1'].fill.fgColor.rgb)
+        for text in (note, '1. ' + term):
+            cell = next(c for row in ws for c in row if c.value == text)
+            self.assertTrue(cell.alignment.wrap_text)
+            self.assertIn(f'{cell.coordinate}:C{cell.row}', {str(r) for r in ws.merged_cells.ranges})
+            self.assertGreater(ws.row_dimensions[cell.row].height, ws.row_dimensions[3].height)
+            self.assertLessEqual(ws.row_dimensions[cell.row].height, 409)
+
+    def test_zoned_price_preserves_its_postcode_in_preview_print_and_excel(self):
+        self.assertEqual(self.api(op='review', action='confirm', cards=['BR', 'TRUCK'], by='核对人甲')[0], 200)
+        for card, country, postcode, totals in (
+            ('BR', '巴西', '01000-000', {'BRL': '15.90'}), ('BR', '巴西', '22000-000', {'BRL': '18.30'}),
+            ('TRUCK', '美国', '01001', {'USD': '18.00'}), ('TRUCK', '美国', '90210', {'USD': '26.00'}),
+        ):
+            with self.subTest(postcode=postcode):
+                shipment = dict(destination_country=country, category='普货', weight_kg='1', postcode=postcode)
+                status, preview = self.api(card=card, shipment=shipment, sheet=form(confirm_validity=True, markup_percent='0'),
+                                           by='报价员甲', require_decision=True)
+                self.assertEqual(status, 200)
+                sheet = preview['sheet']
+                self.assertEqual(sheet['totals'], totals)
+                self.assertEqual(sheet['cargo']['postcode'], postcode)
+                number = sheet['number']
+                self.assertEqual(self.api(export=number)[0], 409)
+                self.assertEqual(self.api(export=number, decision='approve', by='报价员甲')[0], 200)
+                self.assertEqual(self.api(export=number, validate_only=True), (200, preview))
+                status, body = self.api(export=number, shipment={**shipment, 'postcode': '99999'})
+                self.assertEqual(status, 200)
+                self.assertEqual(body['sheet'], sheet)
+                ws = load_workbook(io.BytesIO(base64.b64decode(body['xlsx']))).active
+                cell = next(row[1] for row in ws.iter_rows() if row[0].value == '收件邮编')
+                self.assertEqual((cell.value, cell.data_type), (postcode, 's'))
+
+    def test_unrelated_postcode_stays_off_a_flat_rate_sheet(self):
+        self.confirm()
+        status, preview = self.api(shipment={**SHIPMENT, 'postcode': '01001'}, sheet=form())
+        self.assertEqual(status, 200)
+        self.assertNotIn('postcode', preview['sheet']['cargo'])
+        _, body = self.api(export=preview['sheet']['number'])
+        self.assertNotIn('01001', self.xlsx_text(body))
+
+    def test_unexportable_pasted_text_is_caught_before_saving_a_preview(self):
+        self.confirm()
+        for fields, label in [({'note': '货到\v联系'}, '备注'), ({'customer': '甲\x00公司'}, '客户名称'),
+                              ({'terms': ['含税', '合成\f样例']}, '条款'), ({'company': '甲\uffff公司'}, '报价方抬头')]:
+            with self.subTest(field=label):
+                status, body = self.api(sheet=form(**fields), require_decision=True)
+                self.assertEqual(status, 400)
+                self.assertIn(label, body['error'])
+                self.assertIn('Excel', body['error'])
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM quote_sheets').fetchone()[0], 0)
+        note = '货到\n联系\t客户'
+        number = self.pending_sheet(note=note)
+        self.assertEqual(self.api(export=number, decision='approve', by='报价员甲')[0], 200)
+        self.assertIn(note, self.xlsx_text(self.api(export=number)[1]))
+
+    def test_legacy_unexportable_text_requires_a_new_preview_not_a_silent_rewrite(self):
+        self.confirm()
+        with patch.object(quote_sheet, 'require_exportable'):
+            pending = self.pending_sheet(note='旧单\v待改')
+            approved = self.pending_sheet(note='旧单\v待改')
+            self.assertEqual(self.api(export=approved, decision='approve', by='报价员甲')[0], 200)
+        for request in ({'export': pending, 'decision': 'approve', 'by': '报价员甲'},
+                        {'export': approved, 'validate_only': True}, {'export': approved}):
+            status, body = self.api(**request)
+            self.assertEqual(status, 409)
+            self.assertIn('重新预览', body['error'])
+            self.assertNotIn('xlsx', body)
+        self.assertEqual(self.api(export=pending, decision='reject', by='报价员甲')[0], 200)
+
     def test_export_is_refused_for_unknown_numbers_and_after_the_rates_change(self):
         self.confirm()
         self.assertEqual(self.api(export='Q20261210-000000')[0], 404)
@@ -352,6 +440,20 @@ class QuoteSheetRuleTests(unittest.TestCase):
         built = quote_sheet.build(self.CARD, self.RESULT, form(markup_percent='12.5'), '', DAY, {})
         self.assertEqual([l['amount'] for l in built['sheet']['lines']], ['112.51', '0.11', '56.25'])
         self.assertEqual(built['sheet']['totals'], {'CNY': '56.25', 'EUR': '112.62'})
+
+    def test_excel_keeps_numeric_amounts_and_highlights_each_currency_total(self):
+        sheet = quote_sheet.build(self.CARD, self.RESULT, form(markup_percent='12.5'), '', DAY, {})['sheet']
+        ws = load_workbook(io.BytesIO(quote_sheet.to_xlsx(sheet))).active
+        amounts = [(a, b, c) for a, b, c in ws if b.data_type == 'n' and b.value is not None]
+        self.assertEqual([(a.value, b.value, c.value) for a, b, c in amounts],
+                         [('运费', 112.51, 'EUR'), ('燃油', 0.11, 'EUR'), ('报关费', 56.25, 'CNY'),
+                          ('合计', 56.25, 'CNY'), ('合计', 112.62, 'EUR')])
+        for a, b, c in amounts:
+            self.assertEqual(b.number_format, '#,##0.00')
+            self.assertEqual(b.alignment.horizontal, 'right')
+            if a.value == '合计':
+                self.assertTrue(all(cell.font.bold for cell in (a, b, c)))
+                self.assertNotEqual(b.fill.fgColor.rgb, amounts[0][1].fill.fgColor.rgb)
 
     def test_blocked_quotes_and_unacknowledged_gaps_are_refused(self):
         blocked = {**self.RESULT, 'status': 'blocked', 'blocked': [{'code': 'X', 'message': '城市不在表上'}]}

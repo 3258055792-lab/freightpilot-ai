@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {STAGES, stageIndex, visibleReports, when} from '../dist/tracking-watch.js';
+import {reportForDisplay, STAGES, stageIndex, visibleReports, when} from '../dist/tracking-watch.js';
 
 const source = readFileSync(new URL('../dist/tracking-watch.js', import.meta.url), 'utf8');
 const page = readFileSync(new URL('../dist/tracking.html', import.meta.url), 'utf8');
@@ -19,6 +19,20 @@ test('the stage list matches the server order and the filter keeps only alerts',
 
 test('report text from the data source is never written as HTML', () => {
   assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|outerHTML/);
+});
+
+test('polling keeps only the reviewed draft open and retires obsolete advice without changing history', () => {
+  const expanded = new Set(['old']);
+  const item = {id: 'old', customerDraft: '请安排提货', actions: ['提醒提箱']};
+  assert.equal(reportForDisplay({...item, read: true}, expanded).open, true);
+  assert.equal(reportForDisplay({...item, id: 'other'}, expanded).open, false);
+  const history = {...item, superseded: '放行待核'};
+  const display = reportForDisplay(history, expanded);
+  assert.equal(display.open, false);
+  assert.equal(display.customerDraft, '');
+  assert.deepEqual(display.actions, []);
+  assert.equal(history.customerDraft, '请安排提货');
+  assert.deepEqual(history.actions, ['提醒提箱']);
 });
 
 test('the tracking page carries the monitoring panel, hidden until the server enables it', () => {

@@ -133,6 +133,111 @@ test('explicit route conflicts stop before approval even when the wrong card and
   }
 });
 
+test('a workbench reply can correct the route or category before operator review', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const original = '美国空运，带电，0.3CBM，3箱';
+  const approval = approve('allowed-once');
+  const submit = async prompt => {
+    const stub = model(call('rate_quote', quoteArgs, 'a'));
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(stub.requests[0].messages[1].content, prompt);
+    return result;
+  };
+  for (const [update, field] of [
+    ['改为海运', '运输方式'], ['运输方式改走海运', '运输方式'],
+    ['目的国改为德国', '目的国'], ['货类改为普货', '货类'],
+    ['改走海运到美国', '运输方式'], ['改为海运到巴西', '目的国'],
+    ['改为巴西海运', '目的国'], ['改为美国海运', '运输方式'],
+    ['请改走海运', '运输方式'], ['这次改走海运', '运输方式'], ['改用海运', '运输方式'],
+    ['改走海运到巴西圣保罗', '运输方式'],
+  ]) {
+    const result = await submit(original + '\n客户补充回复：' + update + '，总毛重50kg。');
+    assert.equal(result.status, 'not_calculated', update);
+    assert.match(result.reason, new RegExp(field + '与客户原文不一致'));
+    assert.equal(result.quote, undefined);
+  }
+  assert.equal(approval.calls.length, 0);
+  const corrected = await submit(original + '\n客户补充回复：改为海运到巴西。\n客户补充回复：改回空运到美国，总毛重50kg。');
+  assert.equal(corrected.status, 'quoted', corrected.reason);
+  assert.equal(approval.calls.length, 1);
+  assert.doesNotMatch(approval.calls[0].reason, /未能从原文唯一核实/);
+  const restored = await submit(inquiry + '\n客户补充回复：改为海运。\n客户补充回复：还是改为空运。');
+  assert.equal(restored.status, 'quoted', restored.reason);
+  assert.equal(approval.calls.length, 2);
+  assert.doesNotMatch(approval.calls[1].reason, /未能从原文唯一核实/);
+});
+
+test('a cancelled service needs a replacement before the model can propose a card', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = approve('allowed-once');
+  const stub = model(call('rate_quote', quoteArgs, 'a'));
+  for (const update of ['取消空运', '不要空运了', '不走空运了', '空运取消', '取消空运吧']) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + update + '。',
+      approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', update);
+    assert.match(result.reason, /取消/);
+    assert.equal(result.question, '您好，想跟您确认一下，您希望走哪种运输方式？谢谢！');
+    assert.equal(result.quote, undefined);
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+  const changed = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：取消空运，改为海运。',
+    approval, baseUrl, fetchImpl: stub.fetchImpl});
+  assert.equal(changed.status, 'not_calculated');
+  assert.match(changed.reason, /取消/);
+  assert.equal(changed.question, undefined);
+  assert.equal(approval.calls.length, 0);
+  for (const update of ['不要取消空运', '请不要取消空运', '上次取消空运', '如果取消空运', '取消空运险',
+    '请不要改走海运', '如果这次改走海运', '取消空运，改回空运']) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + update + '。',
+      approval, baseUrl, fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+    assert.equal(result.status, 'quoted', update);
+  }
+});
+
+test('a customer cancelling the whole inquiry stops before model and review without a follow-up', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = approve('allowed-once');
+  const stub = model(call('rate_quote', quoteArgs, 'a'));
+  for (const update of ['取消本次询价', '这票取消，不用报价了', '不用报价了', '这票取消']) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + update + '。',
+      approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', update);
+    assert.match(result.reason, /停止本次询价/);
+    assert.equal(result.question, undefined);
+    assert.equal(result.quote, undefined);
+    assert.deepEqual(result.events, []);
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+  for (const update of ['请不要取消本次询价', '如果取消本次询价', '如果取消', '上次不用报价了']) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + update + '。',
+      approval, baseUrl, fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+    assert.equal(result.status, 'quoted', update);
+  }
+});
+
+test('changing a previously declared battery shipment to general cargo flags it at review', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const args = {...quoteArgs, category: '普货', card: 'AIR-美国-普货'};
+  for (const [prompt, warning] of [
+    [inquiry + '\n客户补充回复：货类改为普货。', true],
+    [inquiry.replace('带电', '普货') + '\n客户补充回复：不带电。', false],
+  ]) {
+    const approval = approve('denied');
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl,
+      fetchImpl: model(call('rate_quote', args, 'a')).fetchImpl});
+    assert.equal(approval.calls.length, 1, prompt);
+    assert.equal(/带电.*普货.*核实/.test(approval.calls[0].reason), warning);
+    assert.equal(result.status, 'not_calculated');
+    assert.equal(result.quote, undefined);
+  }
+});
+
 test('origin, transit, old and negated statements do not overrule a current request; uncertainty goes to the operator', async t => {
   const {rateDb, ready} = store(t);
   await ready;
@@ -287,6 +392,20 @@ test('only routes requiring a delivery zone ask the customer for a postcode',asy
     fetchImpl:model({role:'assistant',content:'请补充邮编和重量'}).fetchImpl});
   assert.match(result.question,/邮编/);
   assert.doesNotMatch(result.question,/毛重/);
+});
+
+test('postcode follow-ups depend on the current route after the workbench appends a reply', async t => {
+  const {rateDb, ready} = store(t, ['AIR-美国-普货', 'TRUCK']);
+  await ready;
+  const follow = (mode, update) => runRateInquiry({date: day, rateDb, baseUrl,
+    prompt: '美国' + mode + '，普货，3箱\n客户补充回复：' + update + '，总毛重10kg。',
+    fetchImpl: model({role: 'assistant', content: '请补充邮编、货类、运输方式和毛重。'}).fetchImpl});
+  assert.equal((await follow('空运', '改为卡派')).question, '您好，想跟您确认一下，收件地的邮编是多少？谢谢！');
+  assert.equal((await follow('卡派', '改为空运')).question, undefined);
+  assert.equal((await follow('空运', '卡派')).question, undefined); // Contradiction without an explicit correction.
+  const unsupported = await follow('空运', '改为海运');
+  assert.equal(unsupported.question, undefined);
+  assert.match(unsupported.reason, /未匹配到已确认的运价卡/);
 });
 
 test('invalid shipment counts get a targeted question without asking the model to coerce them', async t => {

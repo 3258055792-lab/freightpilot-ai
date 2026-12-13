@@ -16,12 +16,15 @@ The quote format (header, markup style, terms) is a first version for the owner 
 """
 import datetime as dt
 import io
+import re
 import secrets
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 CENT = Decimal('0.01')
 MAX_DAYS = 90
 MAX_MARKUP = Decimal('200')
+# XML 1.0 excludes e.g. manual page breaks pasted from a word processor.
+INVALID_XLSX_TEXT = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 DEFAULT_TERMS = [
     '本报价按上列货物信息计算，实际计费以货物到仓实测的重量、体积为准。',
     '舱位和船期以承运人最终确认为准。',
@@ -69,6 +72,23 @@ def require_freight(result):
     """A manual freight band can leave only surcharges in the internal calculation."""
     if not result.get('lines') or any(p['kind'] == 'freight' for p in result.get('pending_lines') or []):
         raise SheetError(409, '基础运费尚未核定，请先人工询价或改选有运费的运价卡，再生成客户报价单')
+
+
+def require_exportable(sheet, *, saved=False):
+    """Check the customer copy before approval. Never silently change an approved document."""
+    labels = {'company': '报价方抬头', 'customer': '客户名称', 'contact': '联系方式', 'terms': '条款',
+              'prepared_by': '报价人', 'note': '备注', 'cargo': '货物信息', 'route': '线路',
+              'lines': '费用', 'extra': '另计费用'}
+
+    def check(value, label):
+        if isinstance(value, (list, dict)):
+            for item in value.values() if isinstance(value, dict) else value:
+                check(item, label)
+        elif isinstance(value, str) and INVALID_XLSX_TEXT.search(value):
+            raise SheetError(409 if saved else 400, f'{label}含有 Excel 无法保存的字符，请清除特殊控制符后重新预览')
+
+    for field, value in sheet.items():
+        check(value, labels.get(field, '报价单'))
 
 
 def build(card, result, form, prepared_by, quote_date, shipment):
@@ -120,6 +140,11 @@ def build(card, result, form, prepared_by, quote_date, shipment):
         totals[line['currency']] = totals.get(line['currency'], Decimal(0)) + amount
         cost[line['currency']] = cost.get(line['currency'], Decimal(0)) + base
 
+    cargo = {k: str(shipment[k]) for k in ('weight_kg', 'volume_m3', 'pieces') if shipment.get(k) not in (None, '')}
+    if card.get('needs_postcode'):
+        # A zoned rate applies to this postcode. Preserve leading zeroes and separators as text.
+        postcode = shipment.get('postcode')
+        cargo['postcode'] = _text(str(postcode) if type(postcode) is int else postcode, '收件邮编', 20, required=True)
     sheet = {
         'number': 'Q' + issued.strftime('%Y%m%d') + '-' + secrets.token_hex(3).upper(),
         'issued': issued.isoformat(),
@@ -129,7 +154,7 @@ def build(card, result, form, prepared_by, quote_date, shipment):
         'customer': customer,
         'prepared_by': prepared_by or '',
         'route': {'country': card.get('country') or '', 'mode': card.get('mode_label') or '', 'transit': card.get('transit') or ''},
-        'cargo': {k: str(shipment[k]) for k in ('weight_kg', 'volume_m3', 'pieces') if shipment.get(k) not in (None, '')},
+        'cargo': cargo,
         'chargeable_weight_kg': result.get('chargeable_weight_kg'),
         'lines': lines,
         'totals': {k: _money(v) for k, v in sorted(totals.items())},
@@ -137,6 +162,7 @@ def build(card, result, form, prepared_by, quote_date, shipment):
         'terms': terms,
         'note': note,
     }
+    require_exportable(sheet)
     internal = {
         'book': card.get('book'), 'card': card.get('card') or result.get('card'),
         'file': result.get('source_file'), 'sha256': result.get('source_sha256'),
@@ -149,37 +175,81 @@ def build(card, result, form, prepared_by, quote_date, shipment):
 
 def to_xlsx(sheet):
     """The customer part only, as .xlsx bytes."""
+    from unicodedata import east_asian_width
+
     from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Border, Font, Side
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.worksheet.page import PageMargins
 
     wb = Workbook()
     ws = wb.active
     ws.title = '报价单'
-    ws.column_dimensions['A'].width = 34
-    ws.column_dimensions['B'].width = 16
-    ws.column_dimensions['C'].width = 10
-    bold = Font(bold=True)
-    thin = Side(style='thin', color='999999')
+    widths = (30, 46, 14)
+    for column, width in zip('ABC', widths):
+        ws.column_dimensions[column].width = width
+    ws.sheet_view.showGridLines = False
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.page_margins = PageMargins(left=0.45, right=0.45, top=0.5, bottom=0.55, header=0.2, footer=0.25)
+    ws.print_options.horizontalCentered = True
+    ws.print_title_rows = '1:3'  # Keep issuer, demo notice and quote number on every printed page.
+    ws.oddFooter.center.text = '&P / &N'
+
+    ink, clay, paper, wash = '1F1E1B', 'A94F30', 'FAF9F5', 'F6E9E2'
+    rules = Border(bottom=Side(style='thin', color='E6E3D9'))
+
+    def style(color=ink, background='FFFFFF', size=11, bold=False, height=23):
+        return Font(name='Calibri', size=size, bold=bold, color=color), PatternFill('solid', fgColor=background), height
+
+    styles = {
+        'title': style('FFFFFF', ink, 17, True, 38),
+        'notice': style(clay, wash, 12, True, 29),
+        'section': style(ink, 'F3F1EA', bold=True, height=26),
+        'label': style('615E55', paper, 10, True),
+        'value': style(),
+        'header': style('FFFFFF', ink, bold=True, height=27),
+        'fee': style(),
+        'total': style(clay, wash, 13, True, 30),
+        'term': style('3D3C37', paper, 10),
+    }
     row = 1
 
-    def put(*values, font=None, border=False):
+    def put(*values, role='value'):
         nonlocal row
+        # Headings and clauses span A:C. Labelled fields keep the approved value in B.
+        if len(values) < 3:
+            ws.merge_cells(start_row=row, end_row=row, start_column=len(values), end_column=3)
+        height = 0
         for col, value in enumerate(values, start=1):
             cell = ws.cell(row=row, column=col, value=value)
+            font, fill, minimum = styles['label' if role == 'value' and col == 1 else role]
+            cell.font, cell.fill = font, fill
+            height = max(height, minimum)
+            if role == 'fee':
+                cell.border = rules
+            align = ('left', 'right', 'center')[col - 1] if len(values) == 3 else 'left'
+            cell.alignment = Alignment(horizontal=align, vertical='center', indent=0 if align == 'center' else 1,
+                                       wrap_text=isinstance(value, str))
             # Preserve preview text verbatim even when Excel would interpret it as a formula or error.
             if isinstance(value, str):
                 cell.data_type = 's'
-            if font:
-                cell.font = font
-            if border:
-                cell.border = Border(top=thin, bottom=thin)
-            if col == 2 and isinstance(value, (int, float, Decimal)):
+                # Merged cells have no reliable auto-fit. Allow for CJK glyphs and explicit line breaks.
+                width = sum(widths[col - 1:]) if col == len(values) else widths[col - 1]
+                capacity = max(1, int((width - 4) * 9.5 / font.sz))
+                lines = 0
+                for part in value.expandtabs(4).splitlines():
+                    units = sum(2 if east_asian_width(ch) in 'WF' else 1 for ch in part)
+                    lines += max(1, (units + capacity - 1) // capacity)
+                height = max(height, 6 + lines * (font.sz + 6))
+            elif col == 2 and isinstance(value, (int, float, Decimal)):
                 cell.number_format = '#,##0.00'
-                cell.alignment = Alignment(horizontal='right')
+        ws.row_dimensions[row].height = min(height, 409)
         row += 1
 
-    put(sheet['company'] or '报价单', font=Font(bold=True, size=14))
-    put(sheet.get('notice') or '报价单 Quotation', font=bold)
+    put(sheet['company'] or '报价单', role='title')
+    put(sheet.get('notice') or '报价单 Quotation', role='notice' if sheet.get('notice') else 'section')
     put('报价单号', sheet['number'])
     put('客户', sheet['customer'])
     put('报价日', sheet['issued'])
@@ -192,34 +262,32 @@ def to_xlsx(sheet):
     route = sheet['route']
     put('线路', ' · '.join(v for v in (route['country'], route['mode'], ('时效 ' + route['transit']) if route['transit'] else '') if v))
     cargo = sheet['cargo']
-    labels = {'weight_kg': ('实重', 'kg'), 'volume_m3': ('体积', 'm³'), 'pieces': ('件数', '件')}
+    labels = {'weight_kg': ('实重', 'kg'), 'volume_m3': ('体积', 'm³'), 'pieces': ('件数', '件'), 'postcode': ('收件邮编', '')}
     for key, value in cargo.items():
-        put(labels[key][0], f'{value} {labels[key][1]}')
+        name, unit = labels[key]
+        put(name, f'{value} {unit}' if unit else value)
     if sheet['chargeable_weight_kg']:
         put('计费重', f'{sheet["chargeable_weight_kg"]} kg')
     row += 1
-    put('费用', '金额', '币种', font=bold, border=True)
+    put('费用', '金额', '币种', role='header')
     for line in sheet['lines']:
-        put(line['name'], Decimal(line['amount']), line['currency'])
+        put(line['name'], Decimal(line['amount']), line['currency'], role='fee')
     for currency, amount in sheet['totals'].items():
-        put('合计', Decimal(amount), currency, font=bold, border=True)
+        put('合计', Decimal(amount), currency, role='total')
     if sheet['extra']:
         row += 1
-        put('以下费用不含在合计内，按实际发生另计：', font=bold)
+        put('以下费用不含在合计内，按实际发生另计：', role='section')
         for item in sheet['extra']:
             put(item['name'], '另计')
     if sheet['terms']:
         row += 1
-        put('条款', font=bold)
+        put('条款', role='section')
         for i, term in enumerate(sheet['terms'], start=1):
-            put(f'{i}. {term}')
+            put(f'{i}. {term}', role='term')
     if sheet['note']:
         row += 1
         put('备注', sheet['note'])
-    for r in ws.iter_rows():
-        for cell in r:
-            if cell.column == 1:
-                cell.alignment = Alignment(wrap_text=True, vertical='top')
+    ws.print_area = f'A1:C{ws.max_row}'
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()

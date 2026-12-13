@@ -619,3 +619,14 @@ test('automatic intake falls back to local rules if settings select an external 
  assert.equal(c.logs.at(-1).actor,'规则提取器');
  await assert.rejects(context.run('case-intake'),/只用本地模型/);
 });
+
+test('the connected workbench leads with the model and keeps workflow examples separate',()=>{
+ const {context,nodes}=harness();
+ const actions=()=>vm.runInContext('inquiryActions()',context);
+ assert.match(actions(),/新建询价/);
+ assert.doesNotMatch(actions(),/local-inquiry/);
+ nodes['meta[name=local-inquiries]']={};
+ assert.match(actions(),/class="primary" id="local-inquiry".*模型询价/);
+ assert.match(actions(),/data-action="new".*新建流程案例/);
+ assert.doesNotMatch(actions(),/新建询价/);
+});

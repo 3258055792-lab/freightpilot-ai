@@ -40,14 +40,14 @@ function customerQuestion(ask) {
   return '您好，想跟您确认一下，' + ask.map(key => questions[key]).join('') + '谢谢！';
 }
 
-function followup(prompt, text, routes) {
+function followup(prompt, text, routes, stated) {
   const extracted = extract(prompt);
   const {fields} = extracted;
-  const {countries, transport, cargo, locationDetail} = statedRoute(prompt, routes);
+  const {countries, transport, cargo, locationDetail} = stated;
   // A gap in our confirmed card coverage is not a gap in the customer's input.
   // Compare the destination and service together, even when both exist separately.
-  const uncovered = countries.size === 1 && transport.size <= 1 && !routes.some(r =>
-    countries.has(region(r.country)) && (!transport.size || transport.has(r.mode)));
+  const matching = routes.filter(r => countries.has(region(r.country)) && (!transport.size || transport.has(r.mode)));
+  const uncovered = countries.size === 1 && transport.size <= 1 && !matching.length;
   const checkLocation = !countries.size && locationDetail;
   const hint = typeof text === 'string' ? text.slice(0, 400) : '';
   const ask = [];
@@ -65,8 +65,9 @@ function followup(prompt, text, routes) {
   }
   // Do not ask for personal location information solely on a model's suggestion.
   // Mixed routes can wait for a specific card to require a recipient zone.
-  const matching=routes.filter(r=>prompt.includes(r.country)&&prompt.includes(r.mode_label));
-  if (matching.length && matching.every(r=>r.requires_postcode) && !recipientPostcode(prompt)) ask.push('收件邮编');
+  if (countries.size === 1 && transport.size === 1 && cargo.size <= 1 && matching.length &&
+    matching.every(r => r.requires_postcode && (!cargo.size || r.categories.some(c => cargo.has(c)))) &&
+    !recipientPostcode(prompt)) ask.push('收件邮编');
   if (!transport.size && /运输方式|运输模式|transport mode/i.test(hint)
     && !routes.some(r => prompt.includes(r.mode_label))) ask.push('运输方式');
   if (!ask.length) return {reason: '本次未试算。请操作员核对目的国、运输方式及货类是否有对应的已确认运价卡。'};
@@ -163,11 +164,18 @@ const modes = new Map([
   ['express', ['快递', '国际快递', 'express']], ['truck', ['卡派', 'truck']], ['rail', ['铁路', 'rail']],
 ].flatMap(([mode, labels]) => labels.map(label => [label, mode])));
 
+// The workbench prefixes each appended reply. Match its first clause just
+// like the original inquiry, keeping the unmodified transcript for the model.
+function inquiryClauses(prompt) {
+  return prompt.normalize('NFKC').replace(/^客户补充回复:/gm, '').split(/[,;。!?\n]|而是/)
+    .map(part => part.trim().replace(/\.$/, '').replace(/\s+/g, ' '));
+}
+
 // Only explicit, unambiguous facts can veto a card. In particular, finding
 // a country somewhere in a sentence does not make it the destination.
-function statedRoute(prompt, routes) {
-  const countries = new Set(), transport = new Set(), cargo = new Set();
-  let locationDetail = false;
+function statedRoute(clauses, routes) {
+  const countries = new Set(), transport = new Set(), cargo = new Set(), cancelled = new Set();
+  let locationDetail = false, mentionedBattery = false;
   const categories = new Set(['普货', '带电', ...routes.flatMap(r => r.categories)]);
   const addCountry = (value, revised = false) => {
     const code = region(value);
@@ -176,48 +184,70 @@ function statedRoute(prompt, routes) {
     if (revised) countries.clear();
     if (code) countries.add(code);
   };
-  const addMode = value => { const mode = modes.get(value.toLowerCase()); if (mode) transport.add(mode); };
-  const addCategory = value => {
-    if (categories.has(value)) cargo.add(value);
-    else if (value === '带电货') cargo.add('带电');
+  const addMode = (value, revised = false) => {
+    const mode = modes.get(value.toLowerCase());
+    if (!mode) return;
+    if (revised) {
+      transport.clear();
+      cancelled.delete(mode);
+    }
+    if (!cancelled.has(mode)) transport.add(mode);
   };
-  for (const part of prompt.normalize('NFKC').split(/[,;。!?\n]|而是/)) {
-    const text = part.trim().replace(/\.$/, '').replace(/\s+/g, ' ');
+  const addCategory = (value, revised = false) => {
+    if (value === '带电货') value = '带电';
+    if (!categories.has(value)) return;
+    if (value === '带电') mentionedBattery = true;
+    if (revised) cargo.clear();
+    cargo.add(value);
+  };
+  const revision = /^(?:本次|这次|现在|还是)?(?:请|已经|已|现)?改[为成回走用]\s*(.+)$/;
+  for (const text of clauses) {
     if (!text || /之前|上一票|上次|此前|以前|原计划|原来|如果|假如|例如|先(?:到|发|寄|运|送)|\b(?:previous|previously|if|last time|antes|anterior)\b/i.test(text)) continue;
+    // Only a standalone cancellation revokes a service. “不要取消空运”
+    // and “取消空运险” leave the requested route unchanged.
+    const cancel = /^(?:请|本次|这次|现在)?(?:(?:取消|不要走?|不再?走)\s*(.+?)|(.+?)\s*取消)[了吧]?$/.exec(text);
+    const cancelledMode = cancel && modes.get(cancel[1] ?? cancel[2]);
+    if (cancelledMode) {
+      cancelled.add(cancelledMode);
+      transport.delete(cancelledMode);
+      continue;
+    }
     if (/不(?!丹)|并非|请勿|别走|别发|别寄|取消|\b(?:not|instead of|não)\b/i.test(text)) continue;
-    const destination = /^(?:最终|final )?(?:目的国|目的地|收件国家|destination(?: country)?|country of destination|pa[ií]s de destino|destino)\s*(?:(?:已经|已|现)?改为|改成|[:=为是])?\s*(.+)$/i.exec(text);
-    if (destination) addCountry(destination[1], /改为|改成|最终|final /i.test(text));
+    const destination = /^(?:最终|final )?(?:目的国|目的地|收件国家|destination(?: country)?|country of destination|pa[ií]s de destino|destino)\s*(?:(?:已经|已|现)?改[为成回]|[:=为是])?\s*(.+)$/i.exec(text);
+    if (destination) addCountry(destination[1], /改[为成回]|最终|final /i.test(text));
     const direction = /(?:到|至|寄往|发往|运往|送往|寄去|发去|(?<!始)发|寄|→|->|\bto |\bpara )\s*([^发寄到至→]{1,64})$/i.exec(text);
-    if (direction) addCountry(direction[1], /改发|改寄|最终/.test(text));
+    if (direction) {
+      const prefix = text.slice(0, direction.index).trim();
+      const leg = /(空运|海运|快递|卡派|铁路)$/.exec(prefix);
+      // “改走海运到巴西” replaces both facts. A second route without
+      // an explicit revision still needs the operator to resolve it.
+      const revisedLeg = Boolean(leg && revision.exec(prefix)?.[1] === leg[1]);
+      addCountry(direction[1], revisedLeg || /改发|改寄|最终/.test(text));
+      // A city suffix can leave the country unverified without undoing
+      // the explicit mode change in “改走海运到巴西圣保罗”.
+      if (leg && (revisedLeg || region(direction[1]))) addMode(leg[1], revisedLeg);
+    }
 
     const category = text.replace(/^(?:货物类别|货类|货物类型|(?:cargo )?category|tipo de carga)\s*[:=为是]?\s*/i, '');
-    addCategory(category);
+    const revisedCategory = revision.exec(category);
+    addCategory(revisedCategory?.[1] ?? category, Boolean(revisedCategory));
     const mode = text.replace(/^(?:运输方式|运输模式|transport mode|mode of transport|modal(?: de transporte)?|modo de transporte)\s*[:=为是]?\s*/i, '');
-    const revisedMode = /^(?:已经|已|现)?(?:改为|改成|改走)\s*(.+)$/.exec(mode);
-    if (revisedMode && modes.has(revisedMode[1].toLowerCase())) {
-      transport.clear();
-      addMode(revisedMode[1]);
-    } else {
-      addMode(mode.replace(/^(?:只走|走|用|选择|选|采用|by )/i, ''));
-    }
+    const revisedMode = revision.exec(mode);
+    addMode(revisedMode?.[1] ?? mode.replace(/^(?:只走|走|用|选择|选|采用|by )/i, ''), Boolean(revisedMode));
     // A short route such as “美国空运带电货” names the destination. In
     // “德国空运到美国” only the endpoint on the right is the destination.
-    const short = /^(.+?)(空运|海运|卡派|快递|铁路)(.*)$/.exec(text);
+    const short = /^(.+?)(空运|海运|卡派|快递|铁路)(.*)$/.exec(revisedMode?.[1] ?? text);
     if (short && region(short[1]) && (!short[3] || categories.has(short[3]) || short[3] === '带电货')) {
-      addCountry(short[1]);
-      addMode(short[2]);
-      addCategory(short[3]);
-    }
-    if (direction && region(direction[1])) {
-      const leg = /(空运|海运|快递|卡派|铁路)$/.exec(text.slice(0, direction.index).trim());
-      if (leg) addMode(leg[1]);
+      addCountry(short[1], Boolean(revisedMode));
+      addMode(short[2], Boolean(revisedMode));
+      addCategory(short[3], Boolean(revisedMode));
     }
   }
-  return {countries, transport, cargo, locationDetail};
+  return {countries, transport, cargo, locationDetail, cancelled, mentionedBattery};
 }
 
-function checkRoute(prompt, routes, card, args) {
-  const {countries, transport, cargo} = statedRoute(prompt, routes);
+function checkRoute({countries, transport, cargo, cancelled, mentionedBattery}, card, args) {
+  if (cancelled.has(card.mode)) return {issue: '客户已取消所选运价卡的运输方式，请核对后重新询价。'};
   const verify = [];
   for (const [label, stated, proposed] of [
     ['目的国', countries, region(card.country)], ['运输方式', transport, card.mode], ['货类', cargo, args.category],
@@ -225,7 +255,10 @@ function checkRoute(prompt, routes, card, args) {
     if (!proposed || stated.size !== 1) verify.push(label);
     else if (!stated.has(proposed)) return {issue: '所选运价卡的' + label + '与客户原文不一致，请核对后重新询价。'};
   }
-  if (verify.length) return {warning: '未能从原文唯一核实' + verify.join('、') + '。请人工核对，不确定时先向客户补问。'};
+  const warnings = [];
+  if (mentionedBattery && args.category === '普货') warnings.push('客户曾说明带电，当前按普货申请。请先核实是否含电池及承运条件，未核实请拒绝试算。');
+  if (verify.length) warnings.push('未能从原文唯一核实' + verify.join('、') + '。请人工核对，不确定时先向客户补问。');
+  if (warnings.length) return {warning: warnings.join('\n')};
 }
 
 export async function runRateInquiry({prompt, rateDb, approval, registry, date, fetchImpl = fetch, model, baseUrl, maxRounds = 6, onEvent = () => {},config: approvedConfig}) {
@@ -234,6 +267,13 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
   const started = Date.now();
   const emit = event => { events.push(event); onEvent(event); };
   const done = result => ({...result, events, elapsed_ms: Date.now() - started});
+
+  // Stop this run only. No quote, order or previous review is modified.
+  const clauses = inquiryClauses(prompt);
+  const stop = /^请?(?:取消(?:本次|这次|本票|这票)?询价|(?:本票|这票|本次询价|这次询价)取消|(?:这票|本票|这次|本次)?(?:不用|不需要)再?报价)[了吧]?$/;
+  if (clauses.some(text => stop.test(text))) {
+    return done({status: 'not_calculated', reason: '按客户要求停止本次询价，未试算。'});
+  }
 
   const answer = await rateStore({op: 'routes'}, rateDb);
   if (answer.http_status !== 200) return done({status: 'error', reason: '本次未试算。无法读取本机运价库。'});
@@ -258,11 +298,17 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
         + '核对后请在询价原文中保留确认的整票数值，再点「开始询价」。',
       question: customerQuestion(uncertain)});
   }
+  const stated = statedRoute(clauses, routes);
+  if (stated.cancelled.size && !stated.transport.size) {
+    const ask = extracted.fields.weight ? ['运输方式'] : ['运输方式', '整票总毛重'];
+    return done({status: 'not_calculated', reason: '本次未试算。客户已取消运输方式，请确认新的运输方式。',
+      question: customerQuestion(ask)});
+  }
   const config = approvedConfig ? {...approvedConfig} : settings();
   if (model) config.model = model;
   if (baseUrl) { config.baseUrl = baseUrl; config.mode = 'local'; delete config.apiKey; }
   if (config.mode==='external' && (!approvedConfig || model)) throw Error('外部模型需要在工作台逐票确认。');
-  const tools = registry ?? rateToolRegistry({approval, rateDb, date, checkRoute: (card, args) => checkRoute(prompt, routes, card, args)});
+  const tools = registry ?? rateToolRegistry({approval, rateDb, date, checkRoute: (card, args) => checkRoute(stated, card, args)});
   const schema = [...tools.values()].map(t => ({type: 'function', function: {name: t.name, description: t.description, parameters: t.parameters}}));
   const messages = [{role: 'system', content: systemPrompt(routes)}, {role: 'user', content: prompt}];
   const seen = new Set();
@@ -276,7 +322,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
     emit({type: 'model_response', round, model: data.model ?? config.model, usage: data.usage ?? null});
     const calls = reply.tool_calls ?? [];
     if (!Array.isArray(calls) || calls.length > 4) throw Error('Invalid tool batch');
-    if (!calls.length) return done({status: 'not_calculated', ...followup(prompt, reply.content, routes)});
+    if (!calls.length) return done({status: 'not_calculated', ...followup(prompt, reply.content, routes, stated)});
     messages.push({role: 'assistant', content: reply.content ?? null, tool_calls: calls});
     for (const call of calls) {
       if (call.type !== 'function' || typeof call.id !== 'string' || seen.has(call.id)) throw Error('Invalid or duplicate tool call');

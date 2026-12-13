@@ -135,9 +135,17 @@ async function handleAccounts(req,res,{origin,auth,me},path,json){
 }
 function snapshot(job) {
   const {id,status,detail,choices}=job;
-  if(job.trial)return {id,status,detail,trial:job.trial};
-  if(status==='not_calculated'&&job.question)return {id,status,detail,question:job.question};
-  return status==='review'&&choices?.length>1?{id,status,detail,choices}:{id,status,detail};
+  // Expose only counters from observed events, never model content, tool arguments or settings.
+  const activity={...job.activity};
+  if(status==='review')activity.remainingSeconds=Math.max(0,Math.ceil((job.reviewUntil-Date.now())/1000));
+  const result={id,status,detail,activity};
+  if(job.trial){
+    result.trial=job.trial;
+    result.trialRemainingMs=Math.max(0,job.until-Date.now());
+  }
+  if(status==='not_calculated'&&job.question)result.question=job.question;
+  if(status==='review'&&choices?.length>1)result.choices=choices;
+  return result;
 }
 // 两个试算入口共用同一条出单路径。浏览器只携带本次试算编号，不能改写运价卡、货量或核对版本。
 const trialLifetime=30*60*1000;
@@ -162,6 +170,8 @@ async function processInquiry(job,prompt,jobs,rateDb,trials,config) {
     job.detail=reason;
     job.choices=Array.isArray(choices)?choices:[];
     const finish=decision=>{
+      const outcome=decision?.outcome??decision;
+      job.activity.decision=outcome==='allowed-once'?'approved':outcome==='timed-out'?'expired':'rejected';
       signal.removeEventListener('abort',expire);
       delete job.decide;
       delete job.reviewUntil;
@@ -170,17 +180,25 @@ async function processInquiry(job,prompt,jobs,rateDb,trials,config) {
       job.detail='正在处理决定';
       resolve(decision);
     };
-    const expire=()=>finish('denied');
+    const expire=()=>finish('timed-out');
     job.decide=finish;
     if(signal.aborted) expire();
     else signal.addEventListener('abort',expire,{once:true});
   })};
   try {
-    const r=await runRateInquiry({prompt,rateDb,approval,config,onEvent:({type,name})=>{
+    const r=await runRateInquiry({prompt,rateDb,approval,config,onEvent:({type,name,result})=>{
       if(job.status!=='running')return;
+      if(type==='model_response')job.activity.responses++;
       if(type==='tool_call'&&name==='rate_cards_find')job.detail='正在查找已确认的运价卡…';
-      if(type==='tool_result'&&name==='rate_cards_find')job.detail='已查运价库，正在核对询价条件…';
-      if(type==='tool_call'&&name==='rate_quote')job.detail='正在核对运价卡与货量，尚未试算…';
+      if(type==='tool_result'&&name==='rate_cards_find'&&Array.isArray(result?.cards)){
+        job.activity.searches++;
+        job.activity.lastMatches=result.cards.length;
+        job.detail='已查运价库，正在核对询价条件…';
+      }
+      if(type==='tool_call'&&name==='rate_quote'){
+        job.activity.requests++;
+        job.detail='正在核对运价卡与货量，尚未试算…';
+      }
     }});
     const receipt=r.status==='quoted'?rateQuoteReceipt(r.quote):null;
     if(receipt) {
@@ -468,7 +486,8 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       }else if(consentId){
         return json(409,{error:'模型已切换为本地，请重新开始询价。'});
       }
-      const job={id:randomUUID(),owner,prompt,status:'running',detail:'模型正在读取客户询价'};
+      const job={id:randomUUID(),owner,prompt,status:'running',detail:'正在核对询价与运价库',
+        activity:{responses:0,searches:0,requests:0,decision:'none'}};
       jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb,trials,config);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
