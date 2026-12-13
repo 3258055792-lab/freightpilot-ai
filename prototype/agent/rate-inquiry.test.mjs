@@ -236,13 +236,38 @@ test('25 customer corrections cannot send a stale amount, route or category to a
   assert.equal(approval.calls.length, 0);
 });
 
+test('updates in tonnes and traditional characters cannot leave the prior price in force', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = approve('allowed-once'), stub = model();
+  for (const weight of ['50kg', '总毛重50']) {
+    const original = inquiry.replace('50kg', weight);
+    for (const reply of ['毛重更新到0.08吨', '毛重调整至0.08吨', '總毛重調整到0.08噸', '毛重修正：0.08吨',
+      '总毛重变更到0.08吨', '更正一下重量，0.08吨', '现在是0.08吨', '实际称重是80斤']) {
+      const result = await runRateInquiry({date: day, rateDb, prompt: original + '\n客户补充回复：' + reply,
+        approval, baseUrl, fetchImpl: stub.fetchImpl});
+      assert.equal(result.status, 'not_calculated', reply);
+      assert.match(result.question, /公斤/);
+    }
+  }
+  for (const [reply, question] of [['件數改爲10件', /多少件/], ['總體積更新至0.8方', /立方米/],
+    ['改为800升', /立方米/], ['总体积改为0.8，箱数改成5', /立方米.*多少件/]]) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + reply,
+      approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', reply);
+    assert.match(result.question, question);
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+});
+
 test('postal changes invalidate the earlier zone without re-asking a clearly supplied code', async t => {
   const {rateDb, ready} = store(t, ['TRUCK']);
   await ready;
   const prompt = '美国卡派，普货，总毛重10kg，3箱，收件邮编10001\n客户补充回复：';
   const approval = approve('allowed-once');
   const stub = model();
-  for (const reply of ['收件邮编改为90001', '请将邮编更正为90001', '收件人邮编改为待定']) {
+  for (const reply of ['收件邮编改为90001', '请将邮编更正为90001', '收件郵編更新至90001', '收件人邮编改为待定']) {
     const result = await runRateInquiry({date: day, rateDb, prompt: prompt + reply,
       approval, baseUrl, fetchImpl: stub.fetchImpl});
     assert.equal(result.status, 'not_calculated', reply);
