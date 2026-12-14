@@ -198,6 +198,44 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 .theme button[aria-pressed=true]{background:var(--ink);color:var(--bg);box-shadow:0 2px 6px #0004,0 1px 0 #ffffff26 inset}
 .theme button:not([aria-pressed=true]):hover{color:var(--ink)}
 @media (max-width:1400px){.card{width:470px}}
+/* 手机：从上到下排成一列，可以滚动；地球仍在背后转，开场动画、扫描线和拒绝/欢迎特效都保留 */
+@media (max-width:720px){
+  body{overflow-x:hidden;overflow-y:auto}
+  .stage{height:auto;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;gap:18px;padding:64px 16px calc(24px + env(safe-area-inset-bottom));box-sizing:border-box}
+  .vline,.log{display:none}
+  .title{position:relative;left:auto;top:auto}
+  .title svg{width:44px;height:44px;margin-bottom:14px}
+  .title h1{font-size:28px}
+  .title .sub{font-size:11px;margin-top:8px}
+  .title .big{font-size:22px}
+  .clock{position:absolute;right:16px;top:64px}
+  .dots{margin-bottom:8px;gap:7px}
+  .time{font-size:46px}
+  .time sup{font-size:11px;margin:3px 0 0 4px}
+  .date{font-size:9.5px;letter-spacing:.2em;margin-top:6px}
+  .where{display:none}
+  .card{position:relative;inset:auto;width:auto;height:auto;margin:6px 0 0;padding:20px 18px 18px}
+  .card .bg{font-size:64px}
+  .card .bg2{font-size:52px;bottom:88px}
+  .who{gap:14px}
+  .avatar{width:84px;height:104px}
+  .avatar svg{width:72px;height:84px}
+  .id{min-width:0;flex:1}
+  .roletabs{gap:12px}
+  .roletabs button[aria-selected=true] b{font-size:28px}
+  .roletabs button span{letter-spacing:.18em}
+  dl{gap:4px 10px}
+  .user{width:100%;max-width:100%;font-size:16px}
+  .keybar input{font-size:16px;padding:14px 12px}
+  .keybar button{padding:0 16px}
+  .section{position:relative;left:auto;bottom:auto;font-size:11px;gap:12px;order:5}
+  .foot{position:relative;right:auto;bottom:auto;justify-content:center;order:6}
+  .subtitle{position:relative;bottom:auto;white-space:normal;order:4}
+  .subtitle b{font-size:15px}
+  .theme{right:16px;top:12px}
+  html[data-theme=day] body{cursor:auto}
+}
+@media (max-width:359px){.clock{display:none}.title h1{font-size:25px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition:none!important}}
 
 /* ---------- 登录失败：地球外圈一道红色冲击环 + 一条红色扫描带，地球中间闪一下「口令不对」 ---------- */
@@ -216,6 +254,8 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 @keyframes deny-word{0%{opacity:0}6%{opacity:1}9%{opacity:.2}12%,82%{opacity:1}100%{opacity:0}}
 @keyframes deny-glitch{0%,14%,100%{transform:none;clip-path:none}4%{transform:translateX(-6px);clip-path:inset(0 0 55% 0)}8%{transform:translateX(5px);clip-path:inset(45% 0 0 0)}11%{transform:translateX(-2px)}}
 html[data-theme=day] #deny .word span{color:var(--ink)}
+/* 手机：原规则在上面的 720px 段里被后面的 nowrap 覆盖，字跟着地球偏右被裁。这里放在后面，居中、缩字号，并盖在卡片上面 */
+@media (max-width:720px){#deny{z-index:6}#deny .word{left:50%;top:var(--wy,var(--cy));width:calc(100vw - 32px);white-space:normal;padding:8px 0;background:color-mix(in srgb,var(--bg) 84%,transparent);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);border-top:1px solid var(--red);border-bottom:1px solid var(--red)}#deny .word b{font-size:clamp(22px,7.2vw,30px);letter-spacing:.08em}#deny .word span{letter-spacing:.12em}}
 
 /* ---------- 登录成功：地球散开后，屏幕中间「欢迎回来，管理员 / 操作员」 ---------- */
 #welcome{position:fixed;inset:0;z-index:60;display:grid;place-items:center;pointer-events:none;opacity:0}
@@ -444,7 +484,8 @@ function drawBg(){const b=document.getElementById('bg'),d=Math.min(1.5,devicePix
 function layout(){
   DPR=lowQ?.8:1;W=innerWidth;H=innerHeight;
   const cardW=W<=1400?470:520,left=W<1100?0:340,right=W<1100?W:W-56-cardW;
-  CX=(left+right)/2;CY=H/2;R=Math.max(180,Math.min(H*.45,(right-left)/2+110));   // 地球边缘可以稍微伸到卡片后面
+  CX=(left+right)/2;CY=H/2;R=Math.max(180,Math.min(H*.45,(right-left)/2+110));
+  if(W<=720){CX=W*.62;CY=Math.min(H*.3,250);R=Math.max(150,Math.min(W*.58,H*.32))}   // 手机：地球放在标题后面偏右上，不压登录卡   // 地球边缘可以稍微伸到卡片后面
   // 只在地球附近画（之前是整屏重画，是卡顿的主因）
   const B=Math.ceil(R*2.6);OX=Math.round(CX-B/2);OY=Math.round(CY-B/2);
   cv.width=Math.round(B*DPR);cv.height=Math.round(B*DPR);cv.style.width=cv.style.height=B+'px';
@@ -664,6 +705,8 @@ function denied(message){
   flash=1;shock(CX,CY,14);   // 地球闪红，荡开一圈水波
   // 地球外一道红色冲击环、一条从上往下扫过的红线，中间闪一下「ACCESS DENIED」
   const dn=$('deny');dn.style.setProperty('--cx',CX+'px');dn.style.setProperty('--cy',CY+'px');dn.style.setProperty('--r',R+'px');
+  // 手机上卡片顶到地球中间，提示整体放到卡片顶边上方，不压卡片顶栏的角标
+  if(matchMedia('(max-width:720px)').matches){const w=dn.querySelector('.word').getBoundingClientRect().height||60;dn.style.setProperty('--wy',Math.max(w/2+8,card.getBoundingClientRect().top-w/2-10)+'px');}else dn.style.removeProperty('--wy');
   dn.querySelector('.word span').textContent=form==='login'?'口令不对 · 请再试一次':'没有注册成功 · 请看卡片上的提示';
   dn.classList.remove('run');void dn.offsetWidth;dn.classList.add('run');
 }
