@@ -241,6 +241,16 @@ function readQuantities(text, clauses) {
   return {...parsed, pending};
 }
 
+// The workbench appends customer text, not the question. Replay the
+// active transcript to check whether the preceding run asked for weight.
+// A package measurement can be uncertain by itself but harmless alongside
+// a confirmed shipment total, so the last reply alone is insufficient.
+function bareWeightAnswer(turns, start, index) {
+  if (!/^\d+(?:\.\d+)?[ \t]*(?:kg|公斤|千克)[。.]?$/i.test(turns[index].trim())) return false;
+  const prior = turns.slice(start, index).join('\n');
+  return readQuantities(prior, inquiryClauses(prior).map(amendmentText)).pending.has('weight');
+}
+
 function inquiryQuantities(prompt, clauses) {
   const full = readQuantities(prompt, clauses);
   const turns = prompt.split(/^客户补充回复[:：]/m);
@@ -250,9 +260,19 @@ function inquiryQuantities(prompt, clauses) {
   // Check the confirmation and any later replies together, preserving the original
   // transcript for the model and every other field for review.
   const waiting = new Set(), confirmed = new Map();
+  let weightStart = 0, activeWeight;
   for (const [index, turn] of turns.entries()) {
     const parts = inquiryClauses(turn).map(amendmentText);
     const {fields, pending} = readQuantities(turn, parts);
+    const kg = positiveDecimal(fields.weight);
+    if (pending.has('weight')) {
+      activeWeight = undefined;
+    } else if (kg && (activeWeight || !waiting.has('weight'))) {
+      // Two individually valid turns may disagree. Ask again before
+      // retiring the previous total, and require a matching confirmation.
+      if (activeWeight && kg !== activeWeight) pending.add('weight');
+      activeWeight = kg;
+    }
     for (const field of pending) {
       if (!full.pending.has(field)) continue;
       waiting.add(field);
@@ -264,7 +284,11 @@ function inquiryQuantities(prompt, clauses) {
         const total = confirmedTotals[field].exec(part.replace(/^(?:最新|最终)?(?:已?确认)?的?\s*/, ''));
         return total && positiveDecimal(total[1]) === positiveDecimal(fields[field]);
       });
-      if (matches) {
+      if (matches || (field === 'weight' && bareWeightAnswer(turns, weightStart, index))) {
+        if (field === 'weight') {
+          weightStart = index;
+          activeWeight = kg;
+        }
         confirmed.set(field, index);
         waiting.delete(field);
       }
