@@ -210,6 +210,7 @@ test('reweighing in non-kg units asks for confirmed kilograms before approval or
   for (const reply of [
     '复磅后总毛重是0.08吨', '过磅后毛重0.08吨', '仓库称重总毛重 0.08 吨',
     '複磅後總毛重是0.08噸', '過磅後毛重0.08噸', '倉庫稱重總毛重 0.08 噸',
+    '货重0.08吨', '仓库实重160斤', '过秤后0.08吨', '過秤後0.08噸',
     '重量改为0.08吨', '复磅后是0.08 t左右', '倉庫過磅後為160斤', '重新称重约176磅',
     '实际测得 176 lb 是整票毛重', '仓库称重结果为176 LBS（含包装）', '仓库复称后为80000克',
   ]) {
@@ -239,6 +240,63 @@ test('explicit confirmed 50 kg and 80 kg totals still reach approval and price t
     assert.equal(result.quote.shipment.weight_kg, kg);
     assert.equal(result.quote.result.totals.CNY, total);
   }
+});
+
+test('a later confirmed shipment total resolves only the pending field across customer replies', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const reply = (prompt, text) => prompt + '\n客户补充回复：' + text + '。';
+  const reweighed = reply(inquiry, '复磅后总毛重是0.08吨');
+  const confirmed = reply(reweighed, '整票总毛重：80公斤');
+  const updated = {...quoteArgs, weight_kg: '80'};
+  async function submit(prompt, args) {
+    const stub = model(call('rate_quote', args, 'quote'));
+    const approval = approve('allowed-once');
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    return {result, approval, requests: stub.requests};
+  }
+  async function pending(prompt, question) {
+    const {result, approval, requests} = await submit(prompt, updated);
+    assert.equal(result.status, 'not_calculated', prompt);
+    assert.match(result.question, question, prompt);
+    assert.equal(requests.length, 0, prompt);
+    assert.equal(approval.calls.length, 0, prompt);
+    assert.ok(!result.events.some(e => e.type === 'tool_call' && e.name === 'rate_quote'), prompt);
+    assert.equal(result.quote, undefined);
+  }
+  await pending(reweighed, /公斤/);
+  const {result, approval, requests} = await submit(confirmed, updated);
+  assert.equal(result.status, 'quoted', result.reason);
+  assert.equal(requests[0].messages[1].content, confirmed);
+  assert.equal(approval.calls.length, 1);
+  assert.match(approval.calls[0].reason, /总重量：80 kg/);
+  assert.equal(result.quote.shipment.weight_kg, '80');
+  assert.equal(result.quote.result.totals.CNY, '2960.00');
+  const again = await submit(reply(reply(confirmed, '过秤后0.08吨'), '最新确认的整票总毛重80 kg'), updated);
+  assert.equal(again.result.status, 'quoted', again.result.reason);
+  assert.equal(again.result.quote.shipment.weight_kg, '80');
+  const stale = await submit(confirmed, quoteArgs);
+  assert.equal(stale.result.status, 'not_calculated');
+  assert.equal(stale.approval.calls.length, 0);
+  for (const text of ['每箱80 kg', '每箱总毛重80公斤', '整票总毛重约80kg', '预计整票总毛重80公斤',
+    '整票总毛重80公斤左右', '整票总毛重80kg，约90kg', '整票总毛重80kg，总毛重90kg', '整票总毛重80公斤，过秤后0.09吨']) {
+    await pending(reply(reweighed, text), /公斤/);
+  }
+  for (const text of ['货重改为0.09吨', '0.09吨', '整票总毛重90kg', '实重约90kg']) {
+    await pending(reply(confirmed, text), /公斤/);
+  }
+
+  const changes = reply(inquiry, '总体积改为800升，箱数改为约6箱');
+  await pending(changes, /立方米.*多少件/);
+  const volume = reply(changes, '整票总体积：0.8立方米');
+  await pending(volume, /多少件/);
+  await pending(reply(volume, '总箱数：6箱左右'), /多少件/);
+  await pending(reply(changes, '整票总体积约0.8方，总箱数6箱'), /立方米/);
+  await pending(reply(volume, '总箱数6箱，总件数7件'), /多少件/);
+  const revised = await submit(reply(volume, '整票总箱数：6箱'), {...quoteArgs, pieces: 6, volume_m3: '0.8'});
+  assert.equal(revised.result.status, 'quoted', revised.result.reason);
+  assert.equal(revised.result.quote.shipment.volume_m3, '0.8');
+  assert.equal(revised.result.quote.shipment.pieces, 6);
 });
 
 test('25 customer corrections cannot send a stale amount, route or category to approval', async t => {

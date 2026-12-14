@@ -40,9 +40,7 @@ function customerQuestion(ask) {
   return '您好，想跟您确认一下，' + ask.map(key => questions[key]).join('') + '谢谢！';
 }
 
-function followup(prompt, text, routes, stated) {
-  const extracted = extract(prompt);
-  const {fields} = extracted;
+function followup(prompt, text, routes, stated, fields) {
   const {countries, transport, cargo, locationDetail} = stated;
   // A gap in our confirmed card coverage is not a gap in the customer's input.
   // Compare the destination and service together, even when both exist separately.
@@ -57,7 +55,7 @@ function followup(prompt, text, routes, stated) {
     && !routes.some(r => r.categories.some(c => prompt.includes(c)))) ask.push('货类');
   if (!fields.weight) ask.push('整票总毛重');
   if (!fields.volume && /体积|方数|cbm|volume/i.test(hint)) ask.push('总体积');
-  if (/件数|箱数|cartons?|pieces?/i.test(hint) && !pieceEvidence(prompt, extracted).fields.boxes) ask.push('件数');
+  if (/件数|箱数|cartons?|pieces?/i.test(hint) && !fields.boxes) ask.push('件数');
   if (uncovered || checkLocation) {
     const cause = uncovered ? '按原文线路未匹配到已确认的运价卡' : '原文含目的地信息，线路待核实';
     const reason = '本次未试算。' + cause + '，请操作员核对运价库或转人工询价。';
@@ -88,7 +86,6 @@ function positiveDecimal(value) {
 }
 
 function pieceEvidence(prompt, extracted) {
-  if (extracted.evidence.boxes) return extracted;
   // Reuse the same checks for fractions, ranges and per-package amounts.
   const normalized = prompt.replace(/(\d)\s*(?:件|纸箱|木箱|托盘|(?:cartons?|ctns?|box(?:es)?|pcs?|pieces?|pallets?|caixas?|paletes?)\b)/gi, '$1箱');
   return normalized === prompt ? extracted : extract(normalized);
@@ -110,8 +107,8 @@ function recipientPostcode(prompt) {
   if (values.size === 1) return [...values][0];
 }
 
-function quantityIssue(prompt, extracted, count, args) {
-  const {fields, evidence} = extracted;
+function quantityIssue(prompt, {fields, evidence}, args) {
+  const count = fields.boxes;
   // A model may omit optional tool arguments even when the customer gave
   // exact totals. Put those back on the operator's review, never overwrite
   // a conflicting value or infer a shipment total from a unit quantity.
@@ -186,10 +183,9 @@ const correctedValue = /^(?:[改换变调][为成回到至]|(?:更正|修正|调
 // Cross-check the correction on its own. A unit that the full-text parser
 // skips (e.g. tonnes), a missing unit, or a newer estimate must never give
 // the old amount precedence. This is a veto, not a new source of quantities.
-function unresolvedCorrections(clauses, fields, count) {
-  const selected = {weight: fields.weight, volume: fields.volume, boxes: count};
+function unresolvedCorrections(clauses, selected) {
   const unresolved = new Set();
-  const weightSubject = /(?:总毛重|毛重|总重量?|重量|称重|复磅|过磅|复称)\s*(?:已经|已|现)?/;
+  const weightSubject = /(?:总毛重|毛重|总重量?|重量|货重|实重|称重|复磅|过磅|过秤|复称)\s*(?:已经|已|现)?/;
   const otherSubject = /^(?:整票|货物)?(?:(总体积|体积|方数)|(总?[件箱]数))\s*(?:已经|已|现)?/;
   // Require a quantity so that the 磅 in 复磅 and the 斤 in 公斤 are not units on their own.
   const nonKg = /\d\s*(?:公吨|吨|市斤|斤|英磅|磅|毫克|克|盎司|(?:t|tons?|tonnes?|lbs?|pounds?|mg|g|oz)\b)/i;
@@ -201,7 +197,8 @@ function unresolvedCorrections(clauses, fields, count) {
     const weight = weightSubject.exec(statement);
     const prefix = weight ? statement.slice(0, weight.index) : '';
     const negated = /(?:不要|不用|不必|别|切勿)(?:把|将)?(?:整票|货物)?\s*$/.test(prefix);
-    if (weight && !negated && nonKg.test(statement)) unresolved.add('weight');
+    // A follow-up can also be just the measurement, e.g. “0.09吨”.
+    if (!negated && (weight || /^(?:约|预计|估计)?\s*[.\d]/.test(statement)) && nonKg.test(statement)) unresolved.add('weight');
     // Keep per-item measurements and negated changes out of the shipment-total comparison.
     const other = otherSubject.exec(statement);
     const label = other ?? (negated || /每[箱件]\s*$/.test(prefix) ? null : weight);
@@ -210,7 +207,8 @@ function unresolvedCorrections(clauses, fields, count) {
     const afterNotice = /^(?:以(?:最新|实际|最终)(?:整票)?.{1,5}为准|(?:更正|修正|更新)(?:一下)?(?:总毛重|毛重|重量|体积|箱数|件数))$/.test(clauses[index-1] ?? '');
     const value = revised?.[1] ?? rest.replace(/^[:=为是]\s*/, '');
     const hint = units.exec(value);
-    if (!revised && !latest && !afterNotice && !(label && hint)) continue;
+    const estimated = /约|预计|估计|左右/.test(value);
+    if (!revised && !latest && !afterNotice && !((label || estimated) && hint)) continue;
     if (!label && !hint) continue;
     let field = 'weight';
     if (other) field = other[1] ? 'volume' : 'boxes';
@@ -218,9 +216,69 @@ function unresolvedCorrections(clauses, fields, count) {
     const parsed = extract(value);
     const evidence = field === 'boxes' ? pieceEvidence(value, parsed) : parsed;
     const amount = positiveDecimal(evidence.fields[field]);
-    if (!amount || amount !== positiveDecimal(selected[field])) unresolved.add(field);
+    if (!amount || amount !== positiveDecimal(selected[field]) || estimated) unresolved.add(field);
   }
   return unresolved;
+}
+
+// A new customer reply can answer a pending question. A second number in
+// the same reply cannot resolve a conflict, even if it comes last.
+const confirmedTotals = {
+  weight: /^(?:整票总?毛重|总毛重|整票总?重量|总重量?)\s*[:=为是]?\s*(\d+(?:\.\d+)?)\s*(?:kg|公斤|千克)$/i,
+  volume: /^(?:整票总?体积|总体积|总方数)\s*[:=为是]?\s*(\d+(?:\.\d+)?)\s*(?:m3|立方米|cbm|方)$/i,
+  boxes: /^(?:整票总?[件箱]数|总[件箱]数|一共|共计|合计|共)\s*[:=为是]?\s*(\d+)\s*(?:箱|件|纸箱|木箱|托盘)$/,
+};
+
+function readQuantities(text, clauses) {
+  const parsed = extract(text);
+  const counts = pieceEvidence(text, parsed);
+  parsed.fields.boxes = counts.fields.boxes;
+  parsed.evidence.boxes = counts.evidence.boxes;
+  const pending = unresolvedCorrections(clauses, parsed.fields);
+  for (const field of Object.keys(confirmedTotals)) {
+    if (parsed.evidence[field] && !positiveDecimal(parsed.fields[field])) pending.add(field);
+  }
+  return {...parsed, pending};
+}
+
+function inquiryQuantities(prompt, clauses) {
+  const full = readQuantities(prompt, clauses);
+  const turns = prompt.split(/^客户补充回复[:：]/m);
+  if (turns.length === 1 || !full.pending.size) return full;
+
+  // Only supersede a field that needed clarification in an earlier turn.
+  // Check the confirmation and any later replies together, preserving the original
+  // transcript for the model and every other field for review.
+  const waiting = new Set(), confirmed = new Map();
+  for (const [index, turn] of turns.entries()) {
+    const parts = inquiryClauses(turn).map(amendmentText);
+    const {fields, pending} = readQuantities(turn, parts);
+    for (const field of pending) {
+      if (!full.pending.has(field)) continue;
+      waiting.add(field);
+      confirmed.delete(field);
+    }
+    for (const field of waiting) {
+      if (pending.has(field) || !fields[field]) continue;
+      const matches = parts.some(part => {
+        const total = confirmedTotals[field].exec(part.replace(/^(?:最新|最终)?(?:已?确认)?的?\s*/, ''));
+        return total && positiveDecimal(total[1]) === positiveDecimal(fields[field]);
+      });
+      if (matches) {
+        confirmed.set(field, index);
+        waiting.delete(field);
+      }
+    }
+  }
+  for (const [field, index] of confirmed) {
+    const latest = turns.slice(index).join('\n');
+    const checked = readQuantities(latest, inquiryClauses(latest).map(amendmentText));
+    if (checked.pending.has(field) || !checked.fields[field]) continue;
+    full.fields[field] = checked.fields[field];
+    full.evidence[field] = checked.evidence[field];
+    full.pending.delete(field);
+  }
+  return full;
 }
 
 // Only explicit, unambiguous facts can veto a card. In particular, finding
@@ -345,18 +403,12 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
   const {routes} = answer.body;
   if (!routes.length) return done({status: 'not_calculated', reason: '本次未试算。运价库里还没有已确认的运价卡，请先在「运价确认」页核对并确认。'});
 
-  const extracted = extract(prompt);
-  const packages = pieceEvidence(prompt, extracted);
   const amendments = clauses.map(amendmentText);
-  const corrections = unresolvedCorrections(amendments, extracted.fields, packages.fields.boxes);
-  // A model cannot resolve two competing totals, a range or a per-item
-  // measurement. Ask once for all such fields before sending it the text.
-  // Missing fields still go through the usual route-aware follow-up.
+  const extracted = inquiryQuantities(prompt, amendments);
   const uncertain = [];
-  for (const [field, label] of [['weight', '整票总毛重'], ['volume', '总体积']]) {
-    if ((extracted.evidence[field] && !positiveDecimal(extracted.fields[field])) || corrections.has(field)) uncertain.push(label);
+  for (const [field, label] of [['weight', '整票总毛重'], ['volume', '总体积'], ['boxes', '件数']]) {
+    if (extracted.pending.has(field)) uncertain.push(label);
   }
-  if ((packages.evidence.boxes && !packages.fields.boxes) || corrections.has('boxes')) uncertain.push('件数');
   const postalChange = /^请?[把将]?(?:收件人?|收货人?|目的地)?(?:邮编|邮政编码)\s*/;
   const revisedCodes = amendments.filter(c => postalChange.test(c))
     .map(c => correctedValue.exec(c.replace(postalChange, ''))?.[1])
@@ -403,7 +455,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
     emit({type: 'model_response', round, model: data.model ?? config.model, usage: data.usage ?? null});
     const calls = reply.tool_calls ?? [];
     if (!Array.isArray(calls) || calls.length > 4) throw Error('Invalid tool batch');
-    if (!calls.length) return done({status: 'not_calculated', ...followup(prompt, reply.content, routes, stated)});
+    if (!calls.length) return done({status: 'not_calculated', ...followup(prompt, reply.content, routes, stated, extracted.fields)});
     messages.push({role: 'assistant', content: reply.content ?? null, tool_calls: calls});
     for (const call of calls) {
       if (call.type !== 'function' || typeof call.id !== 'string' || seen.has(call.id)) throw Error('Invalid or duplicate tool call');
@@ -414,7 +466,7 @@ export async function runRateInquiry({prompt, rateDb, approval, registry, date, 
       try { args = JSON.parse(call.function.arguments); } catch { throw Error('Invalid tool JSON'); }
       if (!args || Array.isArray(args) || typeof args !== 'object') throw Error('Tool arguments must be an object');
       if (tool.name === 'rate_quote') {
-        const issue = quantityIssue(prompt, extracted, packages.fields.boxes, args);
+        const issue = quantityIssue(prompt, extracted, args);
         if (issue) return done({status: 'not_calculated', reason: issue,
           ...(!extracted.fields.weight ? {question: customerQuestion(['整票总毛重'])} : {})});
       }
