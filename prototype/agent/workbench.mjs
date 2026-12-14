@@ -1,3 +1,4 @@
+import {handleShipment} from './shipment-orders.mjs';
 import {lookupContainers,TrackingSourceError} from './container-tracking.mjs';
 import {settings,publicSettings,formSettings,saveSettings,probe} from './model-settings.mjs';
 import {execFile} from 'node:child_process';
@@ -23,6 +24,9 @@ const systemPython=process.platform==='win32'?'python':'python3';
 const draftPython=process.env.FREIGHT_PYTHON || (existsSync(projectPython)?projectPython:systemPython);
 const inquiryRetryMessage='本次未试算。请检查模型连接和工具调用后重试。';
 const files=new Map(Object.entries({'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','core.js':'text/javascript','inquiry-panel.js':'text/javascript','demo-rates.json':'application/json'}));
+files.set('shipments.html','text/html');
+files.set('shipments.js','text/javascript');
+files.set('shipments.css','text/css');
 files.set('tracking.html', 'text/html');
 files.set('tracking.js', 'text/javascript');
 files.set('tracking-watch.js', 'text/javascript');
@@ -73,10 +77,10 @@ function failed(auth,now,json,message){
 const ADMIN_ONLY=[/^\/accounts(\/|$)/,/^\/tracking-probe$/,/^\/model-probe$/];
 const ADMIN_WRITE=[/^\/tracking-settings$/,/^\/model-settings$/];
 const OPEN_READS=[/^\/container-tracking$/,/^\/sop-lookup$/,/^\/rate-books\/\d{1,9}\/quote$/];
-const NEEDS=[[/^\/ocean-demo$/,'watch'],[/^\/(inquiries(\/.*)?|drafts|case-intake|case-archive)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/quote-sheet$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
+const NEEDS=[[/^\/shipments(\/.*)?$/,'quotes'],[/^\/ocean-demo$/,'watch'],[/^\/(inquiries(\/.*)?|drafts|case-intake|case-archive)$/,'quotes'],[/^\/rate-books\/\d{1,9}\/quote-sheet$/,'quotes'],[/^\/rate-books\/\d{1,9}\/reviews$/,'rates'],[/^\/(watches(\/.*)?|reports\/read)$/,'watch']];
 function forbidden(who,method,path){
   if(who.role==='admin')return null;
-  if(path.startsWith('/inquiries/')&&!who.perms.includes('quotes'))return '请先取得询价报价权限。';
+  if((path.startsWith('/inquiries/')||path==='/shipments'||path.startsWith('/shipments/'))&&!who.perms.includes('quotes'))return '请先取得询价报价权限。';
   if(ADMIN_ONLY.some(r=>r.test(path))||(method!=='GET'&&ADMIN_WRITE.some(r=>r.test(path))))return '只有管理员能做这个操作。';
   if(method==='GET'||OPEN_READS.some(r=>r.test(path)))return null;
   const need=NEEDS.find(([r])=>r.test(path));
@@ -139,6 +143,7 @@ function snapshot(job) {
   const activity={...job.activity};
   if(status==='review')activity.remainingSeconds=Math.max(0,Math.ceil((job.reviewUntil-Date.now())/1000));
   const result={id,status,detail,activity};
+  if(job.flow)result.flow=job.flow;
   if(job.trial){
     result.trial=job.trial;
     result.trialRemainingMs=Math.max(0,job.until-Date.now());
@@ -155,10 +160,11 @@ const reviewLifetime=3*60*1000;
 function expireReview(job) {
   if(job.status==='review'&&Date.now()>=job.reviewUntil)job.decide('timed-out');
 }
-function rememberTrial(trials,owner,{book,card,shipment,date},result) {
+function rememberTrial(trials,owner,{book,card,shipment,date},result,flow) {
   if(result.status!=='ok'||!result.lines?.length||result.pending_lines?.some(p=>p.kind==='freight'))return;
   const id=randomUUID();
   const source={book,card,shipment,date,review_id:result.review_id};
+  if(flow)source.flow=flow;
   trials.set(id,{owner,source,previews:new Set(),until:Date.now()+trialLifetime});
   setTimeout(()=>trials.delete(id),trialLifetime).unref();
   return {id,book};
@@ -201,12 +207,23 @@ async function processInquiry(job,prompt,jobs,rateDb,trials,config) {
       }
     }});
     const receipt=r.status==='quoted'?rateQuoteReceipt(r.quote):null;
+    if(job.flow){
+      const status=receipt?.ok?'done':receipt||r.status==='not_calculated'?'not_calculated':'error';
+      let facts;
+      if(receipt?.ok){
+        const {card,shipment}=r.quote;
+        const {weight_kg,volume_m3,pieces,destination_country,category}=shipment;
+        facts={book:card.book,card:card.card,mode:card.mode_label,weight_kg,volume_m3,pieces,destination_country,category};
+      }
+      const saved=await rateStore({op:'shipment_result',flow:job.flow,by:job.by,status,activity:job.activity,facts},rateDb);
+      if(saved.http_status!==200){job.status='error';job.detail=saved.body.error;return;}
+    }
     if(receipt) {
       job.status=receipt.ok?'done':'not_calculated';
       job.detail=receipt.ok?receipt.text:'本次未试算。\n'+receipt.text;
       if(receipt.ok){
         const {card,shipment,date,result}=r.quote;
-        job.trial=rememberTrial(trials,job.owner,{book:card.book,card:card.card,shipment,date},result);
+        job.trial=rememberTrial(trials,job.owner,{book:card.book,card:card.card,shipment,date},result,job.flow);
       }
     } else if(r.status==='not_calculated') {
       job.status='not_calculated';
@@ -249,12 +266,15 @@ function createWatcher(file,getSource){
     },
   };
 }
-function watchView(store){
+function watchView(store,quoteViewer){
   const reports=store.reports.slice(-200).reverse();
-  return {watches:store.watches.slice().reverse().map(w=>publicWatch(w,store.reports)),reports,
+  return {watches:store.watches.slice().reverse().map(w=>publicWatch(w,store.reports,quoteViewer)),reports,
     unread:store.reports.filter(r=>!r.read).length,alerts:store.reports.filter(r=>!r.read&&r.kind==='exception').length};
 }
-async function handleWatch(req,res,{origin,watcher,getSource,user},json){
+async function handleWatch(req,res,{origin,watcher,getSource,who},json){
+  const user=who?.name;
+  // Shared monitoring never exposes another operator's private quotation link.
+  const view=store=>watchView(store,who?.role==='admin'||(who?.perms.includes('quotes')&&who.perms.includes('watch'))?user:null);
   const path=new URL(req.url,origin).pathname;
   // 读不排队：写入是整文件替换（先写临时文件再改名），读到的总是完整的一版，慢的数据源不会卡住页面
   if(path==='/watches/summary'&&req.method==='GET'){
@@ -263,7 +283,7 @@ async function handleWatch(req,res,{origin,watcher,getSource,user},json){
   }
   if(path==='/watches'&&req.method==='GET'){
     const store=readWatchStore(watcher.file);
-    return json(200,{enabled:Boolean(getSource()),...watchView(store)});
+    return json(200,{enabled:Boolean(getSource()),...view(store)});
   }
   if(req.method!=='POST')return json(405,{error:'请求无效'});
   const input=await payload(req,origin);
@@ -272,17 +292,19 @@ async function handleWatch(req,res,{origin,watcher,getSource,user},json){
     if(!source)return json(503,{error:'箱货跟踪尚未接入数据来源，不能开始监控。'});
     const store=await watcher.run(async store=>{
       const watch=newWatch({...input,by:user||''});
+      if(source.shipmentReplay&&/^DEMO-BR-[0-9A-F]{10}$/.test(watch.bill))
+        throw Error('这是同票演示的专属提单，请在「同票跟进」中发起监控。');
       if(store.watches.some(w=>w.bill===watch.bill&&w.status==='active'))throw Error('这票已经在监控中');
       store.watches.push(watch);
       await checkWatch(store,watch,source);
       writeWatchStore(watcher.file,store);
       return store;
     });
-    return json(201,watchView(store));
+    return json(201,view(store));
   }
   if(path==='/watches/check'){
     await watcher.checkAll();
-    return json(200,watchView(await watcher.run(async s=>s)));
+    return json(200,view(await watcher.run(async s=>s)));
   }
   const stop=/^\/watches\/([0-9a-f-]{36})\/stop$/.exec(path);
   if(stop){
@@ -293,7 +315,7 @@ async function handleWatch(req,res,{origin,watcher,getSource,user},json){
       writeWatchStore(watcher.file,store);
       return store;
     });
-    return json(200,watchView(store));
+    return json(200,view(store));
   }
   if(path==='/reports/read'){
     const ids=Array.isArray(input.ids)?new Set(input.ids):null;
@@ -302,7 +324,7 @@ async function handleWatch(req,res,{origin,watcher,getSource,user},json){
       writeWatchStore(watcher.file,store);
       return store;
     });
-    return json(200,watchView(store));
+    return json(200,view(store));
   }
   return json(404,{error:'不存在'});
 }
@@ -333,7 +355,13 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       }
       if(!user){
         const file=path==='/'?'index.html':path.slice(1);
-        if(req.method==='GET'&&(file.endsWith('.html')||path==='/training')){res.writeHead(302,{Location:'/login'});return res.end();}
+        if(req.method==='GET'&&(file.endsWith('.html')||path==='/training')){
+          // Remember only the opaque shipment number, never an arbitrary redirect URL or a form.
+          const ticket=path==='/shipments.html'?url.searchParams.get('id'):null;
+          const back=/^FP-\d{8}-[0-9A-F]{10}$/.test(ticket)?'#shipment='+ticket:'';
+          res.writeHead(302,{Location:'/login'+back});
+          return res.end();
+        }
         return json(401,{error:'请先登录'});
       }
       if(path==='/accounts.html'&&who.role!=='admin'){res.writeHead(302,{Location:'/'});return res.end();}
@@ -359,6 +387,10 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     // only by the tracking routes, so a damaged settings file cannot take down other pages.
     const currentTracking=()=>fixedSource ?? (trackingFile ? sourceFor(readTracking(trackingFile)) : undefined);
     const editableTracking=!fixedSource && Boolean(trackingFile);
+    if(path==='/shipments'||path.startsWith('/shipments/')){
+      const demo=localMode==='demo'&&fixedSource?.shipmentReplay===true?fixedSource:null;
+      return await handleShipment(req,{path,user,who,origin,payload,rateDb,watcher,demo},json);
+    }
     // 案例存档：页面每次保存后交一份，浏览器里没有记录时取回（见 case-archive.mjs）。一家公司共用一份。
     if(path==='/case-archive'){
       if(!archiveDir)return json(404,{error:'本次启动未开放案例存档'});
@@ -372,7 +404,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     }
     if(path==='/watches'||path.startsWith('/watches/')||path==='/reports/read'){
       if(!watcher)return json(404,{error:'本次启动未开放货箱监控'});
-      return await handleWatch(req,res,{origin,watcher,getSource:currentTracking,user},json);
+      return await handleWatch(req,res,{origin,watcher,getSource:currentTracking,who},json);
     }
     if(path==='/tracking-settings' || path==='/tracking-probe'){
       if(!editableTracking)return json(404,{error:'本次启动未开放数据来源设置'});
@@ -429,14 +461,20 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
             res.setHeader('X-Trial-Remaining-Ms',String(Math.max(0,trial.until-Date.now())));
             return json(200,trial.source);
           }
-          if(Object.keys(input).some(k=>k!=='trialId'&&k!=='sheet'))
+          if(Object.keys(input).some(k=>k!=='trialId'&&k!=='sheet'&&!(trial.source.flow&&k==='previousNumber')))
             return json(400,{error:'修改货物或运价卡后请重新试算。'});
+          // A second window must not silently replace a newer or approved preview.
+          if(trial.source.flow&&(input.previousNumber??null)!==trial.source.flow.number)
+            return json(409,{error:'本票已有更新，请刷新并核对最新报价后再操作。'});
           request={...trial.source,sheet:input.sheet,op:'quote_sheet',require_decision:true,...(user?{by:user}:{})};
         }
       }
       else return json(405,{error:'请求无效'});
       const answer=await rateStore(request,rateDb);
-      if(trial&&answer.http_status===200&&!request.export)trial.previews.add(answer.body.sheet.number);
+      if(trial&&answer.http_status===200&&!request.export){
+        trial.previews.add(answer.body.sheet.number);
+        if(answer.body.flow)Object.assign(trial.source.flow,answer.body.flow);
+      }
       if(action==='quote'&&answer.http_status===200){
         answer.body.trial=rememberTrial(trials,owner,request,answer.body);
       }
@@ -488,7 +526,7 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       return json(data.status || 200,data);
     }
     if(req.method==='POST' && path==='/inquiries'){
-      const {prompt,consentId}=await payload(req,origin);
+      const {prompt,consentId,flow}=await payload(req,origin);
       if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)return json(400,{error:'请输入有效询价'});
       for(const active of jobs.values())expireReview(active);
       if([...jobs.values()].some(j=>['running','review'].includes(j.status)))return json(409,{error:'请先完成当前询价'});
@@ -510,6 +548,18 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
       }
       const job={id:randomUUID(),owner,prompt,status:'running',detail:'正在核对询价与运价库',
         activity:{responses:0,searches:0,requests:0,decision:'none'}};
+      if(flow!==undefined){
+        if(!user)return json(401,{error:'请先登录'});
+        jobs.set(job.id,job);
+        try{
+          const open=await rateStore({op:'shipment_open',by:user,flow},rateDb);
+          if(open.http_status!==200)return json(open.http_status,open.body);
+          job.flow=open.body;
+          job.by=user;
+        }finally{
+          if(!job.flow)jobs.delete(job.id);
+        }
+      }
       jobs.set(job.id,job);void processInquiry(job,prompt,jobs,rateDb,trials,config);return json(202,snapshot(job));
     }
     if(path.startsWith('/inquiries/')){
@@ -544,6 +594,8 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     if(file==='tracking.html' && watcher)body=body.replace('</head>','<meta name="shipment-watch" content="enabled"></head>');
     if(file==='tracking.html' && editableTracking && (!who||who.role==='admin'))body=body.replace('</head>','<meta name="tracking-settings" content="enabled"></head>');
     if(who&&file.endsWith('.html'))body=body.replace('</head>','<meta name="workbench-user" content="'+escapeAttr(who.name)+'"><meta name="workbench-role" content="'+who.role+'"></head>');
+    if(file==='index.html'&&who&&(who.role==='admin'||who.perms.includes('quotes')))
+      body=body.replace('</head>','<meta name="shipment-register" content="enabled"></head>');
     if(file==='index.html')body=body.replace('</head>','<meta name="local-inquiries" content="enabled"><script type="module" src="inquiry-panel.js"></script></head>');
     res.writeHead(200,{'Content-Type':files.get(file)+'; charset=utf-8','Cache-Control':'no-store'});res.end(body);
   }catch(error){if(!res.destroyed)json(error instanceof TrackingSourceError ? 502 : 400,{error:error.message});}

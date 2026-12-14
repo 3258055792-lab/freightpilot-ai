@@ -28,6 +28,7 @@ import base64
 import import_rates
 import quote_sheet
 import rate_model
+import shipment_flow
 
 DEFAULT_DB = Path.home() / 'FreightPilot-private' / 'workbench' / 'rates.db'
 STATES = {'pending', 'confirmed', 'returned'}
@@ -106,6 +107,7 @@ def connect(path):
         CREATE TRIGGER IF NOT EXISTS events_append_only_delete BEFORE DELETE ON events
             BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
     ''')
+    shipment_flow.install(connection)
     return connection
 
 
@@ -332,6 +334,7 @@ def export_quote_sheet(connection, number, payload):
         row = connection.execute('SELECT * FROM quote_sheets WHERE number = ? AND book = ?', (sheet_number, number)).fetchone()
         if not row:
             raise StoreError(404, '没有这张报价单，请重新预览')
+        shipment_flow.check_current_quote(connection, sheet_number, payload.get('by'))
         request = json.loads(row['request_json'])
         at = now()
         if request.get('require_decision'):
@@ -392,10 +395,15 @@ def make_quote_sheet(connection, number, payload):
             connection.execute('INSERT INTO quote_sheets VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                                (built['sheet']['number'], number, card_id, created_at, by, json.dumps(request, ensure_ascii=False),
                                 json.dumps(priced(result), ensure_ascii=False), json.dumps(built, ensure_ascii=False)))
-            connection.commit()
-            return built
         except sqlite3.IntegrityError:  # the same random number on the same day: draw another
             built['sheet']['number'] = built['sheet']['number'][:-6] + quote_sheet.secrets.token_hex(3).upper()
+            continue
+        if 'flow' in payload:
+            if not by or not request['require_decision']:
+                raise StoreError(400, '同票报价必须登录并启用人工审批')
+            built['flow'] = shipment_flow.link_quote(connection, payload['flow'], by, built['sheet']['number'], result)
+        connection.commit()
+        return built
     raise StoreError(500, '报价单号重复，请重试')
 
 
@@ -453,6 +461,16 @@ def match(connection, payload):
     return {'cards': cards, 'date': day.isoformat()}
 
 
+def order_block(connection, row, at):
+    try:
+        built = checked_preview(connection, row, json.loads(row['request_json']), {}, at)
+    except (StoreError, quote_sheet.SheetError) as error:
+        return error.message
+    if built['sheet'].get('extra'):
+        return '报价还有待核费用，请核实并重新报价后再下单'
+    return None
+
+
 def handle(request, path=None):
     """One JSON request from the workbench server → (status, body)."""
     try:
@@ -463,6 +481,15 @@ def handle(request, path=None):
         try:
             if op in ('show', 'routes', 'match', 'quote'):
                 connection.execute('BEGIN')  # read card states and confirmation events in the same snapshot
+            if op in ('shipment_open', 'shipment_result', 'shipments', 'shipment_order'):
+                actor = text(request.get('by'), '操作人', 64)
+                if op == 'shipment_open':
+                    return 200, shipment_flow.open_inquiry(connection, request.get('flow'), actor, now())
+                if op == 'shipment_result':
+                    return 200, shipment_flow.finish(connection, request, actor, now())
+                if op == 'shipment_order':
+                    return 200, shipment_flow.create_order(connection, request, actor, now, order_block)
+                return 200, shipment_flow.read(connection, request, actor, now, order_block)
             if op == 'list':
                 return 200, {'books': list_books(connection), 'database': str(db_path(path))}
             if op == 'routes':
@@ -483,7 +510,7 @@ def handle(request, path=None):
             raise StoreError(400, '未知操作')
         finally:
             connection.close()
-    except (StoreError, quote_sheet.SheetError) as error:
+    except (StoreError, quote_sheet.SheetError, shipment_flow.FlowError) as error:
         return error.status, {'error': error.message}
 
 

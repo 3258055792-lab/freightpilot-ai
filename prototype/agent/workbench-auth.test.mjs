@@ -176,7 +176,11 @@ test('without a session pages redirect to the login page and data routes answer 
     assert.equal(res.status, 302, path);
     assert.equal(res.headers.get('location'), '/login');
   }
-  for (const path of ['/rate-books', '/model-settings', '/app.js', '/nav.js']) {
+  const ticket = 'FP-20261214-A000BCDE22';
+  const back = await w.request('/shipments.html?id=' + ticket + '&extra=not-forwarded');
+  assert.equal(back.headers.get('location'), '/login#shipment=' + ticket);
+  assert.equal((await w.request('/shipments.html?id=not-a-ticket')).headers.get('location'), '/login');
+  for (const path of ['/rate-books', '/model-settings', '/app.js', '/nav.js', '/shipments', '/shipments/' + ticket]) {
     assert.equal((await w.request(path)).status, 401, path);
   }
   assert.equal((await w.request('/inquiries', {method: 'POST', body: {prompt: 'x'}})).status, 401);

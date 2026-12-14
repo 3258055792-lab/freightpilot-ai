@@ -1,5 +1,12 @@
 const panel=document.createElement('dialog');
-panel.innerHTML=`<h2>模型询价</h2><label>客户询价原文<textarea rows="3" placeholder="粘贴客户原文。信息不全时可生成补问，试算前由你确认。" maxlength="8000" style="width:100%"></textarea></label>
+panel.innerHTML=`<h2>模型询价</h2>
+  <div class="inquiry-ticket" data-ticket hidden>
+    <a data-shipment href="shipments.html">同票跟进</a>
+    <button type="button" data-fresh hidden>另开一票</button>
+    <button type="button" data-example hidden>填入巴西海运示例</button>
+  </div>
+  <p data-replacing class="notice" hidden></p>
+  <label>客户询价原文<textarea rows="3" placeholder="粘贴客户原文。信息不全时可生成补问，试算前由你确认。" maxlength="8000" style="width:100%"></textarea></label>
   <section data-activity hidden aria-label="本次执行记录">
     <div class="inquiry-progress"><strong data-stage></strong><span data-gate></span></div>
     <div class="inquiry-tools"><span data-model-count></span><span data-find-count></span><span data-quote-count></span></div>
@@ -32,6 +39,32 @@ const activeInquiryKey='freightpilot.activeLocalInquiry';
 let jobId, timer, needsOriginal=false, reselect=false;
 let currentTrial=null, completedId=null, trialTimer;
 let consentId;
+const signedIn=!!document.querySelector?.('meta[name="workbench-user"]');
+const demo=signedIn&&document.querySelector('meta[name="local-mode"]')?.content==='demo';
+let shipment=null;
+function showShipment(ref,busy=false){
+  shipment=ref;
+  button('ticket').hidden=!signedIn;
+  button('fresh').hidden=!ref||busy;
+  button('example').hidden=!demo||!!ref||busy;
+  button('shipment').href=ref?'shipments.html?id='+encodeURIComponent(ref.id):'shipments.html';
+  button('shipment').textContent=ref?ref.id+' · 第 '+ref.revision+' 版 ↗':'同票跟进 ↗';
+  button('replacing').hidden=!ref?.number;
+  button('replacing').textContent=ref?.number?'重新提交将使 '+ref.number+' 失效。若是新客户，请另开一票。':'';
+}
+showShipment(null);
+button('fresh').onclick=()=>{
+  if(jobId||field.disabled)return;
+  clearInquiry();
+  panel.showModal();
+  field.focus?.();
+};
+button('example').onclick=()=>{
+  if(jobId||field.disabled||!demo||shipment)return;
+  if(field.value.trim()&&!confirm('使用合成示例替换当前输入？'))return;
+  field.value='您好，想从宁波走海运到巴西，目的港是桑托斯。塑料收纳盒，普货，不带电，整票共30箱，总毛重400公斤，总体积3立方米。请帮忙算一下拼箱运费和文件费。';
+  field.oninput();
+};
 function resetConsent(){
   consentId=null;
   button('external').hidden=true;
@@ -153,7 +186,7 @@ async function recheckTrial(openSheet){
   }
   setTrial(job.trial,job);
   if(!openSheet||!panel.open)return;
-  try{sessionStorage.setItem('freightpilot.quoteTrial',JSON.stringify(job.trial));}
+  try{sessionStorage.setItem('freightpilot.quoteTrial',JSON.stringify(job.flow?{...job.trial,shipmentId:job.flow.id,revision:job.flow.revision}:job.trial));}
   catch{output.textContent='无法保存试算编号，请允许本标签页使用浏览器存储。';return;}
   location.href='quote-sheet.html';
 }
@@ -185,6 +218,7 @@ async function api(path,body){
   return data;
 }
 function display(job){
+  showShipment(job.flow||null,['running','review'].includes(job.status));
   showActivity(job);
   followup(job.status==='not_calculated'?job.question:null);
   setTrial(job.status==='done'?job.trial:null,job);
@@ -269,6 +303,7 @@ async function submit(confirmed){
     feedback.textContent='有尚未追加的回复。请先追加或清空回复。';
     return;
   }
+  if(shipment?.number&&!confirmed&&!confirm('提交新版将停止原报价的导出和下单，是否继续？'))return;
   followup(null);
   setTrial(null);
   showActivity(null);
@@ -277,7 +312,7 @@ async function submit(confirmed){
   field.disabled=button('send').disabled=true;
   output.textContent='正在提交询价…';
   try{
-    const job=await api('/inquiries',{prompt:field.value,...(confirmed?{consentId:confirmed}:{})});
+    const job=await api('/inquiries',{prompt:field.value,...(signedIn?{flow:shipment||{}}:{}),...(confirmed?{consentId:confirmed}:{})});
     if(previous===generation)display(job);
   }catch(e){
     if(previous!==generation)return;
@@ -293,6 +328,7 @@ async function submit(confirmed){
 }
 function clearInquiry(){
   ++generation;
+  showShipment(null);
   clearTimeout(timer);
   jobId=null;
   needsOriginal=false;
@@ -301,6 +337,7 @@ function clearInquiry(){
   showActivity(null);
   showChoices(null);
   setTrial(null);
+  field.readOnly=false;
   field.value=reply.value=output.textContent='';
   button('yes').hidden=button('no').hidden=button('refresh').hidden=true;
   field.disabled=button('send').disabled=false;
@@ -366,3 +403,39 @@ form.querySelector('[data-probe]').onclick=async()=>{
 };
 form.querySelector('[data-dismiss]').onclick=()=>settingsPanel.close();
 settingsPanel.onclose=()=>{form.elements.apiKey.value='';};
+
+// A deep link may open a form, never submit it. Do not put a transcript in the URL or browser storage.
+async function openShipmentForm(){
+  const url=new URL(location.href);
+  const id=url.searchParams.get('revise');
+  if(!id&&!url.searchParams.has('inquiry'))return;
+  history.replaceState(null,'',url.pathname+url.hash);
+  let pending;
+  try{pending=sessionStorage.getItem(activeInquiryKey);}catch{}
+  if(pending){document.querySelector('#local-inquiry')?.click();return;}
+  panel.showModal();
+  if(!id)return;
+  const stamp=generation;
+  field.disabled=button('send').disabled=true;
+  output.textContent='正在核对这票的最新版本…';
+  try{
+    const data=await api('/shipments/'+encodeURIComponent(id));
+    if(stamp!==generation)return;
+    if(data.order||data.id!==id)throw Error('这票已锁定，不能改写。');
+    showShipment({id,revision:data.revision,number:data.number});
+    const f=data.inquiries[0]?.facts;
+    const hint=f?.card?[f.destination_country,f.mode,f.category,f.pieces&&f.pieces+' 件',f.weight_kg&&f.weight_kg+' kg',f.volume_m3&&f.volume_m3+' m³'].filter(Boolean).join(' · '):'';
+    output.textContent=(hint?'上次试算为 '+hint+'。':'')+'请粘贴完整的新要求。系统不长期保存客户询价原文。';
+    field.disabled=button('send').disabled=false;
+    field.focus();
+  }catch(error){
+    if(stamp!==generation)return;
+    // Keep the invalid target unsubmitable while still allowing an explicit fresh start.
+    output.textContent=error.message+' 请返回同票跟进核对，或点击「另开一票」。';
+    field.readOnly=true;
+    field.disabled=false;
+    button('example').hidden=true;
+    button('fresh').hidden=false;
+  }
+}
+if(signedIn)openShipmentForm();

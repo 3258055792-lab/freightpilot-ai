@@ -607,3 +607,21 @@ html[data-theme=night] .globe-stage{background:radial-gradient(ellipse at 50% 45
   .qs-page:not(.qs-print-ready) .shell { display:none!important }
   .qs-page:not(.qs-print-ready)::before { content:"请先在报价页面点击「打印 / 存为 PDF」，核对当前运价及有效期后再打印。" }
 }
+
+/* Keep the internal shipment reference out of customer copies. */
+.inquiry-ticket {display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 14px;font-size:13px}
+.inquiry-ticket a {margin-right:auto}
+.inquiry-ticket button {padding:6px 9px}
+.qs-next {font-weight:600;padding:8px 0}
+.watch-card:target {outline:2px solid var(--clay);outline-offset:2px}
+.shipment-summary {margin:0 0 24px}
+.shipment-summary[hidden] {display:none}
+.shipment-summary .card-head a {font-size:13px}
+.shipment-brief {color:var(--text);display:grid;grid-template-columns:minmax(185px,1fr) minmax(185px,2fr) auto;gap:16px;align-items:center;border-top:1px solid var(--line-soft);padding:13px 22px;font-size:13px;text-decoration:none;overflow-wrap:anywhere}
+.shipment-brief:hover {background:var(--clay-wash)}
+.shipment-brief small {font:11px var(--mono);color:var(--muted);display:block;margin-top:5px}
+.shipment-brief strong {color:var(--clay-deep);font-weight:500}
+@media(max-width:800px){
+ .shipment-brief {grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:12px}
+ .shipment-brief span:nth-child(2) {grid-row:2;grid-column:1/-1}
+}

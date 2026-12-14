@@ -15,6 +15,7 @@
     <p class="tiny no-print">系统按试算时的运价卡重新计价。请核对客户、加价、有效期和条款，批准本版后才能打印或下载。系统不会发送给客户。</p>
     <p id="qs-missing" class="notice" hidden>请从 <a href="./">模型询价</a> 或 <a href="rates.html">运价确认</a> 完成试算，30 分钟内在同一登录会话点「生成客户报价单」。</p>
     <form id="qs-form" class="card card-body spaced no-print" hidden>
+      <p class="tiny" id="qs-ticket" hidden><a></a> · 生成新预览后，旧版停止导出和下单。</p>
       <p id="qs-source" class="tiny"></p>
       <p id="qs-clock" class="tiny" role="timer" hidden></p>
       <div class="form-grid">
@@ -44,6 +45,7 @@
         <div id="qs-export" class="actions" hidden>
         <button type="button" id="qs-print" class="primary">打印 / 存为 PDF</button>
         <button type="button" id="qs-xlsx">下载 Excel</button>
+        <a class="qs-next" id="qs-next" hidden>登记客户确认并下单 →</a>
         </div>
       </div>
       <article id="qs-sheet" class="quote-sheet spaced"></article>

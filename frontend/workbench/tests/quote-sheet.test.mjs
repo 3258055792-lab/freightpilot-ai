@@ -86,13 +86,13 @@ test('editing after a shown preview hides it, and a failed stale reply does not 
 
 test('the page wires the form through the latest-only preview flow', () => {
   const source = readFileSync(new URL('../dist/quote-sheet.js', import.meta.url), 'utf8');
-  assert.match(source, /form\.addEventListener\('submit', event => \{\s*event\.preventDefault\(\);\s*updateClock\(\);\s*if \(trial\) flow\.preview\(\);/);
+  assert.match(source, /form\.addEventListener\('submit', event => \{\s*event\.preventDefault\(\);\s*updateClock\(\);\s*if \(trial && previousNumber && !window\.confirm\([^\n]+\) return;\s*if \(trial\) flow\.preview\(\);/);
   assert.match(source, /form\.addEventListener\('input', \(\) => flow\.edit\(\)\)/);
   assert.match(source, /const last = flow\.last;/, 'Excel download reads the shown preview only');
 });
 
 function quotePage() {
-  const pending = [], nodes = new Map(), window = new EventTarget();
+  const pending = [], requests = [], nodes = new Map(), window = new EventTarget();
   let now = 0, tick;
   const session = new Map([['freightpilot.quoteTrial', JSON.stringify({book:1, id:'test'})]]);
   const node = () => Object.assign(new EventTarget(), {
@@ -104,6 +104,7 @@ function quotePage() {
     return nodes.get(id);
   };
   const form = el('form');
+  el('ticket').querySelector = () => el('shipmentLink');
   form.elements = {company:node(), valid_until:node(), accept_pending:node(), confirm_validity:node()};
   form.reset = () => {form.elements.company.value='';};
   const document = {querySelector:s=>el(s.slice(4)), createElement:node, body:{classList:{remove(){}}}};
@@ -114,13 +115,13 @@ function quotePage() {
     setTimeout: fn => { tick = fn; return 1; }, clearTimeout: () => { tick = undefined; },
     window, document, FormData:class extends Map { constructor(){super();} },
     sessionStorage:{getItem:k=>session.get(k), removeItem:k=>session.delete(k)},
-    fetch:()=>new Promise(resolve=>pending.push(resolve)),
+    fetch:(_url,options)=>{requests.push(JSON.parse(options.body));return new Promise(resolve=>pending.push(resolve));},
   });
   async function reply(body,status=200,ms=null) {
     pending.shift()({ok:status===200,status,json:async()=>body,headers:{get:key=>key==='X-Trial-Remaining-Ms' ? ms : null}});
     await new Promise(resolve=>setImmediate(resolve));
   }
-  return {form, el, reply, session, window, pending, advance: ms => { now += ms; tick?.(); }};
+  return {form, el, reply, session, window, pending, requests, advance: ms => { now += ms; tick?.(); }};
 }
 
 test('a trial expires even with an approved sheet open; editable inputs remain until logout', async () => {
@@ -193,4 +194,30 @@ test('a history restore rechecks the trial before showing customer details again
   await reply({error:'已切换账号'},409);
   assert.equal(form.hidden,true);
   assert.equal(form.elements.company.value,'');
+});
+
+
+test('the order link requires approval and repricing must name the preview the operator saw', async () => {
+  const {form, el, reply, window, requests} = quotePage();
+  const flow = {id:'FP-20261214-0123456789',revision:2,number:null};
+  await reply({shipment:{weight_kg:'400'},date:'2026-12-14',flow});
+  assert.equal(el('shipmentLink').href,'shipments.html?id='+flow.id);
+  form.dispatchEvent(new Event('submit'));
+  assert.equal(requests.at(-1).previousNumber,null);
+  await reply({flow:{...flow,number:'Q-demo'},sheet:{number:'Q-demo',customer:'合成客户',route:{},
+    lines:[],extra:[],terms:[],totals:{USD:'396'}},internal:{cost_totals:{USD:'360'},warnings:[],markup_percent:'10'}});
+  assert.equal(el('next').hidden,true);
+  el('approve').dispatchEvent(new Event('click'));
+  await reply({decision:'approve',by:'核对人',at:'08:00'});
+  assert.equal(el('next').href,'shipments.html?id='+flow.id);
+  assert.equal(el('next').hidden,false);
+  const sent=requests.length;
+  window.confirm=()=>false;
+  form.dispatchEvent(new Event('submit'));
+  assert.equal(requests.length,sent);
+  assert.equal(el('export').hidden,false);
+  window.confirm=()=>true;
+  form.dispatchEvent(new Event('submit'));
+  assert.equal(el('export').hidden,true);
+  assert.equal(requests.at(-1).previousNumber,'Q-demo');
 });

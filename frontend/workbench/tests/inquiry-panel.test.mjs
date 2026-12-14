@@ -13,24 +13,25 @@ function response(status,body){
 
 function node(){
   const children=new Map();
-  return {style:{},dataset:{},children:[],replaceChildren(...nodes){this.children=nodes;this.value=nodes[0]?.value;},showModal(){this.open=true;},querySelector(selector){
+  return {style:{},dataset:{},children:[],replaceChildren(...nodes){this.children=nodes;this.value=nodes[0]?.value;},showModal(){this.open=true;},remove(){},querySelector(selector){
     if(!children.has(selector))children.set(selector,node());
     return children.get(selector);
   }};
 }
 
-function workbench(saved=new Map()){
+function workbench(saved=new Map(),signedIn=false){
   const dialogs=[],requests=[],responses=[],timers=new Map(),events={};
   let nextTimer=0;
   const listeners=[];
   const document={
     createElement:node,
+    querySelector(q){return signedIn&&q.startsWith('meta')?{content:'demo'}:null;},
     addEventListener(type,callback){if(type==='click')listeners.push(callback);},
     body:{append(element){dialogs.push(element);}},
   };
-  const location={};
+  const location=signedIn?{href:'http://127.0.0.1/'}:{};
   vm.runInNewContext(source,{
-    document,location,
+    document,location,URL,
     addEventListener(type,callback){events[type]=callback;},
     sessionStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     async fetch(path,options){
@@ -413,4 +414,31 @@ test('an expired or lost trial cannot be sent to a customer sheet from a stale d
     assert.notEqual(w.el('pre').textContent,job.detail,cause);
     if(cause!=='logout')assert.equal(w.el('textarea').value,'合成客户');
   }
+});
+
+
+test('signed-in inquiries retain their shipment when revised and start clean on another ticket',async()=>{
+  const storage=new Map(),w=workbench(storage,true);
+  const ref={id:'FP-20261214-ABCD123456',revision:1,number:null};
+  await w.open();
+  w.el('textarea').value='';
+  w.button('example').onclick();
+  assert.match(w.el('textarea').value,/海运到巴西/);
+  w.responses.push(()=>response(202,{...done,flow:ref,status:'not_calculated',question:'需要补充吗？'}));
+  await w.button('send').onclick();
+  assert.deepEqual(w.requests[0].body.flow,{});
+  assert.match(w.button('shipment').href,/ABCD123456/);
+  const trial={book:4,id:'opaque-local-trial'};
+  const priced={...done,trial,flow:{...ref,revision:2}};
+  w.responses.push(()=>response(202,priced),()=>response(200,priced));
+  await w.button('send').onclick();
+  assert.deepEqual(w.requests[1].body.flow,ref);
+  await w.button('sheet').onclick();
+  const handoff=JSON.parse(storage.get('freightpilot.quoteTrial'));
+  assert.deepEqual(handoff,{...trial,shipmentId:ref.id,revision:2});
+  assert.ok(!JSON.stringify([...storage.values()]).includes('塑料收纳盒'));
+  w.button('fresh').onclick();
+  assert.equal(w.el('textarea').value,'');
+  assert.equal(w.button('shipment').href,'shipments.html');
+  assert.equal(storage.has('freightpilot.quoteTrial'),false);
 });

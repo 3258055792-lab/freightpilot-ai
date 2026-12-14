@@ -706,7 +706,9 @@ card.onsubmit=async e=>{
   setSub('权限通过，'+(reg?'欢迎加入，':'欢迎回来，')+name+'。','ACCESS GRANTED. WELCOME '+(reg?'ABOARD':'BACK')+', '+(data.role==='admin'?'ADMIN':'OPERATOR')+'.');
   mode='warp';warpT=0;   // 地球散成光点飞出去
   welcome(name,reg);
-  setTimeout(()=>{$('welcome').classList.add('leave');setTimeout(()=>location.replace('/'),350)},reduce?900:3000);   // 欢迎动画走完进工作台
+  const ticket=/^#shipment=(FP-\d{8}-[0-9A-F]{10})$/.exec(location.hash);
+  const home=ticket&&!reg?'/shipments.html?id='+ticket[1]:'/';
+  setTimeout(()=>{$('welcome').classList.add('leave');setTimeout(()=>location.replace(home),350)},reduce?900:3000);   // 欢迎动画走完进工作台
 };
 // 欢迎回来，管理员 / 操作员：逐字浮现，角色名是橙色
 function welcome(user,reg){   // user 这里是角色名：只分「管理员」「操作员」两种

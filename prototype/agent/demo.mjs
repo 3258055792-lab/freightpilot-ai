@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {storePython} from './rate-store-client.mjs';
 import {addOperator, readOperators, roleOf, verifyOperator} from './operators.mjs';
@@ -19,6 +20,14 @@ const oceanEnabled = process.argv.includes('--ocean');
 const testKey = oceanEnabled ? process.env.HAULSENSE_TEST_KEY : undefined;
 delete process.env.HAULSENSE_TEST_KEY;
 const oceanDemo = oceanEnabled ? (await import('./haulsense-demo.mjs')).makeOceanDemo({key:testKey}) : undefined;
+// New competition run: do not reset an older three-book demo or use its login.
+const shipmentMode = process.argv.includes('--shipment');
+if (shipmentMode) {
+  process.env.FREIGHT_DEMO_DIR ||= join(homedir(), 'FreightPilot-shipment-demo');
+  process.env.FREIGHT_DEMO_STEP_SECONDS ||= '5';
+  process.env.FREIGHT_DEMO_WATCH_SECONDS ||= '2';
+  process.env.FREIGHT_PORT ||= '4196';
+}
 const directory = demoDirectory();
 const {rateDb, operatorsFile, keyFile} = demoEnvironment(directory);
 
@@ -43,7 +52,7 @@ const watchFile = join(directory, 'shipment-watch.json');
 const startTimes = {};
 for (const watch of readWatchStore(watchFile).watches) {
   const created = Date.parse(watch.createdAt);
-  if (watch.status === 'active' && !(watch.bill in startTimes)) startTimes[watch.bill] = created;
+  if ((watch.status === 'active' || watch.synthetic) && !(watch.bill in startTimes)) startTimes[watch.bill] = created;
 }
 // 重置时旧案例和监控记录已随原运价一起备份。
 const archiveDir = join(directory, 'cases');

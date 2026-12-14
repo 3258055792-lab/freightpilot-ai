@@ -6,13 +6,14 @@ This generator only initializes an empty directory. To rebuild an existing
 demo with a recoverable backup, use npm run workbench:demo -- --reset.
 
 It writes a synthetic quote workbook (tests/synthetic_workbook.py) and imports it
-three times, as three rate books from different sources:
+three times. A fourth book reproduces the LCL card from the synthetic fixture.
 
 1. 合成空运报价-上季.xlsx: air cards only; validity ended 15 days ago. Confirmed.
 2. 合成报价-本季.xlsx: every sheet; valid for 120 days from today. The air and
    weight-band sheets are confirmed, the rest stay pending, so the rate review
    page has cards to review on camera.
 3. 合成空运报价-代理B.xlsx: air cards only; the sheet gives no validity. Confirmed.
+4. 合成宁波桑托斯拼箱.xlsx: the L3 ocean card from the project's synthetic book.
 
 So an inquiry for 美国 · 空运 · 带电 finds three confirmed cards: one valid, one
 whose validity is unknown (partial total only) and one expired (listed, not
@@ -25,6 +26,7 @@ real store in ~/FreightPilot-private.
 import argparse
 import copy
 import datetime as dt
+import hashlib
 import json
 import shutil
 import subprocess
@@ -62,6 +64,45 @@ def template(base, *, tid, book_id, name, blocks=None, validity):
     return t
 
 
+def _sea_book(directory, db, valid):
+    """Materialize the source cells from the existing synthetic LCL fixture."""
+    import openpyxl
+    import rate_model
+    import rate_store
+
+    sample = HERE.parent / 'data' / 'sample' / 'rate-model' / 'synthetic-book.json'
+    book = json.loads(sample.read_text(encoding='utf-8'))
+    card = next(c for c in book['cards'] if c['id'] == 'L3-SEA-LCL-BR')
+    card['validity'] = {'until': valid}
+    book.update(cards=[card], charge_sets=[], zone_maps=[])
+    path = directory / '合成宁波桑托斯拼箱.xlsx'
+    freight, doc = card['charges']
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = freight['source']['sheet']
+    ws['A1'] = '全为合成演示数据，非正式报价'
+    ws['A2'] = '宁波 → Santos · 普货 · 最高 500 kg/m³ · 有效至 ' + valid
+    ws.append([])
+    ws.append(['航线', '时效', '货类', '最低 USD', '0–5 m³', '5–15 m³', '>15 m³', '文件费 CNY/票'])
+    ws.append(['宁波 → Santos', card['transit']['text'], '普货', int(freight['minimum']),
+               *(int(tier['rate']) for tier in freight['pricing']['tiers']), int(doc['pricing']['rate'])])
+    ws['A7'] = '体积档按 USD/m³ 计价。5 和 15 归前一档。'
+    wb.save(path)
+    wb.close()
+    book['book'].update(id='DEMO-SEA', template='DEMO-TPL-SEA', name='演示 · 宁波至桑托斯海运',
+                        source={'file': path.name, 'kind': 'xlsx', 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+    problems = rate_model.validate(book)
+    if problems:
+        raise ValueError(problems)
+    connection = rate_store.connect(db)
+    try:
+        number = rate_store.add_book(connection, book, {})
+        rate_store.review(connection, number, {'cards': [card['id']], 'action': 'confirm', 'by': REVIEWER})
+    finally:
+        connection.close()
+    print(f'运价簿 {number}：{path.name}，已确认 1 张')
+
+
 def _write_demo_files(directory, today):
     """Generate only in the private staging directory allocated by build()."""
     sys.path.insert(0, str(HERE))
@@ -93,6 +134,8 @@ def _write_demo_files(directory, today):
         chosen = [c['id'] for c in cards if sheets is None or (c.get('import') or {}).get('sheet') in sheets]
         store({'op': 'review', 'book': number, 'action': 'confirm', 'cards': chosen, 'by': REVIEWER}, db)
         print(f'运价簿 {number}：{file}，{len(cards)} 张卡，已确认 {len(chosen)} 张')
+
+    _sea_book(directory, db, valid)
 
 
 def check_location(db):

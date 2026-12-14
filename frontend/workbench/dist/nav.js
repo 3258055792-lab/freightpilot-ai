@@ -10,6 +10,7 @@ const GROUPS=[
     {name:'报价来源库',view:'sources'},
     {name:'参考汇率换算',page:'fx'}]},
   {name:'订单物流',icon:'ship',items:[
+    {name:'同票跟进',page:'shipments',signed:true},
     {name:'订单与物流',view:'orders'},
     {name:'箱货跟踪',page:'tracking'}]},
   {name:'账号管理',icon:'users',page:'accounts',admin:true}
@@ -50,7 +51,7 @@ export function navHTML(here){
     const hasOn=g.items.some(it=>isOn(it,here)),open=hasOn||saved.includes(g.name);
     return '<div class="nav-group'+(open?' open':'')+(hasOn?' has-active':'')+'" data-group="'+g.name+'">'+
       '<button type="button" class="nav-head" aria-expanded="'+open+'">'+icon(g.icon)+'<span>'+g.name+'</span>'+chev+'</button>'+
-      '<div class="nav-sub"><div>'+g.items.map(it=>link(it,here,'')).join('')+'</div></div></div>';
+      '<div class="nav-sub"><div>'+g.items.filter(it=>!it.signed||signedInUser).map(it=>link(it,here,'')).join('')+'</div></div></div>';
   }).join('')+'</nav>';
 }
 
@@ -135,7 +136,7 @@ if(signedInUser){readAlerts();setInterval(()=>{if(!document.hidden)readAlerts()}
 // 没有授权的入口变灰，点了只提示，不打开；账号被注销（/me 返回 401）就回登录页。
 // 这里只是让页面跟上，真正的拦截在服务端。
 export const NEEDS={
-  quotes:{name:'询价报价',sel:'[data-action="new"],[data-action="clone"],#local-inquiry,.inquiry-dialog [data-sheet],#make-quote-sheet,#qs-preview,#qs-approve,#qs-reject,#qs-print,#qs-xlsx'},
+  quotes:{name:'询价报价',sel:'[data-action="new"],[data-action="clone"],#local-inquiry,.inquiry-dialog [data-sheet],#make-quote-sheet,#qs-preview,#qs-approve,#qs-reject,#qs-print,#qs-xlsx,[href="shipments.html"]'},
   rates:{name:'运价确认',sel:'#confirm-selected,#return-selected,#pick-book'},
   watch:{name:'货箱监控',sel:'#watch-form button[type="submit"],#watch-check,#reports-read,[data-need="watch"]'}
 };

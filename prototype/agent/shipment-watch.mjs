@@ -421,9 +421,11 @@ export async function checkWatch(store, watch, source, now = Date.now(), {signal
   const at = new Date(now).toISOString();
   watch.lastCheckAt = at;
   const before = store.reports.length;
-  let order;
+  let order, eventTime = now;
   try {
     const result = await source.searchByBill(watch.bill, {signal: signal || AbortSignal.timeout(20000)});
+    // Destination deadlines use the demo voyage clock. Poll and audit times remain wall time.
+    if (source.shipmentReplay === true && Number.isFinite(result?.voyageNow)) eventTime = result.voyageNow;
     order = (Array.isArray(result?.orders) ? result.orders : []).find(o => text(o?.bill).toUpperCase() === watch.bill);
   } catch {
     watch.failures = (watch.failures || 0) + 1;
@@ -450,7 +452,7 @@ export async function checkWatch(store, watch, source, now = Date.now(), {signal
   } else {
     list.push(...milestoneReports(prev, snap));
   }
-  list.push(...exceptionReports(prev, snap, now, watch));
+  list.push(...exceptionReports(prev, snap, eventTime, watch));
   if (!watch.cutoffBase || list.some(r => r.key.startsWith('cutoff-change:'))) watch.cutoffBase = snap.cutoff || watch.cutoffBase;
   const changed = !prev || JSON.stringify(prev) !== JSON.stringify(snap);
   if (changed) watch.lastChangeAt = at;
@@ -480,10 +482,11 @@ export function newWatch({bill, customer, note, cutoff, by}, now = Date.now()) {
 }
 
 // 给页面的精简视图
-export function publicWatch(watch, reports) {
+export function publicWatch(watch, reports, quoteViewer) {
   const snap = watch.snapshot;
   const mine = reports.filter(r => r.watchId === watch.id);
   return {
+    ...(quoteViewer && watch.by === quoteViewer && watch.shipmentId ? {shipmentId: watch.shipmentId} : {}),
     id: watch.id, bill: watch.bill, customer: watch.customer, note: watch.note, cutoff: snap?.cutoff || watch.cutoff,
     status: watch.status, createdAt: watch.createdAt, by: watch.by, lastCheckAt: watch.lastCheckAt, lastChangeAt: watch.lastChangeAt,
     stage: watch.stage || '', stageLabel: watch.stage ? stageLabel(watch.stage) : '',
