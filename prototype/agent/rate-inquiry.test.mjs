@@ -242,39 +242,45 @@ test('explicit confirmed 50 kg and 80 kg totals still reach approval and price t
   }
 });
 
-test('a later confirmed shipment total resolves only the pending field across customer replies', async t => {
+function quantityConversation(t) {
   const {rateDb, ready} = store(t);
-  await ready;
-  const reply = (prompt, text) => prompt + '\n客户补充回复：' + text + '。';
-  const reweighed = reply(inquiry, '复磅后总毛重是0.08吨');
-  const confirmed = reply(reweighed, '整票总毛重：80公斤');
-  const updated = {...quoteArgs, weight_kg: '80'};
+  const reply = (prompt, text) => prompt + '\n客户补充回复：' + text;
+  const reweighed = reply(inquiry, '复磅后总毛重是0.08吨。');
   async function submit(prompt, args) {
+    await ready;
     const stub = model(call('rate_quote', args, 'quote'));
     const approval = approve('allowed-once');
     const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: stub.fetchImpl});
     return {result, approval, requests: stub.requests};
   }
-  async function pending(prompt, question) {
-    const {result, approval, requests} = await submit(prompt, updated);
+  async function pending(prompt, question = /整票总毛重是多少公斤/) {
+    const {result, approval, requests} = await submit(prompt, {...quoteArgs, weight_kg: '80'});
     assert.equal(result.status, 'not_calculated', prompt);
     assert.match(result.question, question, prompt);
     assert.equal(requests.length, 0, prompt);
     assert.equal(approval.calls.length, 0, prompt);
-    assert.ok(!result.events.some(e => e.type === 'tool_call' && e.name === 'rate_quote'), prompt);
+    assert.equal(result.events.length, 0, prompt);
     assert.equal(result.quote, undefined);
+    return result.question;
   }
+  async function priced(prompt, kg, total) {
+    const {result, approval, requests} = await submit(prompt, {...quoteArgs, weight_kg: kg});
+    assert.equal(result.status, 'quoted', prompt + ' ' + result.reason);
+    assert.equal(requests[0].messages[1].content, prompt);
+    assert.equal(approval.calls.length, 1);
+    assert.ok(approval.calls[0].reason.includes('总重量：' + kg + ' kg'));
+    assert.equal(result.quote.shipment.weight_kg, kg);
+    assert.equal(result.quote.result.totals.CNY, total);
+  }
+  return {reply, reweighed, submit, pending, priced};
+}
+
+test('a later confirmed shipment total resolves only the pending field across customer replies', async t => {
+  const {reply, reweighed, submit, pending, priced} = quantityConversation(t);
+  const confirmed = reply(reweighed, '整票总毛重：80公斤。');
   await pending(reweighed, /公斤/);
-  const {result, approval, requests} = await submit(confirmed, updated);
-  assert.equal(result.status, 'quoted', result.reason);
-  assert.equal(requests[0].messages[1].content, confirmed);
-  assert.equal(approval.calls.length, 1);
-  assert.match(approval.calls[0].reason, /总重量：80 kg/);
-  assert.equal(result.quote.shipment.weight_kg, '80');
-  assert.equal(result.quote.result.totals.CNY, '2960.00');
-  const again = await submit(reply(reply(confirmed, '过秤后0.08吨'), '最新确认的整票总毛重80 kg'), updated);
-  assert.equal(again.result.status, 'quoted', again.result.reason);
-  assert.equal(again.result.quote.shipment.weight_kg, '80');
+  await priced(confirmed, '80', '2960.00');
+  await priced(reply(reply(confirmed, '过秤后0.08吨'), '最新确认的整票总毛重80 kg'), '80', '2960.00');
   const stale = await submit(confirmed, quoteArgs);
   assert.equal(stale.result.status, 'not_calculated');
   assert.equal(stale.approval.calls.length, 0);
@@ -297,6 +303,47 @@ test('a later confirmed shipment total resolves only the pending field across cu
   assert.equal(revised.result.status, 'quoted', revised.result.reason);
   assert.equal(revised.result.quote.shipment.volume_m3, '0.8');
   assert.equal(revised.result.quote.shipment.pieces, 6);
+});
+
+test('a bare kg answer resolves a gross-weight question only as a single exact reply', async t => {
+  const {reply, reweighed, pending, priced} = quantityConversation(t);
+  await pending(reweighed);
+  for (const text of ['80公斤', '80kg', '80 kg。']) {
+    await priced(reply(reweighed, text), '80', '2960.00');
+  }
+  for (const text of ['80', '每箱80公斤', '约80公斤', '80kg左右', '80kg，90kg', '80公斤，0.08吨', '80kg，3箱']) {
+    await pending(reply(reweighed, text));
+  }
+  const volume = reply(inquiry, '总体积改为800升');
+  assert.doesNotMatch(await pending(volume, /立方米/), /公斤/);
+  await pending(reply(volume, '80公斤'), /立方米/);
+  const packageInfo = reply('美国空运，带电，整票总毛重50kg，整票总体积0.3方，共3箱', '每箱毛重10kg，总体积改为800升');
+  assert.doesNotMatch(await pending(packageInfo, /立方米/), /公斤/);
+  await pending(reply(reply(packageInfo, '80公斤'), '整票总体积0.3方'));
+  const afterWeight = reply(reply(reweighed, '整票总毛重80公斤'), '总体积改为800升');
+  assert.doesNotMatch(await pending(afterWeight, /立方米/), /公斤/);
+  await pending(reply(reply(afterWeight, '90kg'), '整票总体积0.3方'));
+});
+
+test('a second weight revision needs a new confirmation and never approves the stale weight', async t => {
+  const {reply, reweighed, submit, pending, priced} = quantityConversation(t);
+  const confirmed = reply(reweighed, '整票总毛重：80公斤');
+  await priced(confirmed, '80', '2960.00');
+  const changed = reply(confirmed, '整票总毛重改为90kg');
+  await pending(changed);
+  const latest = reply(changed, '整票总毛重：90公斤');
+  await priced(latest, '90', '3330.00');
+  const stale = await submit(latest, {...quoteArgs, weight_kg: '80'});
+  assert.equal(stale.result.status, 'not_calculated');
+  assert.match(stale.result.reason, /总毛重与客户原文不一致/);
+  assert.equal(stale.approval.calls.length, 0);
+  assert.equal(stale.result.quote, undefined);
+  await pending(reply(changed, '整票总毛重90公斤，整票总毛重80公斤'));
+  await pending(reply(changed, '整票总毛重：80公斤'));
+  await pending(reply(latest, '过秤后0.1吨'));
+  const changedAgain = reply(changed, '整票总毛重改为95kg');
+  await pending(changedAgain);
+  await priced(reply(changedAgain, '95公斤'), '95', '3515.00');
 });
 
 test('25 customer corrections cannot send a stale amount, route or category to approval', async t => {
