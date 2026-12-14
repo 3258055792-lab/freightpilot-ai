@@ -50,7 +50,10 @@ export function oceanSnapshot(t) {
   const actual = time(t.route?.port_of_discharge?.arrival?.actual) || time(eta.actual)
     || events.find(e=>e.actual && e.code==='vessel_arrived' && dest.code && e.place.code===dest.code)?.at || '';
   const last = events.filter(e=>e.actual).at(-1);
-  const postArrival = ['gate_out','empty_returned','delivered'].includes(last?.code);
+  const isTerminal = e => ['gate_out','empty_returned','delivered'].includes(e?.code);
+  const postArrival = dest.code && events.findLast(e => e.actual && isTerminal(e) && e.place.code === dest.code);
+  const portCheck = !postArrival && isTerminal(last)
+    ? '“'+last.label+'”记录的港口归属待核实，尚不能据此确认目的港提箱或交付。' : '';
   const unresolved = !actual && last?.code==='vessel_arrived' && !(last.place.code && dest.code);
   const finished = postArrival || state==='completed';
   // Compare the same discharge port against the provider's initial ETA. Do not compare
@@ -63,11 +66,12 @@ export function oceanSnapshot(t) {
   const risk = !actual && !finished && !unresolved &&
     (deltaMinutes===null ? flagged : deltaMinutes>0 && (Boolean(rule)||flagged));
   const destination = dest.name || '目的港';
-  const note = postArrival ? '最新实际记录为“'+last.label+'”，请核对后续单据。'
+  const note = postArrival ? '目的港已有“'+postArrival.label+'”实际记录，请核对后续单据。'
     : finished ? '来源已结束跟踪，请核实最终状态。'
-    : unresolved ? '有抵港记录，港口待核实，暂不能确认已到目的港。' : '';
-  const info = note || (actual ? '已于北京时间'+format(actual)+'抵达'+destination+'，提货与交付状态请另行核实。'
-    : best ? '预计于北京时间'+format(best)+'抵达'+destination+'。' : '预计到港时间仍待确认。');
+    : unresolved ? '有抵港记录，港口待核实，暂不能确认已到目的港。' : portCheck;
+  const arrivalInfo = actual ? '已于北京时间'+format(actual)+'抵达'+destination+'，提货与交付状态请另行核实。'
+    : best ? '预计于北京时间'+format(best)+'抵达'+destination+'。' : '预计到港时间仍待确认。';
+  const info = portCheck && !finished ? arrivalInfo + portCheck : note || arrivalInfo;
   const draft = '【模拟】您好，箱号 '+sample+'，'+(risk?'船期有延误提示，':'')+info+
     (risk?'我们会核实后续安排，有变化再通知您。':'');
   return {...base, origin, dest, stops, first, best, actual, deltaMinutes, events, risk, draft, note,

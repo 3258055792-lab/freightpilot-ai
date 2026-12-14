@@ -216,3 +216,44 @@ test('unknown arrival port and confirmed gate-out supersede stale arrival guidan
     assert.doesNotMatch(result.draft, /提货与交付|延误/);
   }
 });
+
+function terminalEvent(t, code, location, occurred_at = '2026-12-22T00:00:00Z') {
+  return {...t.events.at(-1), code, location, classifier:'actual', occurred_at};
+}
+
+test('a transfer gate-out or missing port code keeps the destination delay and reschedule draft', () => {
+  for (const code of ['gate_out', 'empty_returned', 'delivered']) {
+    for (const place of ['transfer', 'unknown', 'unknown destination', 'both missing']) {
+      const t = replayTracking(2);
+      const dest = t.route.port_of_discharge.location;
+      const location = place === 'transfer' ? t.route.transshipments[0].location
+        : place === 'unknown destination' ? {...dest} : {name:dest.name};
+      if (place === 'unknown destination' || place === 'both missing') delete dest.unlocode;
+      t.events.push(terminalEvent(t, code, location));
+      const result = oceanSnapshot(t);
+      assert.equal(result.actual, '');
+      assert.equal(result.deltaMinutes, 42 * 60);
+      assert.equal(result.level, 'warn');
+      assert.equal(result.risk, true);
+      assert.ok(result.actions.length);
+      assert.match(result.note, /待核/);
+      assert.match(result.draft, /延误/);
+      assert.match(result.draft, /预计于北京时间12月21日 08:00抵达/);
+    }
+  }
+});
+
+test('confirmed destination pickup stops pickup reminders even without a vessel arrival timestamp', () => {
+  for (const code of ['gate_out', 'empty_returned', 'delivered']) {
+    const t = replayTracking(2);
+    t.events.push(terminalEvent(t, code, t.route.port_of_discharge.location));
+    t.events.push(terminalEvent(t, 'customs_released', t.route.port_of_discharge.location, '2026-12-22T01:00:00Z'));
+    const result = oceanSnapshot(t);
+    assert.equal(result.actual, '');
+    assert.equal(result.level, 'info');
+    assert.equal(result.risk, false);
+    assert.deepEqual(result.actions, []);
+    assert.match(result.note, /目的港.*(出闸|还空箱|交付)/);
+    assert.doesNotMatch(result.draft, /延误|预计.*抵达|提货/);
+  }
+});

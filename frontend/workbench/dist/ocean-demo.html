@@ -139,10 +139,10 @@ function render(s){
   show('updated',(online?'接口更新时间 ':'模拟时间 ')+clock(s.asOf)+' · 已发生 '+confirmed.length+' 项，计划 '+(s.events.length-confirmed.length)+' 项');
   const alert=s.level!=='info'||s.risk;
   $('risk').className='tag'+(alert?' warn':'');
-  show('risk',s.note?'需核实':s.actual?'已到港':s.level==='critical'?'严重延误':s.risk?'延误预警':alert?'船期调整':'跟进中');
+  show('risk',s.level==='critical'?'严重延误':s.risk?'延误预警':s.note?'需核实':s.actual?'已到港':alert?'船期调整':'跟进中');
   $('reason').className=alert?'alert':'';
-  show('reason',s.note?s.note:s.actual?'目的港已有到港记录。到港不代表已交付。':alert?(delta===null?'来源提示延误，暂缺可比较的到港时间。':'相较首次预计，目的港到港时间'+diff+'。'):'暂未触发改期预警。只把已发生的事件计入运输进度。');
-  show('actions',s.note?'':s.actual?'核对卸船、清关和提货安排。':s.actions.length?s.actions.join('，')+'。':'继续核对船期与中转节点。');
+  show('reason',alert?(delta===null?'来源提示延误，暂缺可比较的到港时间。':'相较首次预计，目的港到港时间'+diff+'。')+(s.note||''):s.note?s.note:s.actual?'目的港已有到港记录。到港不代表已交付。':'暂未触发改期预警。只把已发生的事件计入运输进度。');
+  show('actions',s.actions.length?s.actions.join('，')+'。':s.note?'':s.actual?'核对卸船、清关和提货安排。':'继续核对船期与中转节点。');
   show('draft',s.draft);show('copy','复制草稿');
 }
 function pause(){clearTimeout(tick);playing=false;show('play',step===4?'↻ 重新演示':'▶ 自动演示')}
