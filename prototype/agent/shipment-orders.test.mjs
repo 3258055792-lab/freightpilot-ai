@@ -26,7 +26,8 @@ async function fixture(t){
   const env={FREIGHT_MODEL_LOCAL_ONLY:'1',FREIGHT_MODEL_FILE:join(dir,'model.json')};
   const before={};
   for(const [key,value] of Object.entries(env)){before[key]=process.env[key];process.env[key]=value;}
-  let server,origin,clock=Date.now();
+  const stepSeconds=20;
+  let server,origin,clock;
   async function stop(){
     if(server?.listening)await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
   }
@@ -59,7 +60,7 @@ async function fixture(t){
   async function boot(override){
     await stop();
     const startTimes=Object.fromEntries(readWatchStore(watchFile).watches.map(w=>[w.bill,Date.parse(w.createdAt)]));
-    const trackingSource=override??shipmentDemoSource({stepSeconds:20,startTimes,clock:()=>clock});
+    const trackingSource=override??shipmentDemoSource({stepSeconds,startTimes,clock:()=>clock??Date.now()});
     server=startWorkbench({operatorsFile,rateDb,watchFile,trackingSource,port:0,watchSeconds:3600});
     await once(server,'listening');
     origin='http://127.0.0.1:'+server.address().port;
@@ -91,7 +92,12 @@ async function fixture(t){
     await request('/inquiries/'+job.id,cookie,{decision});
     return wait();
   }
-  return {boot,request,run,login,operatorsFile,rateDb,watchFile,advance:ms=>{clock+=ms;}};
+  // The replay starts at dispatch, not when the fixture starts building the rate library.
+  // Set exact boundaries relative to the persisted watch, independent of runner speed.
+  function atStep(watch,step){
+    clock=Date.parse(watch.createdAt)+step*stepSeconds*1000;
+  }
+  return {boot,request,run,login,operatorsFile,rateDb,watchFile,atStep};
 }
 
 test('one shipment through model tools, approval, customer, order, watch and restart',async t=>{
@@ -163,7 +169,11 @@ test('one shipment through model tools, approval, customer, order, watch and res
   await h.boot();
   await request(target,a,undefined,401);
   const resumed=await login();
-  h.advance(6*20000+10000);
+  h.atStep(w1.watch,5);
+  await request('/watches/check',resumed,{});
+  const prior=await request(target,resumed);
+  assert.equal(prior.reports.some(r=>r.key.startsWith('eta:')),false);
+  h.atStep(w1.watch,6);
   await request('/watches/check',resumed,{});
   const read=await request(target,resumed);
   assert.deepEqual(read.order,first.order);
