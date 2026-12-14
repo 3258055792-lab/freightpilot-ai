@@ -204,6 +204,43 @@ test('an amended weight cannot leave an older kg total in use when the new value
   assert.equal(approval.calls.length, 0);
 });
 
+test('reweighing in non-kg units asks for confirmed kilograms before approval or a quote request', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const reply of [
+    '复磅后总毛重是0.08吨', '过磅后毛重0.08吨', '仓库称重总毛重 0.08 吨',
+    '複磅後總毛重是0.08噸', '過磅後毛重0.08噸', '倉庫稱重總毛重 0.08 噸',
+    '重量改为0.08吨', '复磅后是0.08 t左右', '倉庫過磅後為160斤', '重新称重约176磅',
+    '实际测得 176 lb 是整票毛重', '仓库称重结果为176 LBS（含包装）', '仓库复称后为80000克',
+  ]) {
+    const approval = approve('allowed-once');
+    const stale = model(call('rate_quote', quoteArgs, 'stale'));
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + reply + '。',
+      approval, baseUrl, fetchImpl: stale.fetchImpl});
+    assert.equal(result.status, 'not_calculated', reply);
+    assert.match(result.question, /整票总毛重是多少公斤/, reply);
+    assert.equal(stale.requests.length, 0, reply);
+    assert.equal(approval.calls.length, 0, reply);
+    assert.ok(!result.events.some(e => e.type === 'tool_call' && e.name === 'rate_quote'), reply);
+    assert.equal(result.quote, undefined, reply);
+  }
+});
+
+test('explicit confirmed 50 kg and 80 kg totals still reach approval and price the matching shipment', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const [kg, unit, total] of [['50', 'kg', '1850.00'], ['80', 'kg', '2960.00'], ['80', '公斤', '2960.00']]) {
+    const prompt = inquiry.replace('50kg', '复磅后确认整票总毛重为' + kg + ' ' + unit);
+    const approval = approve('allowed-once');
+    const stub = model(call('rate_quote', {...quoteArgs, weight_kg: kg}, 'confirmed'));
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'quoted', result.reason);
+    assert.equal(approval.calls.length, 1);
+    assert.equal(result.quote.shipment.weight_kg, kg);
+    assert.equal(result.quote.result.totals.CNY, total);
+  }
+});
+
 test('25 customer corrections cannot send a stale amount, route or category to approval', async t => {
   const {rateDb, ready} = store(t);
   await ready;

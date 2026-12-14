@@ -176,7 +176,7 @@ function inquiryClauses(prompt) {
 const amendmentGlyphs = {
   總:'总', 體:'体', 積:'积', 噸:'吨', 貨:'货', 數:'数', 調:'调', 為:'为', 爲:'为',
   請:'请', 將:'将', 換:'换', 變:'变', 稱:'称', 實:'实', 際:'际', 終:'终',
-  郵:'邮', 編:'编', 碼:'码', 這:'这', 約:'约', 現:'现', 計:'计',
+  郵:'邮', 編:'编', 碼:'码', 這:'这', 約:'约', 現:'现', 計:'计', 複:'复', 復:'复', 過:'过',
 };
 function amendmentText(text) {
   return text.replace(/\p{Script=Han}/gu, c => amendmentGlyphs[c] ?? c);
@@ -189,22 +189,32 @@ const correctedValue = /^(?:[改换变调][为成回到至]|(?:更正|修正|调
 function unresolvedCorrections(clauses, fields, count) {
   const selected = {weight: fields.weight, volume: fields.volume, boxes: count};
   const unresolved = new Set();
-  const subject = /^(?:整票|货物)?(?:(总毛重|毛重|总重量?|重量|称重)|(总体积|体积|方数)|(总?[件箱]数))\s*(?:已经|已|现)?/;
+  const weightSubject = /(?:总毛重|毛重|总重量?|重量|称重|复磅|过磅|复称)\s*(?:已经|已|现)?/;
+  const otherSubject = /^(?:整票|货物)?(?:(总体积|体积|方数)|(总?[件箱]数))\s*(?:已经|已|现)?/;
+  // Require a quantity so that the 磅 in 复磅 and the 斤 in 公斤 are not units on their own.
+  const nonKg = /\d\s*(?:公吨|吨|市斤|斤|英磅|磅|毫克|克|盎司|(?:t|tons?|tonnes?|lbs?|pounds?|mg|g|oz)\b)/i;
   const units = /^(?:大?约|预计|估计)?\s*[\d.]+\s*(?:(kg|公斤|千克|吨|t|斤|磅|lbs?)|(m3|立方米|cbm|方|升)|(箱|件|托盘|纸箱|木箱))(?:左右)?$/i;
   for (const [index, clause] of clauses.entries()) {
     const text = clause.replace(/^(?:这票|本票|这次|本次|还是)?请?[把将按]?/, '');
     const latest = /^(?:最新|实际|最终|现在)的?/.exec(text);
     const statement = text.slice(latest?.[0].length ?? 0);
-    const label = subject.exec(statement);
-    const rest = statement.slice(label?.[0].length ?? 0);
+    const weight = weightSubject.exec(statement);
+    const prefix = weight ? statement.slice(0, weight.index) : '';
+    const negated = /(?:不要|不用|不必|别|切勿)(?:把|将)?(?:整票|货物)?\s*$/.test(prefix);
+    if (weight && !negated && nonKg.test(statement)) unresolved.add('weight');
+    // Keep per-item measurements and negated changes out of the shipment-total comparison.
+    const other = otherSubject.exec(statement);
+    const label = other ?? (negated || /每[箱件]\s*$/.test(prefix) ? null : weight);
+    const rest = label ? statement.slice(label.index + label[0].length) : statement;
     const revised = correctedValue.exec(rest);
     const afterNotice = /^(?:以(?:最新|实际|最终)(?:整票)?.{1,5}为准|(?:更正|修正|更新)(?:一下)?(?:总毛重|毛重|重量|体积|箱数|件数))$/.test(clauses[index-1] ?? '');
     const value = revised?.[1] ?? rest.replace(/^[:=为是]\s*/, '');
-    if (!revised && !latest && !afterNotice && !(label && units.test(value))) continue;
-    // Both expressions capture weight, volume and count in that order.
-    const hint = label ?? units.exec(value);
-    if (!hint) continue;
-    const field = hint[1] ? 'weight' : hint[2] ? 'volume' : 'boxes';
+    const hint = units.exec(value);
+    if (!revised && !latest && !afterNotice && !(label && hint)) continue;
+    if (!label && !hint) continue;
+    let field = 'weight';
+    if (other) field = other[1] ? 'volume' : 'boxes';
+    else if (!label && !hint[1]) field = hint[2] ? 'volume' : 'boxes';
     const parsed = extract(value);
     const evidence = field === 'boxes' ? pieceEvidence(value, parsed) : parsed;
     const amount = positiveDecimal(evidence.fields[field]);
