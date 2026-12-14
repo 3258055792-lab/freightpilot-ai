@@ -625,3 +625,33 @@ html[data-theme=night] .globe-stage{background:radial-gradient(ellipse at 50% 45
  .shipment-brief {grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:12px}
  .shipment-brief span:nth-child(2) {grid-row:2;grid-column:1/-1}
 }
+/* ---------- 手机：侧边栏收成顶栏 + 下拉菜单 ---------- */
+.nav-toggle{display:none}
+@media(max-width:720px){
+  .sidebar{position:sticky;top:0;z-index:30;height:auto;max-height:100vh;max-height:100dvh;overflow:visible;padding:10px 12px 10px 16px;display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:12px;border-right:0;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--panel) 92%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+  .sidebar>.brand{grid-column:1;grid-row:1;padding:0;margin:0}
+  .sidebar>.nav,.sidebar>.sidebar-foot{grid-column:1/-1;display:none}
+  .sidebar.menu-open{overflow-y:auto;overscroll-behavior:contain}
+  .sidebar.menu-open>.nav{display:block;margin:12px -12px 0 -16px;animation:drawer-in .38s cubic-bezier(.16,1,.3,1) both}
+  .sidebar.menu-open>.sidebar-foot{display:block;margin-top:8px;padding:14px 4px 6px;animation:drawer-in .38s cubic-bezier(.16,1,.3,1) .06s both}
+  .nav-toggle{grid-column:2;grid-row:1;display:flex;flex-direction:column;justify-content:center;gap:5px;width:42px;height:42px;padding:0 11px;border:1px solid var(--line);background:var(--surface);cursor:pointer;box-shadow:none}
+  .nav-toggle i{display:block;height:2px;background:var(--ink,currentColor);transition:transform .3s cubic-bezier(.16,1,.3,1),opacity .2s}
+  .nav-toggle i:nth-child(2){background:var(--clay,currentColor);width:70%}
+  .menu-open .nav-toggle{border-color:var(--clay,currentColor)}
+  .menu-open .nav-toggle i:nth-child(1){transform:translateY(7px) rotate(45deg)}
+  .menu-open .nav-toggle i:nth-child(2){opacity:0;transform:scaleX(0)}
+  .menu-open .nav-toggle i:nth-child(3){transform:translateY(-7px) rotate(-45deg)}
+  .nav a,.nav button{min-height:44px}
+  .topbar{height:48px;padding:0 16px;font-size:13px}
+  .content{padding:20px 14px}
+  .main{min-width:0}
+  .content table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+  .content table th,.content table td{white-space:nowrap}
+  .content table td[colspan],.content table td.empty{white-space:normal}
+  input,select,textarea{font-size:16px}
+  .fold>summary{flex-wrap:wrap;row-gap:4px}
+  .fold>summary h2{white-space:nowrap}
+  .fold>summary .fold-meta{order:3;flex-basis:100%}
+}
+@keyframes drawer-in{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.nav-toggle i{transition:none}.sidebar.menu-open>.nav,.sidebar.menu-open>.sidebar-foot{animation:none}}

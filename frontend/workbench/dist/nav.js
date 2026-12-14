@@ -56,6 +56,7 @@ export function navHTML(here){
 }
 
 export function bindNav(root=document){
+  bindDrawer(root);
   root.querySelectorAll('.nav-group>.nav-head').forEach(b=>b.onclick=()=>{
     const g=b.parentElement;g.classList.toggle('open');b.setAttribute('aria-expanded',g.classList.contains('open'));
     try{localStorage.setItem(KEY,JSON.stringify([...root.querySelectorAll('.nav-group.open')].map(x=>x.dataset.group)))}catch{}
@@ -74,6 +75,20 @@ export function bindNav(root=document){
     }
     signedOut(true);
   });
+}
+
+// 手机上侧边栏收成顶栏：品牌在左，菜单按钮在右，点开后导航和账号区从上往下展开
+function bindDrawer(root){
+  const side=root.matches?.('aside.sidebar')?root:root.querySelector?.('aside.sidebar');
+  if(!side||side.querySelector('.nav-toggle'))return;
+  const btn=document.createElement('button');
+  btn.type='button';btn.className='nav-toggle';btn.setAttribute('aria-label','打开菜单');btn.setAttribute('aria-expanded','false');
+  btn.innerHTML='<i></i><i></i><i></i>';
+  side.prepend(btn);
+  const set=open=>{side.classList.toggle('menu-open',open);btn.setAttribute('aria-expanded',String(open));btn.setAttribute('aria-label',open?'收起菜单':'打开菜单')};
+  btn.onclick=()=>set(!side.classList.contains('menu-open'));
+  side.addEventListener('click',e=>{if(e.target.closest('.nav a[href],.nav button[data-nav]'))set(false)});
+  side.addEventListener('keydown',e=>{if(e.key==='Escape'&&side.classList.contains('menu-open')){set(false);btn.focus()}});
 }
 
 const LOGO='<svg class="brand-icon" viewBox="0 0 160 160" aria-hidden="true"><rect class="ink" x="1" y="1" width="158" height="158" fill="none" stroke-width="4"/><path class="acc" d="M14 1H1V14M146 1H159V14M1 146V159H14M159 146V159H146" fill="none" stroke-width="7"/><path class="ink" d="M44 128V36H120M44 80H96" fill="none" stroke-width="16" stroke-linecap="square"/><path class="ink" d="M96 80 124 108" fill="none" stroke-width="5" stroke-dasharray="6 6"/><rect class="accf" x="115" y="99" width="22" height="22"/></svg>';
