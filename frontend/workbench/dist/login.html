@@ -234,7 +234,6 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
   .subtitle b{font-size:15px}
   .theme{right:16px;top:12px}
   html[data-theme=day] body{cursor:auto}
-  #deny .word{white-space:normal;width:90vw}
 }
 @media (max-width:359px){.clock{display:none}.title h1{font-size:25px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition:none!important}}
@@ -255,6 +254,8 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 @keyframes deny-word{0%{opacity:0}6%{opacity:1}9%{opacity:.2}12%,82%{opacity:1}100%{opacity:0}}
 @keyframes deny-glitch{0%,14%,100%{transform:none;clip-path:none}4%{transform:translateX(-6px);clip-path:inset(0 0 55% 0)}8%{transform:translateX(5px);clip-path:inset(45% 0 0 0)}11%{transform:translateX(-2px)}}
 html[data-theme=day] #deny .word span{color:var(--ink)}
+/* 手机：原规则在上面的 720px 段里被后面的 nowrap 覆盖，字跟着地球偏右被裁。这里放在后面，居中、缩字号，并盖在卡片上面 */
+@media (max-width:720px){#deny{z-index:6}#deny .word{left:50%;width:calc(100vw - 32px);white-space:normal}#deny .word b{font-size:clamp(22px,7.2vw,30px);letter-spacing:.08em}#deny .word span{letter-spacing:.12em}}
 
 /* ---------- 登录成功：地球散开后，屏幕中间「欢迎回来，管理员 / 操作员」 ---------- */
 #welcome{position:fixed;inset:0;z-index:60;display:grid;place-items:center;pointer-events:none;opacity:0}

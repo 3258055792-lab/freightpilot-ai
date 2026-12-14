@@ -244,7 +244,10 @@ export function inChina(lon, lat) {
 // 货箱编号一定画：先试右侧、左侧，再往下错开（用引线连回货箱），都挡住时退回右侧。
 // 港名只在不挡货箱点、货箱编号和别的港名时画：依次试右上、左上、右下、左下，都不行就不画，点开货箱详情里仍能看到。
 // 同一个港口出现在几条航线上时只画一次。返回的 y 是文字基线，x 是文字左端。
-export function placeLabels(boxes, ports) {
+// width：画布宽度。给了就不把文字摆到画布左右边外（手机上画布窄，编号会被截断）；货箱编号实在摆不下时贴着边缘画。
+export function placeLabels(boxes, ports, width = Infinity) {
+  const fits = (x, w) => x >= 2 && x + w <= width - 2;
+  const clampX = (x, w) => Math.max(2, Math.min(x, width - 2 - w));
   const taken = [];
   const hit = r => taken.some(t => r[0] < t[0] + t[2] && t[0] < r[0] + r[2] && r[1] < t[1] + t[3] && t[1] < r[1] + r[3]);
   for (const b of boxes) taken.push([b.x - 9, b.y - 9, 18, 18]);
@@ -252,7 +255,9 @@ export function placeLabels(boxes, ports) {
   const box = boxes.map(b => {
     const tries = [[b.x + 10, b.y + 4], [b.x - 10 - b.w, b.y + 4]];
     for (let k = 1; k <= 4; k++) tries.push([b.x + 10, b.y + 4 + 15 * k], [b.x - 10 - b.w, b.y + 4 + 15 * k]);
-    const at = tries.find(([x, y]) => !hit([x - 2, y - 11, b.w + 4, 15])) || tries[0];
+    const at = tries.find(([x, y]) => fits(x, b.w) && !hit([x - 2, y - 11, b.w + 4, 15]))
+      || tries.map(([x, y]) => [clampX(x, b.w), y]).find(([x, y]) => !hit([x - 2, y - 11, b.w + 4, 15]))
+      || [clampX(tries[0][0], b.w), tries[0][1]];
     taken.push([at[0] - 2, at[1] - 11, b.w + 4, 15]);
     return {x: at[0], y: at[1], leader: at[1] !== b.y + 4};
   });
@@ -263,7 +268,7 @@ export function placeLabels(boxes, ports) {
     const p = ports[i];
     if (seen.has(p.key)) continue;
     const at = [[p.x + 7, p.y - 6], [p.x - 7 - p.w, p.y - 6], [p.x + 7, p.y + 14], [p.x - 7 - p.w, p.y + 14]]
-      .find(([x, y]) => !hit([x - 2, y - 10, p.w + 4, 13]));
+      .find(([x, y]) => fits(x, p.w) && !hit([x - 2, y - 10, p.w + 4, 13]));
     if (!at) continue;
     seen.add(p.key);
     taken.push([at[0] - 2, at[1] - 10, p.w + 4, 13]);

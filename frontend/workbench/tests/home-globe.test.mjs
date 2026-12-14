@@ -208,3 +208,15 @@ test('box numbers stay apart when boxes crowd together', () => {
   assert.ok(box.every((at, i) => Math.abs(at.y - boxes[i].y) <= 70), 'labels stay near their boxes');
 });
 
+
+test('box numbers and port names stay inside a narrow phone canvas', () => {
+  // 375 宽手机上，同航线两票货箱靠近画布左右两边时，编号不能被截断（PR #69 复验）
+  const width = 340;
+  const boxes = [{x: 330, y: 200, w: 124}, {x: 12, y: 210, w: 124}, {x: 320, y: 205, w: 124}];
+  const ports = [{x: 335, y: 260, w: 33, key: '新加坡', important: true}];
+  const {box, port} = placeLabels(boxes, ports, width);
+  box.forEach((at, i) => assert.ok(at.x >= 0 && at.x + boxes[i].w <= width, `box ${i} label leaves the canvas`));
+  const rects = box.map((at, i) => boxRect(at, boxes[i].w));
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) assert.ok(!overlap(rects[i], rects[j]), `box ${i} and ${j} labels overlap`);
+  if (port[0]) assert.ok(port[0].x >= 0 && port[0].x + ports[0].w <= width, 'port name leaves the canvas');
+});

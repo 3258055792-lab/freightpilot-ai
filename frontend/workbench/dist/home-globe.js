@@ -265,7 +265,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     boxMarks.sort((a, b) => b.picked - a.picked);
     setFont(12, true); for (const b of boxMarks) b.w = ctx.measureText(b.text).width;
     setFont(11, false); for (const p of portMarks) p.w = ctx.measureText(p.text).width;
-    const spots = placeLabels(boxMarks, portMarks);
+    const spots = placeLabels(boxMarks, portMarks, W);
     portMarks.forEach((p, i) => { const at = spots.port[i]; if (at) label(p.text, at.x, at.y, hexA(c.night ? '#f1ebe0' : c.ink, .8 * Math.min(1, p.z * 3)), 11); });
     boxMarks.forEach((b, i) => {
       const at = spots.box[i];
