@@ -133,6 +133,382 @@ test('explicit route conflicts stop before approval even when the wrong card and
   }
 });
 
+test('a workbench reply can correct the route or category before operator review', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const original = '美国空运，带电，0.3CBM，3箱';
+  const approval = approve('allowed-once');
+  const submit = async prompt => {
+    const stub = model(call('rate_quote', quoteArgs, 'a'));
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(stub.requests[0].messages[1].content, prompt);
+    return result;
+  };
+  for (const [update, field] of [
+    ['改为海运', '运输方式'], ['运输方式改走海运', '运输方式'],
+    ['目的国改为德国', '目的国'], ['货类改为普货', '货类'],
+    ['请改成德国', '目的国'], ['改到德国', '目的国'], ['目的国换成德国', '目的国'],
+    ['改走海运到美国', '运输方式'], ['改为海运到巴西', '目的国'],
+    ['改为巴西海运', '目的国'], ['改为美国海运', '运输方式'],
+    ['请改走海运', '运输方式'], ['这次改走海运', '运输方式'], ['改用海运', '运输方式'],
+    ['改走海运到巴西圣保罗', '运输方式'],
+  ]) {
+    const result = await submit(original + '\n客户补充回复：' + update + '，总毛重50kg。');
+    assert.equal(result.status, 'not_calculated', update);
+    assert.match(result.reason, new RegExp(field + '与客户原文不一致'));
+    assert.equal(result.quote, undefined);
+  }
+  assert.equal(approval.calls.length, 0);
+  const corrected = await submit(original + '\n客户补充回复：改为海运到巴西。\n客户补充回复：改回空运到美国，总毛重50kg。');
+  assert.equal(corrected.status, 'quoted', corrected.reason);
+  assert.equal(approval.calls.length, 1);
+  assert.doesNotMatch(approval.calls[0].reason, /未能从原文唯一核实/);
+  const restored = await submit(inquiry + '\n客户补充回复：改为海运。\n客户补充回复：还是改为空运。');
+  assert.equal(restored.status, 'quoted', restored.reason);
+  assert.equal(approval.calls.length, 2);
+  assert.doesNotMatch(approval.calls[1].reason, /未能从原文唯一核实/);
+  const returned = await submit(inquiry + '\n客户补充回复：改到德国。\n客户补充回复：还是改回美国。');
+  assert.equal(returned.status, 'quoted', returned.reason);
+  assert.doesNotMatch(approval.calls[2].reason, /未能从原文唯一核实/);
+});
+
+test('an unresolved country correction asks for the country instead of using the previous destination', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const stub = model(call('rate_quote', quoteArgs, 'a'));
+  const approval = approve('allowed-once');
+  const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：目的国改为待定。',
+    approval, baseUrl, fetchImpl: stub.fetchImpl});
+  assert.equal(result.status, 'not_calculated');
+  assert.match(result.reason, /核对.*最新目的国/);
+  assert.equal(result.question, '您好，想跟您确认一下，这票货要发往哪个国家？谢谢！');
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+});
+
+test('an amended weight cannot leave an older kg total in use when the new value needs verification', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const stub = model(call('rate_quote', quoteArgs, 'a'));
+  const approval = approve('allowed-once');
+  for (const update of ['重量改为0.08吨', '总毛重改成0.08 t', '改为0.08吨', '总毛重改成80',
+    '总毛重改为８０公斤', '总毛重改为80㎏', '总毛重改为约80公斤', '以最新总毛重为准，约80公斤', '毛重改为80公斤']) {
+    const prompt = inquiry.replace('50kg', '整票总毛重50kg') + '\n客户补充回复：' + update + '。';
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', update);
+    assert.match(result.reason, /核对.*保留确认/, update);
+    assert.equal(result.question, '您好，想跟您确认一下，含包装在内，整票总毛重是多少公斤？谢谢！');
+    assert.equal(result.quote, undefined);
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+});
+
+test('reweighing in non-kg units asks for confirmed kilograms before approval or a quote request', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const reply of [
+    '复磅后总毛重是0.08吨', '过磅后毛重0.08吨', '仓库称重总毛重 0.08 吨',
+    '複磅後總毛重是0.08噸', '過磅後毛重0.08噸', '倉庫稱重總毛重 0.08 噸',
+    '货重0.08吨', '仓库实重160斤', '过秤后0.08吨', '過秤後0.08噸',
+    '重量改为0.08吨', '复磅后是0.08 t左右', '倉庫過磅後為160斤', '重新称重约176磅',
+    '实际测得 176 lb 是整票毛重', '仓库称重结果为176 LBS（含包装）', '仓库复称后为80000克',
+  ]) {
+    const approval = approve('allowed-once');
+    const stale = model(call('rate_quote', quoteArgs, 'stale'));
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + reply + '。',
+      approval, baseUrl, fetchImpl: stale.fetchImpl});
+    assert.equal(result.status, 'not_calculated', reply);
+    assert.match(result.question, /整票总毛重是多少公斤/, reply);
+    assert.equal(stale.requests.length, 0, reply);
+    assert.equal(approval.calls.length, 0, reply);
+    assert.ok(!result.events.some(e => e.type === 'tool_call' && e.name === 'rate_quote'), reply);
+    assert.equal(result.quote, undefined, reply);
+  }
+});
+
+test('explicit confirmed 50 kg and 80 kg totals still reach approval and price the matching shipment', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  for (const [kg, unit, total] of [['50', 'kg', '1850.00'], ['80', 'kg', '2960.00'], ['80', '公斤', '2960.00']]) {
+    const prompt = inquiry.replace('50kg', '复磅后确认整票总毛重为' + kg + ' ' + unit);
+    const approval = approve('allowed-once');
+    const stub = model(call('rate_quote', {...quoteArgs, weight_kg: kg}, 'confirmed'));
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'quoted', result.reason);
+    assert.equal(approval.calls.length, 1);
+    assert.equal(result.quote.shipment.weight_kg, kg);
+    assert.equal(result.quote.result.totals.CNY, total);
+  }
+});
+
+function quantityConversation(t) {
+  const {rateDb, ready} = store(t);
+  const reply = (prompt, text) => prompt + '\n客户补充回复：' + text;
+  const reweighed = reply(inquiry, '复磅后总毛重是0.08吨。');
+  async function submit(prompt, args) {
+    await ready;
+    const stub = model(call('rate_quote', args, 'quote'));
+    const approval = approve('allowed-once');
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl, fetchImpl: stub.fetchImpl});
+    return {result, approval, requests: stub.requests};
+  }
+  async function pending(prompt, question = /整票总毛重是多少公斤/) {
+    const {result, approval, requests} = await submit(prompt, {...quoteArgs, weight_kg: '80'});
+    assert.equal(result.status, 'not_calculated', prompt);
+    assert.match(result.question, question, prompt);
+    assert.equal(requests.length, 0, prompt);
+    assert.equal(approval.calls.length, 0, prompt);
+    assert.equal(result.events.length, 0, prompt);
+    assert.equal(result.quote, undefined);
+    return result.question;
+  }
+  async function priced(prompt, kg, total) {
+    const {result, approval, requests} = await submit(prompt, {...quoteArgs, weight_kg: kg});
+    assert.equal(result.status, 'quoted', prompt + ' ' + result.reason);
+    assert.equal(requests[0].messages[1].content, prompt);
+    assert.equal(approval.calls.length, 1);
+    assert.ok(approval.calls[0].reason.includes('总重量：' + kg + ' kg'));
+    assert.equal(result.quote.shipment.weight_kg, kg);
+    assert.equal(result.quote.result.totals.CNY, total);
+  }
+  return {reply, reweighed, submit, pending, priced};
+}
+
+test('a later confirmed shipment total resolves only the pending field across customer replies', async t => {
+  const {reply, reweighed, submit, pending, priced} = quantityConversation(t);
+  const confirmed = reply(reweighed, '整票总毛重：80公斤。');
+  await pending(reweighed, /公斤/);
+  await priced(confirmed, '80', '2960.00');
+  await priced(reply(reply(confirmed, '过秤后0.08吨'), '最新确认的整票总毛重80 kg'), '80', '2960.00');
+  const stale = await submit(confirmed, quoteArgs);
+  assert.equal(stale.result.status, 'not_calculated');
+  assert.equal(stale.approval.calls.length, 0);
+  for (const text of ['每箱80 kg', '每箱总毛重80公斤', '整票总毛重约80kg', '预计整票总毛重80公斤',
+    '整票总毛重80公斤左右', '整票总毛重80kg，约90kg', '整票总毛重80kg，总毛重90kg', '整票总毛重80公斤，过秤后0.09吨']) {
+    await pending(reply(reweighed, text), /公斤/);
+  }
+  for (const text of ['货重改为0.09吨', '0.09吨', '整票总毛重90kg', '实重约90kg']) {
+    await pending(reply(confirmed, text), /公斤/);
+  }
+
+  const changes = reply(inquiry, '总体积改为800升，箱数改为约6箱');
+  await pending(changes, /立方米.*多少件/);
+  const volume = reply(changes, '整票总体积：0.8立方米');
+  await pending(volume, /多少件/);
+  await pending(reply(volume, '总箱数：6箱左右'), /多少件/);
+  await pending(reply(changes, '整票总体积约0.8方，总箱数6箱'), /立方米/);
+  await pending(reply(volume, '总箱数6箱，总件数7件'), /多少件/);
+  const revised = await submit(reply(volume, '整票总箱数：6箱'), {...quoteArgs, pieces: 6, volume_m3: '0.8'});
+  assert.equal(revised.result.status, 'quoted', revised.result.reason);
+  assert.equal(revised.result.quote.shipment.volume_m3, '0.8');
+  assert.equal(revised.result.quote.shipment.pieces, 6);
+});
+
+test('a bare kg answer resolves a gross-weight question only as a single exact reply', async t => {
+  const {reply, reweighed, pending, priced} = quantityConversation(t);
+  await pending(reweighed);
+  for (const text of ['80公斤', '80kg', '80 kg。']) {
+    await priced(reply(reweighed, text), '80', '2960.00');
+  }
+  for (const text of ['80', '每箱80公斤', '约80公斤', '80kg左右', '80kg，90kg', '80公斤，0.08吨', '80kg，3箱']) {
+    await pending(reply(reweighed, text));
+  }
+  const volume = reply(inquiry, '总体积改为800升');
+  assert.doesNotMatch(await pending(volume, /立方米/), /公斤/);
+  await pending(reply(volume, '80公斤'), /立方米/);
+  const packageInfo = reply('美国空运，带电，整票总毛重50kg，整票总体积0.3方，共3箱', '每箱毛重10kg，总体积改为800升');
+  assert.doesNotMatch(await pending(packageInfo, /立方米/), /公斤/);
+  await pending(reply(reply(packageInfo, '80公斤'), '整票总体积0.3方'));
+  const afterWeight = reply(reply(reweighed, '整票总毛重80公斤'), '总体积改为800升');
+  assert.doesNotMatch(await pending(afterWeight, /立方米/), /公斤/);
+  await pending(reply(reply(afterWeight, '90kg'), '整票总体积0.3方'));
+});
+
+test('a second weight revision needs a new confirmation and never approves the stale weight', async t => {
+  const {reply, reweighed, submit, pending, priced} = quantityConversation(t);
+  const confirmed = reply(reweighed, '整票总毛重：80公斤');
+  await priced(confirmed, '80', '2960.00');
+  const changed = reply(confirmed, '整票总毛重改为90kg');
+  await pending(changed);
+  const latest = reply(changed, '整票总毛重：90公斤');
+  await priced(latest, '90', '3330.00');
+  const stale = await submit(latest, {...quoteArgs, weight_kg: '80'});
+  assert.equal(stale.result.status, 'not_calculated');
+  assert.match(stale.result.reason, /总毛重与客户原文不一致/);
+  assert.equal(stale.approval.calls.length, 0);
+  assert.equal(stale.result.quote, undefined);
+  await pending(reply(changed, '整票总毛重90公斤，整票总毛重80公斤'));
+  await pending(reply(changed, '整票总毛重：80公斤'));
+  await pending(reply(latest, '过秤后0.1吨'));
+  const changedAgain = reply(changed, '整票总毛重改为95kg');
+  await pending(changedAgain);
+  await priced(reply(changedAgain, '95公斤'), '95', '3515.00');
+});
+
+test('25 customer corrections cannot send a stale amount, route or category to approval', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const stub = model(call('rate_quote', quoteArgs, 'a'));
+  const approval = approve('allowed-once');
+  const groups = [
+    [/公斤/, ['修正为80公斤', '改成80斤', '总毛重改为0.08吨', '重量变成80公斤', '亲，重量改为0.08吨',
+      '最终重量是0.08 吨', '请注意重量改成80kg', '刚刚称过，实际0.08吨', '请按最新的重量0.08t',
+      '更正一下，是80kg', '重量不是50kg，是80公斤']],
+    [/立方米/, ['总体积改为约0.8方', '总体积改为0.8', '体积换成0.8立方米', '0.3方错了，应为0.9方', '总体积改为0.8CBM']],
+    [/多少件/, ['件数改为10件', '箱数改为10', '总箱数改为8箱', '箱数改为约4箱']],
+    [/国家/, ['收货地址变成德国柏林']],
+  ];
+  for (const [question, replies] of groups) {
+    for (const reply of replies) {
+      const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + reply + '。',
+        approval, baseUrl, fetchImpl: stub.fetchImpl});
+      assert.equal(result.status, 'not_calculated', reply);
+      assert.match(result.question, question, reply);
+    }
+  }
+  assert.equal(stub.requests.length, 0);
+  for (const reply of ['换个货物，货类改为普货', '客户改成发法国', '目的地改成新加坡', '改到德国']) {
+    const stale = model(call('rate_quote', quoteArgs, 'stale'));
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + reply + '。',
+      approval, baseUrl, fetchImpl: stale.fetchImpl});
+    assert.equal(result.status, 'not_calculated', reply);
+    assert.match(result.reason, /与客户原文不一致/);
+  }
+  assert.equal(approval.calls.length, 0);
+});
+
+test('updates in tonnes and traditional characters cannot leave the prior price in force', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = approve('allowed-once'), stub = model();
+  for (const weight of ['50kg', '总毛重50']) {
+    const original = inquiry.replace('50kg', weight);
+    for (const reply of ['毛重更新到0.08吨', '毛重调整至0.08吨', '總毛重調整到0.08噸', '毛重修正：0.08吨',
+      '总毛重变更到0.08吨', '更正一下重量，0.08吨', '现在是0.08吨', '实际称重是80斤']) {
+      const result = await runRateInquiry({date: day, rateDb, prompt: original + '\n客户补充回复：' + reply,
+        approval, baseUrl, fetchImpl: stub.fetchImpl});
+      assert.equal(result.status, 'not_calculated', reply);
+      assert.match(result.question, /公斤/);
+    }
+  }
+  for (const [reply, question] of [['件數改爲10件', /多少件/], ['總體積更新至0.8方', /立方米/],
+    ['改为800升', /立方米/], ['总体积改为0.8，箱数改成5', /立方米.*多少件/]]) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + reply,
+      approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', reply);
+    assert.match(result.question, question);
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+});
+
+test('postal changes invalidate the earlier zone without re-asking a clearly supplied code', async t => {
+  const {rateDb, ready} = store(t, ['TRUCK']);
+  await ready;
+  const prompt = '美国卡派，普货，总毛重10kg，3箱，收件邮编10001\n客户补充回复：';
+  const approval = approve('allowed-once');
+  const stub = model();
+  for (const reply of ['收件邮编改为90001', '请将邮编更正为90001', '收件郵編更新至90001', '收件人邮编改为待定']) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: prompt + reply,
+      approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', reply);
+    assert.match(result.reason, /只保留最新的收件邮编/);
+    assert.equal(Boolean(result.question), reply.includes('待定'));
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+});
+
+test('a confirmed gross weight or a correction to a different field remains usable', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const original = '美国空运，带电，整票总体积0.3CBM，整票总毛重50kg，共3箱';
+  for (const [before, reply] of [
+    [inquiry.replace('50kg，', ''), '总毛重50kg'],
+    [original, '补价改为80元，改为送货上门'],
+    [original, '每箱毛重改为约16公斤，净重改成0.045吨'],
+    [original, '不要把重量改为0.08吨，目的国不要换成德国'],
+  ]) {
+    const approval = approve('allowed-once');
+    const result = await runRateInquiry({date: day, rateDb, prompt: before + '\n客户补充回复：' + reply + '。',
+      approval, baseUrl, fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+    assert.equal(result.status, 'quoted', reply + ' ' + result.reason);
+    assert.equal(approval.calls.length, 1);
+    assert.equal(result.quote.shipment.weight_kg, '50');
+  }
+});
+
+test('a cancelled service needs a replacement before the model can propose a card', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = approve('allowed-once');
+  const stub = model(call('rate_quote', quoteArgs, 'a'));
+  for (const update of ['取消空运', '不要空运了', '不走空运了', '空运取消', '取消空运吧']) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + update + '。',
+      approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', update);
+    assert.match(result.reason, /取消/);
+    assert.equal(result.question, '您好，想跟您确认一下，您希望走哪种运输方式？谢谢！');
+    assert.equal(result.quote, undefined);
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+  const changed = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：取消空运，改为海运。',
+    approval, baseUrl, fetchImpl: stub.fetchImpl});
+  assert.equal(changed.status, 'not_calculated');
+  assert.match(changed.reason, /取消/);
+  assert.equal(changed.question, undefined);
+  assert.equal(approval.calls.length, 0);
+  for (const update of ['不要取消空运', '请不要取消空运', '上次取消空运', '如果取消空运', '取消空运险',
+    '请不要改走海运', '如果这次改走海运', '取消空运，改回空运']) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + update + '。',
+      approval, baseUrl, fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+    assert.equal(result.status, 'quoted', update);
+  }
+});
+
+test('a customer cancelling the whole inquiry stops before model and review without a follow-up', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const approval = approve('allowed-once');
+  const stub = model(call('rate_quote', quoteArgs, 'a'));
+  for (const update of ['取消本次询价', '这票取消，不用报价了', '不用报价了', '这票取消']) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + update + '。',
+      approval, baseUrl, fetchImpl: stub.fetchImpl});
+    assert.equal(result.status, 'not_calculated', update);
+    assert.match(result.reason, /停止本次询价/);
+    assert.equal(result.question, undefined);
+    assert.equal(result.quote, undefined);
+    assert.deepEqual(result.events, []);
+  }
+  assert.equal(stub.requests.length, 0);
+  assert.equal(approval.calls.length, 0);
+  for (const update of ['请不要取消本次询价', '如果取消本次询价', '如果取消', '上次不用报价了']) {
+    const result = await runRateInquiry({date: day, rateDb, prompt: inquiry + '\n客户补充回复：' + update + '。',
+      approval, baseUrl, fetchImpl: model(call('rate_quote', quoteArgs, 'a')).fetchImpl});
+    assert.equal(result.status, 'quoted', update);
+  }
+});
+
+test('changing a previously declared battery shipment to general cargo flags it at review', async t => {
+  const {rateDb, ready} = store(t);
+  await ready;
+  const args = {...quoteArgs, category: '普货', card: 'AIR-美国-普货'};
+  for (const [prompt, warning] of [
+    [inquiry + '\n客户补充回复：货类改为普货。', true],
+    [inquiry.replace('带电', '普货') + '\n客户补充回复：不带电。', false],
+  ]) {
+    const approval = approve('denied');
+    const result = await runRateInquiry({date: day, rateDb, prompt, approval, baseUrl,
+      fetchImpl: model(call('rate_quote', args, 'a')).fetchImpl});
+    assert.equal(approval.calls.length, 1, prompt);
+    assert.equal(/带电.*普货.*核实/.test(approval.calls[0].reason), warning);
+    assert.equal(result.status, 'not_calculated');
+    assert.equal(result.quote, undefined);
+  }
+});
+
 test('origin, transit, old and negated statements do not overrule a current request; uncertainty goes to the operator', async t => {
   const {rateDb, ready} = store(t);
   await ready;
@@ -287,6 +663,20 @@ test('only routes requiring a delivery zone ask the customer for a postcode',asy
     fetchImpl:model({role:'assistant',content:'请补充邮编和重量'}).fetchImpl});
   assert.match(result.question,/邮编/);
   assert.doesNotMatch(result.question,/毛重/);
+});
+
+test('postcode follow-ups depend on the current route after the workbench appends a reply', async t => {
+  const {rateDb, ready} = store(t, ['AIR-美国-普货', 'TRUCK']);
+  await ready;
+  const follow = (mode, update) => runRateInquiry({date: day, rateDb, baseUrl,
+    prompt: '美国' + mode + '，普货，3箱\n客户补充回复：' + update + '，总毛重10kg。',
+    fetchImpl: model({role: 'assistant', content: '请补充邮编、货类、运输方式和毛重。'}).fetchImpl});
+  assert.equal((await follow('空运', '改为卡派')).question, '您好，想跟您确认一下，收件地的邮编是多少？谢谢！');
+  assert.equal((await follow('卡派', '改为空运')).question, undefined);
+  assert.equal((await follow('空运', '卡派')).question, undefined); // Contradiction without an explicit correction.
+  const unsupported = await follow('空运', '改为海运');
+  assert.equal(unsupported.question, undefined);
+  assert.match(unsupported.reason, /未匹配到已确认的运价卡/);
 });
 
 test('invalid shipment counts get a targeted question without asking the model to coerce them', async t => {

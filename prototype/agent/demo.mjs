@@ -9,7 +9,7 @@ import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {storePython} from './rate-store-client.mjs';
-import {addOperator, readOperators} from './operators.mjs';
+import {addOperator, readOperators, roleOf, verifyOperator} from './operators.mjs';
 import {demoDirectory, demoEnvironment, prepareDemoStore} from './demo-env.mjs';
 import {shipmentDemoSource} from './shipment-demo-source.mjs';
 import {readWatchStore} from './shipment-watch.mjs';
@@ -33,8 +33,12 @@ if (!Object.keys(readOperators(operatorsFile)).length || process.env.FREIGHT_DEM
   addOperator(operatorsFile, demoUser, key);
   writeFileSync(keyFile, demoUser + '\n' + key + '\n', {mode: 0o600});
 }
+// 已有目录可能修改过账号或口令。只提示仍能使用的默认管理员，不改动已有角色。
+const [savedUser, savedKey] = existsSync(keyFile) ? readFileSync(keyFile, 'utf8').split(/\r?\n/) : [];
+const demoAdmin = savedUser === demoUser && verifyOperator(operatorsFile, demoUser, savedKey)
+  && roleOf(readOperators(operatorsFile)[demoUser]) === 'admin' ? demoUser : undefined;
 const {startWorkbench} = await import('./workbench.mjs');
-// 箱货跟踪用合成的「会动」的提单（DEMO-WATCH-001…003），监控每 10 秒查一次。
+// 箱货跟踪含原始合成样例及 DEMO-WATCH-001…005，监控每 10 秒查一次。
 const watchFile = join(directory, 'shipment-watch.json');
 const startTimes = {};
 for (const watch of readWatchStore(watchFile).watches) {
@@ -43,12 +47,10 @@ for (const watch of readWatchStore(watchFile).watches) {
 }
 // 重置时旧案例和监控记录已随原运价一起备份。
 const archiveDir = join(directory, 'cases');
-const server = startWorkbench({oceanDemo, rateDb, operatorsFile, trackingSource: shipmentDemoSource({startTimes}), watchFile, archiveDir,
+const server = startWorkbench({oceanDemo, rateDb, operatorsFile, demoLogin: {admin: demoAdmin}, trackingSource: shipmentDemoSource({startTimes}), watchFile, archiveDir,
   watchSeconds: Number(process.env.FREIGHT_DEMO_WATCH_SECONDS) || 10});
 server.once('listening', () => {
   console.log('演示工作台（合成运价） http://127.0.0.1:' + server.address().port);
-  if (existsSync(keyFile)) {
-    const [user, key] = readFileSync(keyFile, 'utf8').split('\n');
-    console.log('演示账号：' + user + '　口令：' + key);
-  }
+  if (demoAdmin) console.log('演示账号：' + demoAdmin + '（管理员）　口令：' + savedKey);
+  else console.log('请使用此演示目录已有的合成账号及对应角色登录。');
 });

@@ -588,7 +588,19 @@ const ROLE_TEXT={
   register:{admin:'直接注册 · 之后给同事发邀请码',operator:'凭同公司管理员的邀请码注册'}};
 let form=location.pathname==='/register'?'register':'login';
 let role='operator';
-try{const r=localStorage.getItem('freightpilot.role');if(NAMES[r])role=r;if(form==='login')user.value=localStorage.getItem('freightpilot.reviewer')||''}catch{}
+// 仅由演示服务声明。登录页不能根据端口、URL 参数或浏览器上次的账号判断环境。
+const demo=Boolean(document.querySelector('meta[name="local-mode"][content="demo"]'));
+const demoAdmin=demo&&document.querySelector('meta[name="demo-admin"]')?.content;
+if(demo){
+  if(demoAdmin&&form==='login'){role='admin';user.value=demoAdmin}
+}else{
+  try{const r=localStorage.getItem('freightpilot.role');if(NAMES[r])role=r;if(form==='login')user.value=localStorage.getItem('freightpilot.reviewer')||''}catch{}
+}
+function keyTitle(){
+  const preset=demoAdmin&&role==='admin'&&user.value.trim()===demoAdmin;
+  $('key-title').textContent=form==='register'?'设置口令 · NEW KEY':preset?'口令请查看启动终端':'口令 · ACCESS KEY';
+}
+if(demoAdmin)user.addEventListener('input',keyTitle);
 let tries=0,busy=false;
 function setSub(cn,en){$('sub-cn').textContent=cn;$('sub-en').textContent=en}
 function sub(){
@@ -602,22 +614,26 @@ function paint(){
     t.querySelector('b').textContent=(reg?'注册':'')+NAMES[t.dataset.role];
     t.querySelector('span').textContent=t.dataset.role==='admin'?'Admin':'Operator'});
   $('role-dd').textContent=ROLE_TEXT[form][role];
-  $('mode-tag').textContent=reg?'注册账号':'登录';
+  $('mode-tag').textContent=(demo?'合成演示 · ':'')+(reg?'注册账号':'登录');
   $('kicker').textContent=reg?'■ New account':'■ Section profile';
   $('bg2').textContent=reg?'JOIN':'LOGIN';
-  $('key-title').textContent=reg?'设置口令 · NEW KEY':'口令 · ACCESS KEY';
+  keyTitle();
   key.placeholder=reg?'至少 6 个字符':'ENTER ACCESS KEY';
   key.autocomplete=reg?'new-password':'current-password';
   key2.hidden=!reg;
   go.innerHTML=(reg?'注册':'登录')+' <i>→</i>';
   $('sw-text').textContent=reg?'已经有账号？':'还没有账号？';
   $('sw-link').textContent=reg?'返回登录':'注册账号';$('sw-link').href=reg?'/login':'/register';
-  document.title=(reg?'注册账号':'登录')+' · FreightPilot';
+  document.title=$('mode-tag').textContent+' · FreightPilot';
   calm();sub();
 }
 function calm(){card.classList.remove('denied');$('state').textContent=form==='register'?'NEW ACCOUNT':'SESSION LOCKED';hint.textContent=''}
 tabs.forEach(t=>t.onclick=()=>{
   if(role===t.dataset.role)return;
+  if(demoAdmin&&form==='login'){
+    if(t.dataset.role==='operator'&&user.value===demoAdmin){user.value='';key.value=''}
+    if(t.dataset.role==='admin'&&!user.value){user.value=demoAdmin;key.value=''}
+  }
   role=t.dataset.role;try{localStorage.setItem('freightpilot.role',role)}catch{}
   paint();shock(CX,CY,5);
   (form==='register'&&role==='operator'?code:user.value?key:user).focus();
@@ -627,6 +643,7 @@ $('sw-link').onclick=e=>{
   form=form==='login'?'register':'login';
   history.replaceState(null,'',form==='login'?'/login':'/register');
   if(form==='register'){user.value='';}
+  else if(demoAdmin){role='admin';user.value=demoAdmin}
   key.value='';key2.value='';
   card.classList.remove('rise','shake','d3');void card.offsetWidth;card.classList.add('rise');   // 不再带开场的延迟
   paint();shock(CX,CY,6);

@@ -1,5 +1,10 @@
 const panel=document.createElement('dialog');
-panel.innerHTML=`<h2>模型询价</h2><label>客户询价原文<textarea rows="4" maxlength="8000" style="width:100%"></textarea></label><pre style="white-space:pre-wrap" aria-live="polite"></pre>
+panel.innerHTML=`<h2>模型询价</h2><label>客户询价原文<textarea rows="3" placeholder="粘贴客户原文。信息不全时可生成补问，试算前由你确认。" maxlength="8000" style="width:100%"></textarea></label>
+  <section data-activity hidden aria-label="本次执行记录">
+    <div class="inquiry-progress"><strong data-stage></strong><span data-gate></span></div>
+    <div class="inquiry-tools"><span data-model-count></span><span data-find-count></span><span data-quote-count></span></div>
+  </section>
+  <pre style="white-space:pre-wrap" aria-live="polite"></pre>
   <section data-external hidden>
     <strong>本次使用外部模型</strong>
     <p data-target dir="ltr"></p>
@@ -7,20 +12,25 @@ panel.innerHTML=`<h2>模型询价</h2><label>客户询价原文<textarea rows="4
     <button data-consent>同意本次外发</button> <button data-cancel>取消，不发送</button>
   </section>
   <section data-followup hidden>
-    <strong>给客户的补充询问</strong>
+    <strong data-heading>给客户的补充询问</strong>
     <p data-question></p>
     <button data-copy>复制询问</button> <span role="status" data-feedback></span>
-    <label>客户补充回复<textarea rows="3" maxlength="8000" data-reply placeholder="只粘贴客户的新回复，不用重复原文"></textarea></label>
+    <label>客户补充回复<textarea rows="2" maxlength="8000" data-reply placeholder="只粘贴客户的新回复，不用重复原文"></textarea></label>
     <button data-append>追加到原文</button> <small>追加后请核对原文，再点「开始询价」。</small>
   </section>
-  <label data-choice-label hidden>按这张运价卡计算<select data-choice style="width:100%"></select></label><button data-send>开始询价</button> <button data-yes hidden class="primary">确认本次试算</button> <button data-no hidden class="danger">拒绝</button> <button data-refresh hidden>重新读取状态</button> <button data-sheet hidden class="primary">生成客户报价单</button> <button data-close>关闭</button>`;
+  <label data-choice-label hidden>按这张运价卡计算<select data-choice style="width:100%"></select></label>
+  <div class="inquiry-actions">
+    <button data-send>开始询价</button> <button data-yes hidden class="primary">确认本次试算</button> <button data-no hidden class="danger">拒绝</button>
+    <button data-refresh hidden>重新读取状态</button> <button data-sheet hidden class="primary">生成客户报价单</button>
+    <button data-revise hidden>客户改需求</button> <button data-close>关闭</button>
+  </div>`;
 panel.className='inquiry-dialog';
 document.body.append(panel);
 const field=panel.querySelector('textarea'),output=panel.querySelector('pre');
 const button=name=>panel.querySelector('[data-'+name+']');
 const activeInquiryKey='freightpilot.activeLocalInquiry';
-let jobId, timer, needsOriginal=false;
-let currentTrial=null;
+let jobId, timer, needsOriginal=false, reselect=false;
+let currentTrial=null, completedId=null, trialTimer;
 let consentId;
 function resetConsent(){
   consentId=null;
@@ -29,12 +39,39 @@ function resetConsent(){
   button('send').hidden=false;
 }
 const reply=button('reply'),question=button('question'),feedback=button('feedback');
-function followup(text){
-  button('followup').hidden=!text;
+function followup(text,revision=false){
+  button('followup').hidden=!text&&!revision;
+  button('heading').textContent=revision?'追加客户的新要求':'给客户的补充询问';
+  button('copy').hidden=!text;
   question.textContent=text||'';
   feedback.textContent='';
   button('append').disabled=!(reply.value||'').trim();
 }
+function showActivity(job){
+  const a=job?.activity;
+  const section=button('activity');
+  section.hidden=!a;
+  if(!a)return;
+  section.dataset.state=job.status;
+  const labels={running:'处理中',review:'等待人工核对',done:'内部试算完成',error:'处理未完成',not_calculated:job.question?'需要补充信息':'未生成试算'};
+  button('stage').textContent=a.decision==='rejected'?'操作员已拒绝':a.decision==='expired'?'确认已过期':labels[job.status]||'本次执行记录';
+  const decisions={rejected:'未试算',expired:'未试算',approved:'已确认本次试算',none:job.status==='running'?'尚未试算':'未进入试算'};
+  button('gate').textContent=job.status==='review'
+    ? '确认剩余 '+Math.floor(a.remainingSeconds/60)+':'+String(a.remainingSeconds%60).padStart(2,'0')
+    : decisions[a.decision];
+  button('model-count').textContent='模型应答 '+a.responses+' 次';
+  button('find-count').textContent='查卡 '+a.searches+' 次'+(a.searches?'（最近 '+a.lastMatches+' 张）':'');
+  button('quote-count').textContent='申请试算 '+a.requests+' 次';
+}
+button('revise').onclick=()=>{
+  if(jobId||field.disabled||button('revise').hidden)return;
+  // Editing is a fresh inquiry. Reopening this form must never approve or send anything.
+  setTrial(null);
+  showActivity(null);
+  followup(null,true);
+  output.textContent='原文已保留。补充新要求后需重新询价和确认，旧金额不会用于新报价。';
+  reply.focus?.();
+};
 button('copy').onclick=async()=>{
   const text=question.textContent;
   if(!text)return;
@@ -58,16 +95,33 @@ button('append').onclick=()=>{
   }
   field.value=combined;
   reply.value='';
+  showActivity(null);
   followup(null);
   output.textContent='已保留原文并追加客户回复。请核对有无冲突，再点「开始询价」。';
   field.focus?.();
   field.scrollTop=field.scrollHeight;
 };
-function setTrial(trial){
+function retireTrial(message){
+  setTrial(null);
+  showActivity(null);
+  output.textContent=message;
+}
+function setTrial(trial,job){
+  clearTimeout(trialTimer);
   currentTrial=trial;
+  completedId=trial?job.id:null;
+  button('sheet').disabled=false;
   button('sheet').hidden=!trial;
+  button('revise').hidden=!trial;
+  if(trial&&Number.isFinite(job.trialRemainingMs)){
+    trialTimer=setTimeout(()=>{
+      if(currentTrial===trial)retireTrial('试算已过期。原文已保留，请重新询价。');
+    },job.trialRemainingMs);
+  }
 }
 field.oninput=()=>{
+  showActivity(null);
+  button('revise').hidden=true;
   if(consentId){
     resetConsent();
     output.textContent='询价已修改，尚未外发。请重新开始询价。';
@@ -82,20 +136,38 @@ field.oninput=()=>{
   setTrial(null);
   output.textContent='询价内容已修改，请重新试算。';
 };
-button('sheet').onclick=()=>{
-  if(!currentTrial)return;
-  try{sessionStorage.setItem('freightpilot.quoteTrial',JSON.stringify(currentTrial));}
+async function recheckTrial(openSheet){
+  if(!currentTrial||!completedId||button('sheet').disabled)return;
+  const trial=currentTrial, id=completedId;
+  button('sheet').disabled=true;
+  let job;
+  try{job=await api('/inquiries/'+id);}
+  catch(error){
+    if(currentTrial!==trial)return;
+    return retireTrial(error.status===404?'试算已失效。原文已保留，请重新询价。':'无法核验当前试算，请检查连接后重新询价。');
+  }
+  // An edit, logout, expiry or a newer request wins over this late response.
+  if(currentTrial!==trial)return;
+  if(job.id!==id||job.status!=='done'||job.trial?.id!==trial.id||job.trial.book!==trial.book||job.trialRemainingMs<=0){
+    return retireTrial('试算已失效。原文已保留，请重新询价。');
+  }
+  setTrial(job.trial,job);
+  if(!openSheet||!panel.open)return;
+  try{sessionStorage.setItem('freightpilot.quoteTrial',JSON.stringify(job.trial));}
   catch{output.textContent='无法保存试算编号，请允许本标签页使用浏览器存储。';return;}
   location.href='quote-sheet.html';
-};
+}
+button('sheet').onclick=()=>recheckTrial(true);
 document.addEventListener('click',async event=>{
   if(!event.target.closest('#local-inquiry'))return;
   panel.showModal();
+  if(currentTrial)return recheckTrial(false);
   if(jobId)return;
   try{jobId=sessionStorage.getItem(activeInquiryKey);}catch{return;}
   if(!jobId)return;
   field.disabled=button('send').disabled=true;
   needsOriginal=true;
+  reselect=true;
   output.textContent='正在读取上次询价状态…';
   await refresh(jobId);
 });
@@ -113,9 +185,10 @@ async function api(path,body){
   return data;
 }
 function display(job){
+  showActivity(job);
   followup(job.status==='not_calculated'?job.question:null);
-  button('copy').hidden=!job.question;
-  setTrial(job.status==='done'?job.trial:null);
+  setTrial(job.status==='done'?job.trial:null,job);
+  button('revise').hidden=job.status!=='done'&&(job.status!=='not_calculated'||!!job.question);
   needsOriginal=false;
   const busy=['running','review'].includes(job.status);
   if(!busy || jobId!==job.id){
@@ -130,7 +203,7 @@ function display(job){
   button('yes').hidden=button('no').hidden=job.status!=='review';
   showChoices(job.status==='review'?job.choices:null);
   button('refresh').hidden=true;
-  output.textContent=job.detail;
+  if(output.textContent!==job.detail)output.textContent=job.detail;
   clearTimeout(timer);
   if(busy)timer=setTimeout(()=>refresh(job.id),800);
 }
@@ -141,11 +214,21 @@ function showChoices(choices){
   const list=Array.isArray(choices)&&choices.length>1?choices:[];
   const keys=list.map(c=>c.key).join('\n');
   if(select.dataset.keys!==keys){
-    select.replaceChildren(...list.map(c=>{const option=document.createElement('option');option.value=c.key;option.textContent=c.label;return option;}));
+    const options=list.map(c=>{const option=document.createElement('option');option.value=c.key;option.textContent=c.label;return option;});
+    // On restoration a prior choice may have been lost. Never fall back silently to the first card.
+    if(reselect&&options.length){
+      const placeholder=document.createElement('option');
+      placeholder.value='';
+      placeholder.textContent='已恢复询价，请重新选择运价卡';
+      options.unshift(placeholder);
+    }
+    select.replaceChildren(...options);
     select.dataset.keys=keys;
   }
   button('choice-label').hidden=!list.length;
+  button('yes').disabled=!!list.length&&!select.value;
 }
+button('choice').onchange=()=>{button('yes').disabled=!button('choice').value;};
 let generation=0;
 async function refresh(id){
   if(!id || id!==jobId)return;
@@ -164,7 +247,9 @@ async function refresh(id){
       display({id:null,status:'missing',detail:error.message+'。可重新发起询价。'});
       return;
     }
+    reselect=true;
     button('yes').hidden=button('no').hidden=true;
+    showActivity(null);
     showChoices(null);
     button('refresh').hidden=false;
     output.textContent='暂时无法读取本次询价状态。请检查工作台连接并重新读取状态。';
@@ -179,12 +264,14 @@ button('send').onclick=()=>submit();
 button('consent').onclick=()=>{if(consentId)return submit(consentId);};
 async function submit(confirmed){
   if(jobId||field.disabled)return;
+  reselect=false;
   if((reply.value||'').trim()){
     feedback.textContent='有尚未追加的回复。请先追加或清空回复。';
     return;
   }
   followup(null);
   setTrial(null);
+  showActivity(null);
   resetConsent();
   const previous=++generation;
   field.disabled=button('send').disabled=true;
@@ -211,6 +298,7 @@ function clearInquiry(){
   needsOriginal=false;
   resetConsent();
   followup(null);
+  showActivity(null);
   showChoices(null);
   setTrial(null);
   field.value=reply.value=output.textContent='';
@@ -229,8 +317,10 @@ for(const event of ['freightpilot:session-ended','freightpilot:quotes-revoked'])
 for(const [name,decision] of [['yes','approve'],['no','reject']]){
   button(name).onclick=async()=>{
     const id=jobId;
+    if(!id||button(name).hidden||button(name).disabled)return;
     const previous=++generation;
     clearTimeout(timer);
+    showActivity(null);
     button('yes').hidden=button('no').hidden=true;
     const card=decision==='approve'&&!button('choice-label').hidden?button('choice').value:undefined;
     showChoices(null);
@@ -238,6 +328,7 @@ for(const [name,decision] of [['yes','approve'],['no','reject']]){
       const job=await api('/inquiries/'+id,card?{decision,card}:{decision});
       if(previous===generation)display(job);
     }catch{
+      reselect=true;
       if(previous===generation)await refresh(id);
     }
   };

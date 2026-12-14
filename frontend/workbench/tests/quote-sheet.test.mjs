@@ -86,13 +86,14 @@ test('editing after a shown preview hides it, and a failed stale reply does not 
 
 test('the page wires the form through the latest-only preview flow', () => {
   const source = readFileSync(new URL('../dist/quote-sheet.js', import.meta.url), 'utf8');
-  assert.match(source, /form\.addEventListener\('submit', event => \{ event\.preventDefault\(\); flow\.preview\(\); \}\)/);
+  assert.match(source, /form\.addEventListener\('submit', event => \{\s*event\.preventDefault\(\);\s*updateClock\(\);\s*if \(trial\) flow\.preview\(\);/);
   assert.match(source, /form\.addEventListener\('input', \(\) => flow\.edit\(\)\)/);
   assert.match(source, /const last = flow\.last;/, 'Excel download reads the shown preview only');
 });
 
 function quotePage() {
   const pending = [], nodes = new Map(), window = new EventTarget();
+  let now = 0, tick;
   const session = new Map([['freightpilot.quoteTrial', JSON.stringify({book:1, id:'test'})]]);
   const node = () => Object.assign(new EventTarget(), {
     hidden:true, children:[], replaceChildren(...children){this.children=children;},
@@ -109,16 +110,53 @@ function quotePage() {
   const source = readFileSync(new URL('../dist/quote-sheet.js',import.meta.url),'utf8');
   assert.doesNotMatch(source,/localStorage\.(getItem|setItem)/);
   runInNewContext(source.replace(/^export /gm,''), {
+    Date: class extends Date { static now() { return now; } },
+    setTimeout: fn => { tick = fn; return 1; }, clearTimeout: () => { tick = undefined; },
     window, document, FormData:class extends Map { constructor(){super();} },
     sessionStorage:{getItem:k=>session.get(k), removeItem:k=>session.delete(k)},
     fetch:()=>new Promise(resolve=>pending.push(resolve)),
   });
-  async function reply(body,status=200) {
-    pending.shift()({ok:status===200,status,json:async()=>body});
+  async function reply(body,status=200,ms=null) {
+    pending.shift()({ok:status===200,status,json:async()=>body,headers:{get:key=>key==='X-Trial-Remaining-Ms' ? ms : null}});
     await new Promise(resolve=>setImmediate(resolve));
   }
-  return {form, el, reply, session, window};
+  return {form, el, reply, session, window, pending, advance: ms => { now += ms; tick?.(); }};
 }
+
+test('a trial expires even with an approved sheet open; editable inputs remain until logout', async () => {
+  const {form, el, reply, session, window, advance, pending} = quotePage();
+  await reply({shipment:{weight_kg:'7'},date:'2026-12-12'}, 200, '121000');
+  assert.match(el('clock').textContent, /2:01/);
+  form.elements.company.value = '合成抬头';
+  form.dispatchEvent(new Event('submit'));
+  await reply({sheet:{number:'Q-test',customer:'合成客户',route:{},lines:[],extra:[],terms:[],totals:{CNY:'10'}},
+    internal:{cost_totals:{CNY:'8'},warnings:[],markup_percent:'25'}});
+  el('approve').dispatchEvent(new Event('click'));
+  await reply({decision:'approve',by:'合成审核人',at:'08:00'});
+  assert.equal(el('export').hidden, false);
+  advance(120000);
+  assert.match(el('clock').textContent, /0:01/);
+  advance(1000);
+  assert.equal(el('export').hidden, true);
+  assert.equal(el('sheet').children.length, 0);
+  assert.equal(el('preview').disabled, true);
+  assert.equal(session.size, 0);
+  assert.match(el('status').textContent, /过期/);
+  assert.equal(form.elements.company.value, '合成抬头');
+  form.dispatchEvent(new Event('submit'));
+  el('xlsx').dispatchEvent(new Event('click'));
+  assert.equal(pending.length, 0);
+  window.dispatchEvent(new Event('freightpilot:session-ended'));
+  assert.equal(form.elements.company.value, '');
+});
+
+test('time spent waiting on inspection is not added back to the trial', async () => {
+  const {el, reply, advance, session} = quotePage();
+  advance(1500);
+  await reply({shipment:{},date:'2026-12-12'}, 200, '1000');
+  assert.equal(el('preview').disabled, true);
+  assert.equal(session.size, 0);
+});
 
 test('session end clears the rendered sheet, and a revoked tab cannot revive a delayed preview',async()=>{
   const preview = {sheet:{number:'Q-test',customer:'合成客户',route:{},lines:[],extra:[],terms:[],totals:{CNY:'10'}},

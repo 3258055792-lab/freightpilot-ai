@@ -17,6 +17,17 @@ export function visibleReports(reports, onlyAlerts) {
 }
 export function stageIndex(code) { return STAGE_CODES.indexOf(code); }
 
+// 查验是提单级记录。只列需要逐箱核对的范围，不能据此断定每只箱都被扣。
+export function pickupReview(w) {
+  if (!w.pendingHolds?.length) return null;
+  const pending = w.containers.filter(box => !['PICKED_UP', 'EMPTY_RETURN'].includes(box.stage));
+  const reason = [...new Set(w.pendingHolds)].join('、') + '尚未确认解除，暂停生成催提草稿。';
+  const scope = pending.length ? '待核箱号（尚无提货记录） ' + pending.map(box => box.number).join('、')
+    : w.containers.length ? '各箱已有提货或还箱记录，请核对提单上的未结事项。' : '暂无箱号，请凭提单号核实。';
+  const verify = '请向报关行或船司核实这票涉及哪些箱及其放行状态。数据源漏报或标为已读都不算放行，须由数据源逐项明确解除。';
+  return {reason, scope, verify: verify + (w.status === 'active' ? '更新后点「立即检查」复核。' : '')};
+}
+
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined && text !== null) node.textContent = text;
@@ -24,10 +35,13 @@ function el(tag, text, className) {
   return node;
 }
 
-function progress(code) {
+function progress(code, review) {
   const at = stageIndex(code);
   const list = el('ol', undefined, 'watch-steps');
-  STAGES.forEach((label, i) => list.append(el('li', label, i < at ? 'done' : i === at ? 'now' : '')));
+  STAGES.forEach((label, i) => {
+    const held = review && i === at && code === 'AVAILABLE';
+    list.append(el('li', held ? '可提箱（放行待核）' : label, i < at ? 'done' : i === at ? 'now' : ''));
+  });
   return list;
 }
 
@@ -39,13 +53,21 @@ function watchCard(w, onStop) {
   head.append(title, el('span', STATUS[w.status] || w.status, 'badge ' + (w.status === 'active' ? 'ok' : 'neutral')));
   if (w.alerts) head.append(el('span', w.alerts + ' 条突发情况未读', 'badge warn'));
   card.append(head);
+  const review = pickupReview(w);
+  if (review) {
+    const notice = el('section', undefined, 'notice spaced sources');
+    notice.setAttribute('aria-label', '放行待核');
+    notice.append(el('span', '放行待核', 'badge danger'), el('strong', ' ' + review.reason),
+      el('div', review.scope), el('div', review.verify));
+    card.append(notice);
+  }
   const facts = el('dl', undefined, 'tracking-fields');
   for (const [name, value] of [['船名航次', [w.vessel, w.voyage].filter(Boolean).join(' / ')], ['航线', [w.loadingPort, w.dischargePort].filter(Boolean).join(' → ')],
     ['截关', w.cutoff && when(w.cutoff)], ['开船', w.atd ? '已开 ' + when(w.atd) : w.etd && '预计 ' + when(w.etd)],
     ['到港', w.ata ? '已到 ' + when(w.ata) : w.eta && '预计 ' + when(w.eta)], ['最近查询', w.lastCheckAt && when(w.lastCheckAt)]]) {
     facts.append(el('dt', name), el('dd', value || '未提供'));
   }
-  card.append(facts, progress(w.stage));
+  card.append(facts, progress(w.stage, review));
   if (w.containers.length) {
     const table = el('table', undefined, 'watch-boxes');
     const row = table.createTHead().insertRow();
@@ -54,7 +76,8 @@ function watchCard(w, onStop) {
     for (const box of w.containers) {
       const last = box.events[box.events.length - 1];
       const r = body.insertRow();
-      for (const value of [box.number, box.type, box.stageLabel || '无动态', last ? when(last.at) + (last.place ? ' · ' + last.place : '') : '']) r.insertCell().textContent = value;
+      const stage = review && box.stage === 'AVAILABLE' ? '可提箱（放行待核）' : box.stageLabel || '无动态';
+      for (const value of [box.number, box.type, stage, last ? when(last.at) + (last.place ? ' · ' + last.place : '') : '']) r.insertCell().textContent = value;
     }
     card.append(table);
   }
@@ -69,12 +92,20 @@ function watchCard(w, onStop) {
   return card;
 }
 
+// 历史原文保留在监控记录里，已失效的建议和草稿不再作为当前操作展示。
+export function reportForDisplay(r, expanded) {
+  if (r.superseded) return {...r, actions: [], customerDraft: '', open: false};
+  return {...r, open: Boolean(r.customerDraft && expanded.has(r.id))};
+}
+
 function reportItem(r, onRead) {
   const li = el('li', undefined, 'report ' + r.level + (r.read ? '' : ' unread'));
   const head = el('div', undefined, 'report-head');
   head.append(el('span', LEVEL[r.level] || r.level, 'badge ' + ({critical: 'danger', warn: 'warn', info: 'ok'}[r.level] || 'neutral')),
     el('b', r.title), el('time', when(r.at)));
-  li.append(head, el('p', r.detail));
+  li.append(head);
+  if (r.superseded) li.append(el('p', '历史记录 · ' + r.superseded, 'badge neutral'));
+  else li.append(el('p', r.detail));
   if (r.actions?.length) {
     const list = el('ul', undefined, 'report-actions');
     for (const a of r.actions) list.append(el('li', a));
@@ -82,6 +113,8 @@ function reportItem(r, onRead) {
   }
   if (r.customerDraft) {
     const box = el('details', undefined, 'report-draft');
+    box.dataset.report = r.id;
+    box.open = r.open;
     box.append(el('summary', '给客户的说明草稿（核对后自己发送，系统不会自动发）'), el('p', r.customerDraft));
     const copy = el('button', '复制草稿');
     copy.type = 'button';
@@ -121,6 +154,7 @@ if (typeof document !== 'undefined' && document.querySelector('meta[name="shipme
   }
   let seen = null;
   let last;
+  let lastFeed;
   const send = async (path, body) => {
     const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {}), cache: 'no-store'});
     const data = await response.json();
@@ -135,7 +169,7 @@ if (typeof document !== 'undefined' && document.querySelector('meta[name="shipme
   function notify(data) {
     const ids = new Set(data.reports.map(r => r.id));
     if (seen && 'Notification' in window && Notification.permission === 'granted') {
-      for (const r of data.reports.filter(r => !r.read && !seen.has(r.id)).slice(0, 5).reverse()) {
+      for (const r of data.reports.filter(r => !r.read && !r.superseded && !seen.has(r.id)).slice(0, 5).reverse()) {
         new Notification((LEVEL[r.level] || '') + '｜' + r.title, {body: r.detail, tag: r.id});
       }
     }
@@ -147,13 +181,24 @@ if (typeof document !== 'undefined' && document.querySelector('meta[name="shipme
     unread.textContent = data.unread ? data.unread + ' 条未读' + (data.alerts ? '，其中突发 ' + data.alerts + ' 条' : '') : '没有未读';
     list.replaceChildren(...(data.watches.length ? data.watches.map(w => watchCard(w, stop)) : [el('p', '还没有监控中的货物。', 'tiny')]));
     const shown = visibleReports(data.reports, onlyAlerts.checked);
-    feed.replaceChildren(...(shown.length ? shown.map(r => reportItem(r, markRead)) : [el('li', '暂无汇报。', 'tiny')]));
-    if (!data.enabled) status.textContent = '箱货跟踪尚未接入数据来源，监控暂停。';
+    // 常规轮询不重建未变化的汇报，避免打断选中文字。新增汇报或标已读时按 ID 恢复核稿位置。
+    const signature = JSON.stringify(shown);
+    if (signature !== lastFeed) {
+      const expanded = new Set([...feed.querySelectorAll('details[open]')].map(node => node.dataset.report));
+      feed.replaceChildren(...(shown.length ? shown.map(r => reportItem(reportForDisplay(r, expanded), markRead)) : [el('li', '暂无汇报。', 'tiny')]));
+      lastFeed = signature;
+    }
+    const paused = '箱货跟踪尚未接入数据来源，监控暂停。';
+    if (data.enabled === false) status.textContent = paused;
+    else if (data.enabled && status.textContent === paused) status.textContent = '';
   }
   async function refresh() {
+    const previous = last;
     try {
       const response = await fetch('/watches', {cache: 'no-store'});
-      if (response.ok) render(await response.json());
+      if (!response.ok) return;
+      const data = await response.json();
+      if (last === previous) render(data); // 查询期间已有更新的操作结果，丢弃迟到的旧快照
     } catch {}
   }
   form.addEventListener('submit', async event => {

@@ -58,13 +58,16 @@ function workbench(saved=new Map()){
 test('only a completed priced inquiry passes its opaque trial to the customer sheet in this tab',async()=>{
   const storage=new Map(),w=workbench(storage);
   const trial={book:2,id:'synthetic-trial'};
+  await w.open();
   w.el('textarea').value='合成询价';
   w.responses.push(()=>response(202,pending),()=>response(200,{...done,trial}));
   await w.button('send').onclick();
   assert.equal(w.button('sheet').hidden,true);
   await w.button('yes').onclick();
   assert.equal(w.button('sheet').hidden,false);
-  w.button('sheet').onclick();
+  w.responses.push(()=>response(200,{...done,trial,trialRemainingMs:5250}));
+  await w.button('sheet').onclick();
+  assert.equal(w.requests.at(-1).method,'GET');
   assert.equal(w.location.href,'quote-sheet.html');
   assert.deepEqual(JSON.parse(storage.get('freightpilot.quoteTrial')),trial);
   w.el('textarea').value='改过的合成询价';
@@ -309,5 +312,105 @@ test('late replies after logout or quotes permission removal cannot show prior r
     assert.equal(w.el('textarea').value,'');
     assert.equal(w.el('pre').textContent,'');
     assert.equal(w.button('sheet').hidden,true);
+  }
+});
+
+test('activity uses observed counts, and an edited request or ended session clears the old result',async()=>{
+  const w=workbench();
+  const activity={responses:2,searches:1,lastMatches:3,requests:1,decision:'none',remainingSeconds:125};
+  w.responses.push(()=>response(202,{...pending,activity}),
+    ()=>response(200,{...pending,activity:{...activity,remainingSeconds:9}}),
+    ()=>response(200,{...pending,status:'not_calculated',activity:{...activity,decision:'rejected'}}));
+  await w.button('send').onclick();
+  assert.equal(w.button('activity').hidden,false);
+  assert.match(w.button('gate').textContent,/2:05/);
+  assert.match(w.button('find-count').textContent,/1 次.*3 张/);
+  await w.poll();
+  assert.match(w.button('gate').textContent,/0:09/);
+  await w.button('no').onclick();
+  await w.button('no').onclick();
+  assert.equal(w.requests.length,3);
+  assert.match(w.button('stage').textContent,/已拒绝/);
+  assert.match(w.button('gate').textContent,/未试算/);
+  assert.equal(w.button('sheet').hidden,true);
+  w.events['freightpilot:session-ended']();
+  assert.equal(w.button('activity').hidden,true);
+  assert.equal(w.button('revise').hidden,true);
+});
+
+test('a new request after a price retains the customer text but cannot reuse the trial',async()=>{
+  const w=workbench(),field=w.el('textarea');
+  field.value='美国空运，普货，3箱，50kg，0.3CBM';
+  w.responses.push(()=>response(202,pending),()=>response(200,{...done,trial:{book:2,id:'old'}}));
+  await w.button('send').onclick();
+  await w.button('yes').onclick();
+  assert.equal(w.button('sheet').hidden,false);
+  assert.equal(w.button('revise').hidden,false);
+  w.button('revise').onclick();
+  assert.equal(w.button('followup').hidden,false);
+  assert.equal(w.button('sheet').hidden,true);
+  assert.equal(w.button('copy').hidden,true);
+  w.button('sheet').onclick();
+  assert.equal(w.location.href,undefined);
+  w.button('reply').value='改为海运。';
+  w.button('reply').oninput();
+  w.button('append').onclick();
+  assert.equal(field.value,'美国空运，普货，3箱，50kg，0.3CBM\n客户补充回复：改为海运。');
+  assert.equal(w.requests.length,2);
+  w.responses.push(()=>response(202,{...pending,id:'new'}));
+  await w.button('send').onclick();
+  assert.deepEqual(w.requests.at(-1).body,{prompt:field.value});
+  assert.equal(w.button('yes').hidden,false);
+  assert.equal(w.button('sheet').hidden,true);
+});
+
+test('after reload the previously selected alternate cannot silently become the first card',async()=>{
+  const saved=new Map(),a=workbench(saved), b=workbench(saved);
+  const review={...pending,choices:[{key:'1:A',label:'本季'},{key:'3:B',label:'代理'}]};
+  a.responses.push(()=>response(202,review));
+  await a.button('send').onclick();
+  a.button('choice').value='3:B';
+  a.button('choice').onchange();
+  b.responses.push(()=>response(200,{...review,prompt:'合成询价'}),()=>response(200,review),()=>response(200,done));
+  await b.open();
+  assert.equal(b.button('choice').value,'');
+  assert.equal(b.button('yes').disabled,true);
+  await b.button('yes').onclick();
+  assert.equal(b.requests.length,1);
+  b.button('choice').value='3:B';
+  b.button('choice').onchange();
+  await b.poll();
+  assert.equal(b.button('choice').value,'3:B');
+  await b.button('yes').onclick();
+  assert.deepEqual(b.requests.at(-1).body,{decision:'approve',card:'3:B'});
+});
+
+test('an expired or lost trial cannot be sent to a customer sheet from a stale dialog',async()=>{
+  for(const cause of ['timer','reopen','lost','mismatch','edit','logout']){
+    const saved=new Map(),w=workbench(saved);
+    const job={...done,trial:{id:'trial1',book:2},trialRemainingMs:100};
+    await w.open();
+    w.el('textarea').value='合成客户';
+    w.responses.push(()=>response(202,pending),()=>response(200,job));
+    await w.button('send').onclick();
+    await w.button('yes').onclick();
+    if(cause==='timer')await w.poll();
+    else if(cause==='reopen'){
+      w.responses.push(()=>response(404,{}));
+      await w.open();
+    }else{
+      let finish;
+      w.responses.push(()=>new Promise(resolve=>{finish=resolve;}));
+      const click=w.button('sheet').onclick();
+      if(cause==='edit')w.el('textarea').oninput();
+      if(cause==='logout')w.events['freightpilot:session-ended']();
+      finish(cause==='lost'?response(503,{}):response(200,cause==='mismatch'?{...job,trial:{id:'other',book:2}}:job));
+      await click;
+    }
+    assert.equal(w.button('sheet').hidden,true,cause);
+    assert.equal(w.location.href,undefined,cause);
+    assert.equal(saved.has('freightpilot.quoteTrial'),false,cause);
+    assert.notEqual(w.el('pre').textContent,job.detail,cause);
+    if(cause!=='logout')assert.equal(w.el('textarea').value,'合成客户');
   }
 });

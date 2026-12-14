@@ -110,8 +110,27 @@ export function shipmentStage(snap) {
 function report(level, kind, key, title, detail, actions = [], customerDraft = '') {
   return {level, kind, key, title, detail, actions, customerDraft};
 }
-const boxList = boxes => boxes.map(b => b.number).join('、');
+const boxList = boxes => boxes.map(b => b.number).sort().join('、');
 const shipLine = s => [s.vessel, s.voyage].filter(Boolean).join(' / ') || '船名航次未提供';
+const holdKey = h => 'hold:' + h.type + ':' + h.at;
+const pickupBlocked = snap => snap.holds.some(h => !h.cleared);
+const collected = b => has(b, 'PICKED_UP') || has(b, 'EMPTY_RETURN');
+
+// 一次可能补到多个旧节点。进展全部留档，给客户的草稿只描述本批箱子仍适用的最新节点。
+function milestoneNotice(code, list, cur) {
+  if (!['DEPARTED', 'ARRIVED', 'AVAILABLE'].includes(code)) return {};
+  if (code === 'AVAILABLE' && pickupBlocked(cur)) return {review: '放行待核，查验或扣货尚未确认解除。请先联系报关行或船司。'};
+  if (list.some(({box}) => box.stage !== code)) return {review: '含后续节点，请以各箱最新动态为准。'};
+  if (list.some(({box}) => box.events.some(e => ['LOADED', 'DEPARTED', code].includes(e.code) && !sameShip(e, cur))
+    || (!loadedOn(box, cur) && laterEvidence(box, 'LOADED', cur) !== 'same'))) {
+    return {review: '所属航次待核实，请先向船司核对，暂不通知客户。'};
+  }
+  const scope = cur.containers.length > 1
+    ? `箱号 ${boxList(list.map(x => x.box))}（本次更新 ${list.length}/${cur.containers.length} 箱）` : '货物';
+  const departure = '已开船' + (cur.vessel || cur.voyage ? '（' + shipLine(cur) + '）' : '') + (cur.eta ? '，预计 ' + fmt(cur.eta) + ' 到港' : '');
+  const status = code === 'DEPARTED' ? departure : code === 'ARRIVED' ? '已到达 ' + (cur.dischargePort || '目的港') : '已可提箱，请安排提货';
+  return {draft: `您好，提单 ${cur.bill} 的${scope}${status}。我们会继续跟进，有变化第一时间通知您。`};
+}
 
 // 新到的节点：同一节点、同一次查询到的箱子合成一条
 function milestoneReports(prev, cur) {
@@ -122,6 +141,7 @@ function milestoneReports(prev, cur) {
     const seen = before.get(box.number);
     if (!seen) continue; // 新出现的箱子由改箱规则处理
     for (const e of box.events) if (!seen.has(e.code)) {
+      seen.add(e.code);
       if (!fresh.has(e.code)) fresh.set(e.code, []);
       fresh.get(e.code).push({box, e});
     }
@@ -134,14 +154,16 @@ function milestoneReports(prev, cur) {
     const total = cur.containers.length;
     const done = cur.containers.filter(b => has(b, code)).length;
     const progress = total > 1 ? `（${done}/${total} 个箱子已${label}）` : '';
-    let detail = `${boxList(list.map(x => x.box))} 已${label}${where}${at}${progress}。`;
-    if (code === 'DEPARTED') detail += ` 船名航次 ${shipLine(cur)}，预计到港 ${fmt(cur.eta)}。`;
-    if (code === 'ARRIVED') detail += cur.lastFreeDay ? ` 免费用箱期到 ${fmt(cur.lastFreeDay)}。` : ' 请留意目的港免费用箱期。';
-    if (code === 'AVAILABLE') detail += ' 可以安排提货。';
-    const draft = ['DEPARTED', 'ARRIVED', 'AVAILABLE'].includes(code)
-      ? `您好，提单 ${cur.bill} 的货物${code === 'DEPARTED' ? '已开船（' + shipLine(cur) + '），预计 ' + fmt(cur.eta) + ' 到港' : code === 'ARRIVED' ? '已到达 ' + (cur.dischargePort || '目的港') : '已可提箱，请安排提货'}。我们会继续跟进，有变化第一时间通知您。`
-      : '';
-    out.push(report('info', 'milestone', 'stage:' + code + ':' + boxList(list.map(x => x.box)), `${cur.bill} ${label}`, detail, [], draft));
+    const numbers = boxList(list.map(x => x.box));
+    const {draft, review} = milestoneNotice(code, list, cur);
+    let detail = `${numbers} 已${label}${where}${at}${progress}。`;
+    if (review) detail = `${numbers} 收到「${label}」记录${where}${at}。${review}`;
+    else if (code === 'DEPARTED') detail += ` 船名航次 ${shipLine(cur)}，预计到港 ${fmt(cur.eta)}。`;
+    else if (code === 'ARRIVED') detail += cur.lastFreeDay ? ` 免费用箱期到 ${fmt(cur.lastFreeDay)}。` : ' 请留意目的港免费用箱期。';
+    else if (code === 'AVAILABLE') detail += ' 可以安排提货。';
+    const item = report('info', 'milestone', 'stage:' + code + ':' + numbers, `${cur.bill} ${label}${review ? '（待核对）' : ''}`, detail, [], draft);
+    if (code === 'AVAILABLE') item.pickupBoxes = list.map(x => x.box.number);
+    out.push(item);
   }
   return out;
 }
@@ -245,9 +267,9 @@ export function exceptionReports(prev, cur, now, watch = {}) {
     }
   }
   // 7. 查验 / 扣货（新出现、未解除的）
-  const oldHolds = new Set((prev?.holds || []).filter(h => !h.cleared).map(h => h.type + '|' + h.at));
-  for (const hold of cur.holds.filter(h => !h.cleared && !oldHolds.has(h.type + '|' + h.at))) {
-    out.push(report('critical', 'exception', 'hold:' + hold.type + ':' + hold.at, `${cur.bill} ${hold.type}`,
+  const oldHolds = new Set((prev?.holds || []).filter(h => !h.cleared).map(holdKey));
+  for (const hold of cur.holds.filter(h => !h.cleared && !oldHolds.has(holdKey(h)))) {
+    out.push(report('critical', 'exception', holdKey(hold), `${cur.bill} ${hold.type}`,
       `${fmt(hold.at)} 出现「${hold.type}」${hold.note ? '：' + hold.note : ''}。`,
       ['联系报关行确认查验或扣货原因、需要补的资料', '告知客户可能延误，提醒查验和堆存费用', '放行前不要安排提货或装船'],
       `您好，提单 ${cur.bill} 的货物遇到${hold.type}，我们正在配合处理，可能会影响原定时效，处理进展会及时告知您。`));
@@ -278,7 +300,7 @@ export function exceptionReports(prev, cur, now, watch = {}) {
         ['向船司核实这些箱子实际装的是哪班船', '核实前先不要通知客户']));
     }
     if (moved.length) {
-      out.push(report('critical', 'exception', 'rolled:' + cur.vessel + '/' + cur.voyage + ':' + boxList(moved), `${cur.bill} 疑似被甩柜：${moved.length} 个箱子出现在别的船上`,
+      out.push(report('critical', 'exception', 'rolled:other:' + cur.vessel + '/' + cur.voyage + ':' + boxList(moved), `${cur.bill} 疑似被甩柜：${moved.length} 个箱子出现在别的船上`,
         `${sailed}。${boxList(moved)} 没有装上本船的记录，之后的动态属于别的船名航次。`,
         ['向船司核实是否甩柜、原因（超订、超重、放行晚、危险品资料）', '核对新船的船期和截关、到港时间', '核实后通知客户新船期，确认是否接受'],
         `您好，我们看到提单 ${cur.bill} 的部分货柜（${boxList(moved)}）的动态显示在其他船次，正在向船公司核实是否已改配及原因，确认后马上告知您。`));
@@ -304,16 +326,19 @@ export function exceptionReports(prev, cur, now, watch = {}) {
     }
   }
   // 10. 免费用箱期 / 还空箱期限
-  const notPicked = cur.containers.filter(b => has(b, 'ARRIVED') || has(b, 'DISCHARGED') || has(b, 'AVAILABLE')).filter(b => !has(b, 'PICKED_UP'));
+  const notPicked = cur.containers.filter(b => has(b, 'ARRIVED') || has(b, 'DISCHARGED') || has(b, 'AVAILABLE')).filter(b => !collected(b));
   if (cur.lastFreeDay && notPicked.length) {
     const left = (ms(cur.lastFreeDay) - now) / HOUR;
     if (left <= 48) {
       const over = left < 0;
-      out.push(report(over ? 'critical' : 'warn', 'exception', 'lfd:' + cur.lastFreeDay + (over ? ':over' : ''),
+      const blocked = pickupBlocked(cur);
+      const item = report(over ? 'critical' : 'warn', 'exception', 'lfd:' + cur.lastFreeDay + (over ? ':over' : ''),
         over ? `${cur.bill} 已超免费用箱期，${notPicked.length} 个箱子还没提` : `${cur.bill} 免费用箱期还剩 ${hoursText(left)}`,
-        `免费期到 ${fmt(cur.lastFreeDay)}，${boxList(notPicked)} 还没提货。${over ? '已经开始产生滞箱费 / 堆存费。' : ''}`,
-        ['催收货人或目的港代理尽快提货', '确认清关是否完成', over ? '核算已产生的滞箱 / 堆存费并告知客户' : '需要的话向船司申请延长免费期'],
-        `您好，提单 ${cur.bill} 的货柜免费用箱期到 ${fmt(cur.lastFreeDay)}${over ? '，目前已超期并开始产生滞箱费' : ''}，请尽快安排提货。`));
+        `免费期到 ${fmt(cur.lastFreeDay)}，${boxList(notPicked)} 尚无提货记录。${blocked ? '放行待核。' : ''}${over ? '请核实是否产生滞箱费或堆存费。' : ''}`,
+        [blocked ? '先核实查验或扣货进展，未确认放行前暂停提货' : '确认清关和放行后联系收货人尽快提货', over ? '向船司核实超期费用和减免条件' : '需要的话向船司申请延长免费期'],
+        blocked ? '' : `您好，提单 ${cur.bill} 的货柜（${boxList(notPicked)}）免费用箱期到 ${fmt(cur.lastFreeDay)}${over ? '，目前已超期，费用待核实' : ''}，请在确认放行后尽快安排提货。`);
+      item.pickupBoxes = notPicked.map(b => b.number);
+      out.push(item);
     }
   }
   const notReturned = cur.containers.filter(b => has(b, 'PICKED_UP') && !has(b, 'EMPTY_RETURN'));
@@ -359,6 +384,38 @@ function addReports(store, watch, list, at) {
   watch.alerted = watch.alerted.slice(-300);
 }
 
+// 数据源漏回一条查验记录不能当成放行。只认同一事项（类型、发生时间）的明确解除。
+// 保留历史原稿和已读状态，标注后续变化，页面不再提供失效建议的复制入口。
+function followUp(store, watch, snap, list) {
+  const active = new Set(snap.holds.filter(h => !h.cleared).map(holdKey));
+  const cleared = new Set(snap.holds.filter(h => h.cleared).map(holdKey));
+  // 同一种查验有时没有时间戳。明确解除后可再次告警，重复轮询不能重复报。
+  const reset = new Set([...active].map(key => 'release:' + key));
+  for (const hold of watch.snapshot?.holds || []) {
+    const key = holdKey(hold);
+    if (hold.cleared || active.has(key)) continue;
+    if (!cleared.has(key)) {
+      snap.holds.push(hold);
+      continue;
+    }
+    reset.add(key);
+    list.push(report('info', 'milestone', 'release:' + key, `${watch.bill} ${hold.type}已解除`,
+      '数据源已标记这项记录解除。请核对其他查验、船司放行和各箱状态后，再决定是否安排提货。'));
+  }
+  if (reset.size) watch.alerted = watch.alerted.filter(key => !reset.has(key));
+  const blocked = pickupBlocked(snap);
+  const picked = new Set(snap.containers.filter(collected).map(b => b.number));
+  for (const r of store.reports) {
+    if (r.watchId !== watch.id || r.superseded) continue;
+    if (reset.has(r.key)) r.superseded = r.key.startsWith('release:') ? '该项再次出现，请核实。' : '该项已解除，详见后续记录。';
+    if (r.key.startsWith('stage:AVAILABLE:') || r.key.startsWith('lfd:')) {
+      if (picked.size && (!r.pickupBoxes || r.pickupBoxes.some(number => picked.has(number)))) r.superseded = '已有箱子提货或还空箱，请核对余箱。';
+      else if (blocked && r.customerDraft) r.superseded = '后续出现查验或扣货，放行待核。';
+      else if (!blocked && watch.snapshot && pickupBlocked(watch.snapshot)) r.superseded = '放行状态有更新，请核对余箱和免费期。';
+    }
+  }
+}
+
 // 查一票：返回新写入的汇报条数。source.searchByBill 的结果按提单号精确匹配。
 export async function checkWatch(store, watch, source, now = Date.now(), {signal} = {}) {
   const at = new Date(now).toISOString();
@@ -385,6 +442,7 @@ export async function checkWatch(store, watch, source, now = Date.now(), {signal
   const snap = snapshotOf(order);
   const prev = watch.snapshot;
   const list = [];
+  followUp(store, watch, snap, list);
   if (!prev) {
     const stage = shipmentStage(snap);
     list.push(report('info', 'start', 'start', `${watch.bill} 开始监控`,
@@ -429,6 +487,7 @@ export function publicWatch(watch, reports) {
     id: watch.id, bill: watch.bill, customer: watch.customer, note: watch.note, cutoff: snap?.cutoff || watch.cutoff,
     status: watch.status, createdAt: watch.createdAt, by: watch.by, lastCheckAt: watch.lastCheckAt, lastChangeAt: watch.lastChangeAt,
     stage: watch.stage || '', stageLabel: watch.stage ? stageLabel(watch.stage) : '',
+    pendingHolds: (snap?.holds || []).filter(h => !h.cleared).map(h => h.type),
     vessel: snap?.vessel || '', voyage: snap?.voyage || '', loadingPort: snap?.loadingPort || '', dischargePort: snap?.dischargePort || '',
     transshipments: (snap?.transshipments || []).map(t => ({port: t.port, ata: t.ata, atd: t.atd})),
     etd: snap?.etd || '', eta: snap?.eta || '', atd: snap?.atd || '', ata: snap?.ata || '',
