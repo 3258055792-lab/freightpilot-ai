@@ -84,20 +84,54 @@ const scenarios = {'DEMO-WATCH-001': [normal, 11], 'DEMO-WATCH-002': [rolled, 5]
   'DEMO-WATCH-005': [sailing({bill: 'DEMO-WATCH-005', vessel: '合成演示六号', voyage: 'P206', from: '盐田', to: '纽约',
     box: 'FPDU5000001', type: '40GP', sailedDays: 22, leftDays: 9}), 0]};
 export const demoWatchBills = Object.keys(scenarios);
+// A compressed voyage needs one consistent calendar: a gate-in or a
+// departure must not change its timestamp each time the screen refreshes.
+const voyageHours = [0, 12, 24, 36, 48, 14*24, 15*24, 50*24, 50*24+6, 50*24+12, 51*24, 52*24];
+function santos(bill, step, t0) {
+  const at = i => iso(t0 + voyageHours[i] * H);
+  const events = [
+    ['EMPTY_PICKUP', '宁波堆场'], ['GATE_IN', '宁波北仑码头'], ['CUSTOMS_RELEASE', '宁波海关'],
+    ['LOADED', '宁波北仑码头'], ['DEPARTED', '宁波'], ['TS_ARRIVED', '新加坡'],
+    ['TS_DEPARTED', '新加坡'], ['ARRIVED', '桑托斯'], ['DISCHARGED', '桑托斯'],
+    ['AVAILABLE', '桑托斯'], ['PICKED_UP', '桑托斯'], ['EMPTY_RETURN', '桑托斯堆场'],
+  ].slice(0, step+1).map(([code, place], i) => ev(code, t0 + voyageHours[i] * H, place + '（演示）'));
+  const number = 'FPDU' + String(parseInt(bill.slice(-10), 16) % 10000000).padStart(7, '0');
+  return {
+    bill, carrier: '演示船司', vessel: '合成远航号', voyage: 'BR01',
+    loadingPort: '宁波（演示）', dischargePort: '桑托斯（演示）', equipment: '拼箱 · 1 × 40HQ',
+    cutoff: iso(t0 + 30*H), etd: at(4), eta: iso(t0 + (step >= 6 ? 50 : 48) * 24 * H),
+    ...(step >= 4 ? {atd: at(4)} : {}),
+    ...(step >= 7 ? {ata: at(7), lastFreeDay: iso(t0 + (voyageHours[7]+36)*H)} : {}),
+    ...(step >= 10 ? {emptyReturnBy: iso(t0 + 55*24*H)} : {}),
+    transshipments: [{port: '新加坡（演示）', ...(step >= 5 ? {ata: at(5)} : {}), ...(step >= 6 ? {atd: at(6)} : {})}],
+    containers: [{number, type: '40HQ', events}],
+  };
+}
+
+function scenarioFor(bill) {
+  if (/^DEMO-BR-[0-9A-F]{10}$/.test(bill))
+    return [(step, t0) => santos(bill, step, t0), 11];
+  return Object.hasOwn(scenarios, bill) ? scenarios[bill] : null;
+}
 
 // startTimes：演示服务重启时，按已有监控的创建时间接着推进，不从头再演一遍（否则会「换回」旧船名）
 export function shipmentDemoSource({stepSeconds = Number(process.env.FREIGHT_DEMO_STEP_SECONDS) || 20, clock = () => Date.now(), startTimes = {}} = {}) {
-  const started = new Map(Object.entries(startTimes).filter(([bill, t]) => scenarios[bill] && Number.isFinite(t)));
+  const started = new Map(Object.entries(startTimes).filter(([bill, t]) => scenarioFor(bill) && Number.isFinite(t)));
   return {
     exampleBill: demoTrackingSource.exampleBill,
     watchBills: demoWatchBills,
+    shipmentReplay: true,
+    startShipment(bill, createdAt) {
+      // A preview lookup before dispatch cannot advance this new order.
+      if (/^DEMO-BR-[0-9A-F]{10}$/.test(bill)) started.set(bill, Date.parse(createdAt));
+    },
     async searchByBill(bill, options) {
-      const scenario = scenarios[bill];
+      const scenario = scenarioFor(bill);
       if (!scenario) return demoTrackingSource.searchByBill(bill, options);
       const now = clock();
       if (!started.has(bill)) started.set(bill, now);
       const t0 = started.get(bill);
-      const step = Math.min(scenario[1], Math.floor((now - t0) / (stepSeconds * 1000)));
+      const step = Math.max(0, Math.min(scenario[1], Math.floor((now - t0) / (stepSeconds * 1000))));
       const order = scenario[0](step, t0, now, stepSeconds * 1000);
       // 旧版查询页仍按里程碑和进港 / 离港显示
       order.milestones = [];
@@ -105,7 +139,8 @@ export function shipmentDemoSource({stepSeconds = Number(process.env.FREIGHT_DEM
         box.gateIn = box.events.find(e => e.code === 'GATE_IN')?.at || '';
         box.departure = order.atd && box.events.some(e => e.code === 'LOADED') ? order.atd : '';
       }
-      return {orders: [order], morePages: false};
+      const replay = bill.startsWith('DEMO-BR-') ? {voyageNow: t0 + voyageHours[step]*H} : {};
+      return {orders: [order], morePages: false, ...replay};
     },
   };
 }
