@@ -34,7 +34,7 @@ test('the sidebar lists only pages that work, no placeholders', () => {
 });
 
 test('every page loads the shared sidebar before its own script', () => {
-  for (const page of ['index','rates','tracking','fx']) {
+  for (const page of ['index','rates','tracking','fx','shipments']) {
     const html=readFileSync(new URL('../dist/'+page+'.html',import.meta.url),'utf8');
     const nav=html.indexOf('src="nav.js"'),own=html.indexOf(page==='index'?'src="app.js"':'src="'+page+'.js"');
     assert.ok(nav>0&&nav<own,page);

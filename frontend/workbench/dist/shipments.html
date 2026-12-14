@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>同票跟进 · FreightPilot</title>
+  <script>try{var t=localStorage.getItem('freightpilot-theme');if(t!=='day'&&t!=='night')t=matchMedia('(prefers-color-scheme: light)').matches?'day':'night';document.documentElement.dataset.theme=t}catch(e){}</script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="shipments.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" data-page="shipments"><a href="index.html">返回工作台首页</a></aside>
+  <main class="main content shipment-page">
+    <header class="ship-bar">
+      <a id="ship-home" href="shipments.html">← 全部业务</a>
+      <div class="actions">
+        <button type="button" id="ship-refresh">刷新</button>
+        <a class="ship-new" href="index.html?inquiry=1">＋ 模型询价</a>
+      </div>
+    </header>
+    <p role="status" id="ship-status">正在读取本机记录…</p>
+    <div id="ship-root"></div>
+  </main>
+</div>
+<script type="module" src="nav.js"></script>
+<script type="module" src="shipments.js"></script>
+</body>
+</html>

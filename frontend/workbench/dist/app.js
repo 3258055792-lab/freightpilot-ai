@@ -206,10 +206,51 @@ function restoreControls(){
  const {name,data}=pendingRestore;
  return file+`<section class="notice" aria-label="确认导入备份"><strong>核对后替换本浏览器数据</strong><p>已读取 ${esc(name)}，包含 ${data.cases.length} 个案例、${data.rules.length} 条规则。当前浏览器有 ${state.cases.length} 个案例、${state.rules.length} 条规则。</p><p>确认后将替换当前浏览器的工作台记录。需要保留原数据时，请先导出备份。</p><div class="actions">${btn('取消导入','cancel-restore')}${btn('确认替换并导入','confirm-restore',true)}</div></section>`;
 }
+for(const event of ['freightpilot:session-ended','freightpilot:quotes-revoked']){
+ globalThis.addEventListener?.(event,()=>$('#shipment-summary')?.remove());
+}
+function shipmentSummary(){
+ return document.querySelector('meta[name="shipment-register"]')?'<section class="card shipment-summary" id="shipment-summary" hidden></section>':'';
+}
+async function loadShipments(){
+ const slot=$('#shipment-summary');
+ if(!slot)return;
+ let items;
+ try{
+   const response=await fetch('/shipments',{cache:'no-store'});
+   if(!response.ok)return;
+   items=(await response.json()).items;
+ }catch{return;}
+ if(!slot.isConnected||!items?.length)return;
+ const count=items.filter(i=>i.ordered).length;
+ const counter=$('#shipment-order-count');
+ if(counter){
+   counter.textContent=String(count).padStart(2,'0');
+   const anchor=counter.closest('a');
+   anchor.href='shipments.html';
+   anchor.removeAttribute('data-action');
+   anchor.onclick=null;
+   anchor.querySelector('.stat-foot').textContent='同票跟进 · 本人订单';
+ }
+ const recent=items.filter(i=>view!=='orders'||i.ordered);
+ if(!recent.length)return;
+ const header='<div class="card-head"><h2>'+(view==='orders'?'已下单的模型询价':'最近的同票业务')+'</h2><a href="shipments.html">全部 '+items.length+' 票 →</a></div>';
+ const rows=recent.slice(0,view==='overview'?3:6).map(i=>{
+   const stage=i.tracking?({done:'监控完成',stopped:'监控停止',active:'监控中'}[i.tracking.status]||'监控待核'):
+     i.ordered?'已下单':i.decision==='approve'?'待客户确认':i.decision==='reject'?'已拒绝':i.number?'待审核':'待报价';
+   const line=[i.route?.country,i.route?.mode,i.number,i.tracking?.bill].filter(Boolean).join(' · ');
+   return '<a class="shipment-brief" href="shipments.html?id='+encodeURIComponent(i.id)+'"><span><b>'+esc(i.customer||'询价第 '+i.revision+' 版')+'</b><small>'+esc(i.id)+'</small></span><span>'+esc(line||date(i.opened))+'</span><strong>'+stage+' →</strong></a>';
+ });
+ slot.innerHTML=header+rows.join('');
+ slot.hidden=false;
+}
+function shipmentLink(){
+ return document.querySelector('meta[name="workbench-user"]')?'<a href="shipments.html" data-need="quotes">同票跟进 ↗</a> ':'';
+}
 function inquiryActions(){
  if(!document.querySelector('meta[name=local-inquiries]'))return btn('＋ 新建询价','new',true);
  return '<button class="primary" id="local-inquiry" title="粘贴客户原文，查询已确认的运价卡">＋ 模型询价</button> '+
-   btn('新建流程案例','new',false,'title="用演示规则练习分类、渠道和订单流程"')+' <button id="model-settings">模型设置</button>';
+   shipmentLink()+btn('新建流程案例','new',false,'title="用演示规则练习分类、渠道和订单流程"')+' <button id="model-settings">模型设置</button>';
 }
 function overview(){
  const cases=state.cases,pending=cases.filter(c=>draftSummary(c).pending).length;
@@ -218,9 +259,9 @@ function overview(){
  const stat=(label,value,foot,attrs)=>`<a class="stat" ${attrs}><div class="stat-label">${label}<span>→</span></div><div class="stat-value">${value}</div><div class="stat-foot">${foot}</div></a>`;
  const two=n=>String(n).padStart(2,'0');
  return heading('工作台',esc(day),inquiryActions())+
- `<div class="stats">${stat('待确认运价卡','<span id="rates-pending">—</span>','运价确认','href="rates.html"')}${stat('待审批试算',two(pending),'询价与案例','href="#cases" data-action="cases"')}${stat('已下单',two(ordered),'订单与物流','href="#orders" data-action="orders"')}${stat('物流异常','<span id="logistics-issues">'+two(issues)+'</span>','<span id="logistics-foot">订单与物流</span>','id="logistics-card" href="#orders" data-action="orders"')}</div>`+
- `<section class="card globe-card"><div class="card-head"><h2>在途货箱</h2><span class="tiny">拖动地球旋转 · 点货箱看详情 · 双击放大</span></div><div id="home-globe" class="globe-wrap"></div></section>`+
- `<div class="grid"><div><section class="card"><div class="card-head"><h2>最近的询价</h2>${btn('全部询价 →','cases')}</div>${caseTable(cases.slice(0,8))}</section></div>`+
+ `<div class="stats">${stat('待确认运价卡','<span id="rates-pending">—</span>','运价确认','href="rates.html"')}${stat('待审批试算',two(pending),shipmentSummary()?'流程案例':'询价与案例','href="#cases" data-action="cases"')}${stat('已下单','<span id="shipment-order-count">'+two(ordered)+'</span>','订单与物流','href="#orders" data-action="orders"')}${stat(shipmentSummary()?'未读物流预警':'物流异常','<span id="logistics-issues">'+two(issues)+'</span>','<span id="logistics-foot">订单与物流</span>','id="logistics-card" href="#orders" data-action="orders"')}</div>`+
+ shipmentSummary()+`<section class="card globe-card"><div class="card-head"><h2>在途货箱</h2><span class="tiny">拖动地球旋转 · 点货箱看详情 · 双击放大</span></div><div id="home-globe" class="globe-wrap"></div></section>`+
+ `<div class="grid"><div><section class="card"><div class="card-head"><h2>${shipmentSummary()?'最近的流程案例':'最近的询价'}</h2>${btn('全部询价 →','cases')}</div>${caseTable(cases.slice(0,8))}</section></div>`+
  `<div><section class="card" id="rate-books-card"><div class="card-head"><h2>运价簿</h2><a class="link-button" href="rates.html">去确认 →</a></div><div class="card-body" id="rate-books-summary"><p class="tiny">正在读取…</p></div></section>`+
  card('数据备份',`<div class="actions">${btn('导出备份','backup')}${restoreControls()}</div>`)+`</div></div>`;
 }
@@ -272,7 +313,7 @@ function caseList(){
   (!filter.country||summary.country===filter.country) && (!filter.order||c.order===filter.order) &&
   (!filter.channel||summary.channel===filter.channel) && inCreationRange(c.created,filter.from,filter.to)
  ).map(({c})=>c);
- return heading('询价与案例',document.querySelector('meta[name=local-inquiries]')?'客户问价请用「模型询价」。下表仅列流程案例。':'',inquiryActions())+`<div class="filters"><input aria-label="搜索客户询价" data-filter="q" placeholder="搜索客户或询价文本" value="${esc(filter.q||'')}"><select aria-label="国家筛选" data-filter="country">${selectOptions(countries,filter.country,'所有国家')}</select><select aria-label="订单状态筛选" data-filter="order">${selectOptions([...new Set(state.cases.map(c=>c.order))],filter.order,'所有订单状态')}</select><select aria-label="渠道筛选" data-filter="channel">${selectOptions(channels,filter.channel,'所有渠道')}</select><input aria-label="开始日期" type="date" data-filter="from" value="${esc(filter.from||'')}"><input aria-label="结束日期" type="date" data-filter="to" value="${esc(filter.to||'')}">${btn('清除筛选','clear-filters')}</div><section class="card">${caseTable(list)}</section><p>显示 ${list.length} / ${state.cases.length} 个案例。</p>`}
+ return heading('询价与案例',document.querySelector('meta[name=local-inquiries]')?'客户问价请用「模型询价」。下表仅列流程案例。':'',inquiryActions())+shipmentSummary()+`<div class="filters"><input aria-label="搜索客户询价" data-filter="q" placeholder="搜索客户或询价文本" value="${esc(filter.q||'')}"><select aria-label="国家筛选" data-filter="country">${selectOptions(countries,filter.country,'所有国家')}</select><select aria-label="订单状态筛选" data-filter="order">${selectOptions([...new Set(state.cases.map(c=>c.order))],filter.order,'所有订单状态')}</select><select aria-label="渠道筛选" data-filter="channel">${selectOptions(channels,filter.channel,'所有渠道')}</select><input aria-label="开始日期" type="date" data-filter="from" value="${esc(filter.from||'')}"><input aria-label="结束日期" type="date" data-filter="to" value="${esc(filter.to||'')}">${btn('清除筛选','clear-filters')}</div><section class="card">${caseTable(list)}</section><p>显示 ${list.length} / ${state.cases.length} 个案例。</p>`}
 function followupMessage(id,draft,label,action){
  return '<div class="spaced"><label>'+label+'<textarea id="'+id+'" rows="4">'+esc(draft)+'</textarea></label><div class="actions">'+btn('复制补问给客户',action)+'</div></div>';
 }
@@ -555,7 +596,7 @@ function orderRegistration(c){
  <label class="check spaced"><input type="checkbox" id="customer-confirmed" ${disabled}>我已取得客户对该锁定版本的确认。</label>
  <div class="actions spaced">${btn('登记客户下单','place-order',true,disabled)}${btn('查看报价版本','detail')}</div>`);
 }
-function orderPage(){const c=current();return heading('订单与物流','','<a href="tracking.html">箱货跟踪 ↗</a> '+btn('查看全部订单','cases'))+`<select class="select-case" id="active-case" aria-label="选择订单案例">${selectOptions(state.cases.map(x=>x.id),active,'选择案例').replace(/>([a-f\d-]{36})</g,(m,id)=>'>'+esc(state.cases.find(x=>x.id===id)?.name||id)+'<')}</select>${!c?'<div class="empty">请先新建询价案例。</div>':`<div class="spaced status-grid">${[['报价',draftSummary(c).review],['订单',c.order],['异常',c.exception]].map(([t,s])=>`<div class="status-box"><div class="tiny">${t}</div>${badge(s)}</div>`).join('')}</div><div class="grid"><div>${orderRegistration(c)}${card('新增物流节点',`<div class="form-grid"><label>节点<select id="event-node">${['已订舱','已报关','已提舱','运输中','目的港到达','清关中','派送中','已签收'].map(x=>`<option>${x}</option>`).join('')}</select></label><label>货物当前位置<input id="event-location" placeholder="城市 / 港口 / 仓库"></label><label>说明<input id="event-note" placeholder="提单号、节点说明等"></label></div><label class="check spaced"><input type="checkbox" id="event-exception">本节点存在异常，需要跟进</label><div class="actions spaced">${btn('保存节点','add-event',true,['未下单','已停止'].includes(c.order)?'disabled':'')}${btn('标记异常已解决','resolve-exception',false,c.exception==='无异常'?'disabled':'')}</div>`)}${card('运输节点时间线',c.events.length?c.events.slice().reverse().map(e=>`<div class="log"><strong>${esc(e.node)} · ${esc(e.location)}</strong>${e.exception?' '+badge('节点曾报异常'):''}<small>${date(e.at)}</small><p>${esc(e.note)}</p></div>`).join(''):'<div class="empty">尚未登记订单或物流节点。</div>')}</div><div>${card('当前货物位置',`<div class="route-icon">⌖</div><h2 class="spaced">${esc(c.events.at(-1)?.location||'待补充')}</h2><p>${c.events.length?'最后更新：'+date(c.events.at(-1).at):'尚无定位记录'}</p>`)}${hasLockedSnapshot(c)?card('锁定版本来源',sourceTrace(c)):''}</div></div>`}`}
+function orderPage(){const c=current();return heading('订单与物流',shipmentLink()?'模型询价生成的订单请进入「同票跟进」。下方为流程案例。':'',shipmentLink()+'<a href="tracking.html">箱货跟踪 ↗</a> '+btn('查看流程案例','cases'))+shipmentSummary()+`<select class="select-case" id="active-case" aria-label="选择订单案例">${selectOptions(state.cases.map(x=>x.id),active,'选择案例').replace(/>([a-f\d-]{36})</g,(m,id)=>'>'+esc(state.cases.find(x=>x.id===id)?.name||id)+'<')}</select>${!c?'<div class="empty">请先新建询价案例。</div>':`<div class="spaced status-grid">${[['报价',draftSummary(c).review],['订单',c.order],['异常',c.exception]].map(([t,s])=>`<div class="status-box"><div class="tiny">${t}</div>${badge(s)}</div>`).join('')}</div><div class="grid"><div>${orderRegistration(c)}${card('新增物流节点',`<div class="form-grid"><label>节点<select id="event-node">${['已订舱','已报关','已提舱','运输中','目的港到达','清关中','派送中','已签收'].map(x=>`<option>${x}</option>`).join('')}</select></label><label>货物当前位置<input id="event-location" placeholder="城市 / 港口 / 仓库"></label><label>说明<input id="event-note" placeholder="提单号、节点说明等"></label></div><label class="check spaced"><input type="checkbox" id="event-exception">本节点存在异常，需要跟进</label><div class="actions spaced">${btn('保存节点','add-event',true,['未下单','已停止'].includes(c.order)?'disabled':'')}${btn('标记异常已解决','resolve-exception',false,c.exception==='无异常'?'disabled':'')}</div>`)}${card('运输节点时间线',c.events.length?c.events.slice().reverse().map(e=>`<div class="log"><strong>${esc(e.node)} · ${esc(e.location)}</strong>${e.exception?' '+badge('节点曾报异常'):''}<small>${date(e.at)}</small><p>${esc(e.note)}</p></div>`).join(''):'<div class="empty">尚未登记订单或物流节点。</div>')}</div><div>${card('当前货物位置',`<div class="route-icon">⌖</div><h2 class="spaced">${esc(c.events.at(-1)?.location||'待补充')}</h2><p>${c.events.length?'最后更新：'+date(c.events.at(-1).at):'尚无定位记录'}</p>`)}${hasLockedSnapshot(c)?card('锁定版本来源',sourceTrace(c)):''}</div></div>`}`}
 function backendReport(c,d=currentDraft(c)){
  const q=d.quote, a=d.approval;
  const lines=['# 内部试算记录（合成）',c.name,'案例 '+c.id+' · 后端版本 v'+d.version,
@@ -853,7 +894,7 @@ async function action(a,autoIntake=false){
  case 'template':{const response=await fetch('demo-rates.json');const d=await response.json();const r=d.rules[0];delete r.demo;delete r.verified;r.id='YOUR-RULE-ID';r.originalFile='请填写真实报价表.xlsx';r.originalSha='请用原文件 SHA 功能生成64位哈希';r.version='请填写版本';r.pending=['请核验所有价格、服务范围和费用后清空'];download('freightpilot-rule-template.json',JSON.stringify({rules:[r]},null,2));return;}
  }await persist();render();}
 function bind(){
- loadRateSummary();loadWatchSummary();mountHomeGlobe();
+ loadRateSummary();loadWatchSummary();loadShipments();mountHomeGlobe();
  const reviewNote=$('#draft-review-note');
  if(reviewNote){
   const id=current().serverDraft.approval.approval_id;

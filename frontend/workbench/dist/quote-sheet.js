@@ -120,7 +120,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   const missing = document.querySelector('#qs-missing');
   const clock = document.querySelector('#qs-clock');
   let expiresAt, timer;
-  let trial, inspection = 0;
+  let trial, previousNumber, inspection = 0;
   try { trial = JSON.parse(sessionStorage.getItem(REQUEST_KEY)); } catch {}
   form.autocomplete = form.elements.company.autocomplete = 'off';
   form.reset();
@@ -152,6 +152,14 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
         missing.hidden = false;
         return;
       }
+      if (request.flow) {
+        previousNumber = request.flow.number;
+        const ticket = document.querySelector('#qs-ticket');
+        const link = ticket.querySelector('a');
+        link.href = 'shipments.html?id=' + encodeURIComponent(request.flow.id);
+        link.textContent = request.flow.id + ' · 询价第 ' + request.flow.revision + ' 版';
+        ticket.hidden = false;
+      }
       const cargo = Object.entries(request.shipment).filter(([k]) => Object.hasOwn(CARGO, k)).map(([k, v]) => CARGO[k][0] + ' ' + v + ' ' + CARGO[k][1]).join('，');
       document.querySelector('#qs-source').textContent = '运价簿 ' + request.book + ' · 运价卡 ' + request.card + ' · 报价日 ' + request.date + (cargo ? ' · ' + cargo : '');
       if (!restored) form.elements.valid_until.value = addDays(request.date, 7);
@@ -174,7 +182,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
 
   // 预览之后表单有任何改动，旧预览连同打印、下载一起收起来，必须重新预览（Pachat #1419）；还在等的回包也作废（#1436）
   const flow = createPreview({
-    send: () => post({trialId: trial.id, sheet: sheetInput(values())}),
+    send: () => post({trialId: trial.id, previousNumber, sheet: sheetInput(values())}),
     clear: () => {
       approved = null;
       actions.hidden = false;
@@ -197,6 +205,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
       return error;
     },
     render: body => {
+      if (body.flow) previousNumber = body.flow.number;
       document.querySelector('#qs-sheet').replaceChildren(...renderSheet(document, body.sheet));
       const internal = body.internal;
       const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
@@ -244,6 +253,8 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   }
   function discard() {
     forgetTrial();
+    const ticket = document.querySelector('#qs-ticket');
+    if (ticket) ticket.hidden = true;
     clock.hidden = true;
     form.reset();
     form.hidden = result.hidden = true;
@@ -268,6 +279,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     updateClock();
+    if (trial && previousNumber && !window.confirm('生成新版将使 ' + previousNumber + ' 停止导出和下单。是否继续？')) return;
     if (trial) flow.preview();
   });
 
@@ -289,6 +301,11 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
       actions.hidden = true;
       approved = action === 'approve' ? preview : null;
       exports.hidden = !approved;
+      if (preview.flow && approved) {
+        const next = document.querySelector('#qs-next');
+        next.href = 'shipments.html?id=' + encodeURIComponent(preview.flow.id);
+        next.hidden = false;
+      }
       decision.textContent = number + (approved ? ' 已批准导出' : ' 已拒绝，无法导出') + ' · ' + receipt.by + ' · ' + receipt.at;
       status.textContent = approved ? '本版已批准。打印或下载前系统会再次核验。' : '本版已停止。若需修改，请核对内容并重新生成预览。';
     } catch {
