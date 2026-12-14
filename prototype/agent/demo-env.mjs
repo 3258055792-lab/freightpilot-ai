@@ -56,7 +56,9 @@ uri = pathlib.Path(sys.argv[1]).as_uri() + '?mode=ro&immutable=1'
 db = sqlite3.connect(uri, uri=True)
 print(json.dumps(db.execute('SELECT DISTINCT book_id, template, file FROM books ORDER BY book_id').fetchall()))
 `, join(directory, 'rates.db')], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
-    if (JSON.stringify(JSON.parse(books)) !== JSON.stringify(demoBooks)) throw unknown;
+    const currentBooks = [...demoBooks, ['DEMO-SEA', 'DEMO-TPL-SEA', '合成宁波桑托斯拼箱.xlsx']];
+    const actual = JSON.stringify(JSON.parse(books));
+    if (![demoBooks, currentBooks].some(set => actual === JSON.stringify(set))) throw unknown;
   } catch (error) {
     if (error.code === 'ENOENT') throw error;
     throw unknown;

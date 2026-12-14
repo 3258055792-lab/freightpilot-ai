@@ -1,4 +1,4 @@
-"""The demo rate store (demo-v2) has the three books the video script relies on."""
+"""The demo rate store (demo-v2) preserves three legacy books and adds the sample sea route."""
 import datetime as dt
 import shutil
 import sqlite3
@@ -12,7 +12,7 @@ import rate_store
 
 
 class DemoRatesTests(unittest.TestCase):
-    def test_three_books_with_valid_unknown_and_expired_cards_for_one_route(self):
+    def test_three_air_books_and_one_confirmed_santos_card(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         db = Path(tmp) / 'rates.db'
@@ -26,7 +26,11 @@ class DemoRatesTests(unittest.TestCase):
         self.addCleanup(connection.close)
         books = rate_store.list_books(connection)
         self.assertEqual([(b['file'], b['counts']['confirmed'], b['counts']['pending']) for b in books[::-1]],
-                         [('合成空运报价-上季.xlsx', 3, 0), ('合成报价-本季.xlsx', 6, 5), ('合成空运报价-代理B.xlsx', 3, 0)])
+                         [('合成空运报价-上季.xlsx', 3, 0), ('合成报价-本季.xlsx', 6, 5), ('合成空运报价-代理B.xlsx', 3, 0),
+                          ('合成宁波桑托斯拼箱.xlsx', 1, 0)])
+        sea = rate_store.match(connection, {'destination_country': '巴西', 'mode': 'sea', 'category': '普货',
+                                             'date': today.isoformat()})['cards']
+        self.assertEqual([(c['book'], c['card'], c['validity_state']) for c in sea], [(4, 'L3-SEA-LCL-BR', 'valid')])
         cards = rate_store.match(connection, {'destination_country': '美国', 'mode': 'air', 'category': '带电',
                                               'date': today.isoformat()})['cards']
         self.assertEqual([(c['book'], c['validity_state']) for c in cards], [(3, 'unknown'), (2, 'valid'), (1, 'expired')])
