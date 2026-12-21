@@ -712,14 +712,18 @@ function exportPage(){
 }
 // 切页时整页重绘，窗口滚动位置会留在上一页的位置。换页后回到页首，让新页标题可见；
 // 从案例详情返回列表时，回到离开列表时的位置。同页重绘（筛选、保存）不动滚动。
-const listScroll={};let shownView=view;
+// 详情页按案例区分：复制或新建案例会从一个详情换到另一个详情，也算换页。
+const pageKey=()=>view==='detail'?'detail:'+active:view;
+const listScroll={};let shownPage=pageKey();
 function render(){
- const from=shownView,y=globalThis.scrollY||0;paint();
- if(from===view)return;
- if(from!=='detail')listScroll[from]=y;
- shownView=view;
+ const from=shownPage,y=globalThis.scrollY||0;paint();
+ const to=pageKey();
+ if(from===to)return;
+ const fromDetail=from.startsWith('detail:');
+ if(!fromDetail)listScroll[from]=y;
+ shownPage=to;
  // 顶栏是吸顶的，不能用它的位置推算页首；新页一律回到顶部。
- const back=from==='detail'?listScroll[view]:undefined;
+ const back=fromDetail&&view!=='detail'?listScroll[view]:undefined;
  globalThis.scrollTo?.(0,back??0);
 }
 function paint(){const N=globalThis.FPNav,nav=[['overview','◫','工作台概览'],['cases','▤','询价与案例'],['sources','▦','报价来源库'],['orders','⇢','订单与物流']];$('#app').innerHTML=`<div class="shell"><aside class="sidebar">${N?N.brandHTML+N.navHTML({view})+N.footHTML:''}</aside><main class="main"><header class="topbar"><div>工作空间 <span style="margin:0 12px;color:var(--faint)">/</span> <b>${nav.find(x=>x[0]===view)?.[2]||'案例详情'}</b></div><div class="top-actions"><span>${esc(N?.signedInUser||state.actor)}</span><div class="avatar">FP</div></div></header><div class="content">${({overview, cases:caseList,detail:caseDetail,sources,orders:orderPage,export:exportPage}[view]||overview)()}<footer class="footer"><span>FREIGHTPILOT · 货代询价与报价工作台</span></footer></div></main></div>`;N?.bindNav();bind();}

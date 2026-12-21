@@ -631,7 +631,7 @@ test('the connected workbench leads with the model and keeps workflow examples s
  assert.doesNotMatch(actions(),/新建询价/);
 });
 
-test('switching pages opens the new page at the top even under a sticky top bar, and returning from a case restores the list position',()=>{
+test('switching pages or copying a case opens the new page at the top even under a sticky top bar, and returning from a case restores the list position',()=>{
  const c=core.newCase('合成滚动');
  let stored=JSON.stringify({schema:1,cases:[c],rules,training:[],actor:'测试'});
  const calls=[];
@@ -641,7 +641,7 @@ test('switching pages opens the new page at the top even under a sticky top bar,
   localStorage:{getItem:()=>stored,setItem(k,v){stored=v;}},window:{setTimeout:()=>0},setTimeout:()=>0,clearTimeout(){},
   scrollTo:(x,y)=>{calls.push(y);page.scrollY=y;}});
  Object.defineProperty(context,'scrollY',{get:()=>page.scrollY});
- vm.runInContext(source+'\npaint=()=>{};globalThis.go=v=>{view=v;render()};',context);
+ vm.runInContext(source+'\npaint=()=>{};globalThis.go=(v,id)=>{view=v;if(id)active=id;render()};',context);
  page.scrollY=900;context.go('overview');
  assert.deepEqual(calls,[],'same-page redraw keeps the scroll position');
  context.go('cases');
@@ -652,6 +652,11 @@ test('switching pages opens the new page at the top even under a sticky top bar,
  assert.equal(calls.at(-1),740,'back from the case returns to the list position');
  page.scrollY=300;context.go('orders');
  assert.equal(calls.at(-1),0);
+ page.scrollY=0;context.go('detail','合成甲');
+ page.scrollY=650;context.go('detail','合成乙');
+ assert.equal(calls.at(-1),0,'copying a case opens the copy at the top');
+ const n=calls.length;page.scrollY=650;context.go('detail','合成乙');
+ assert.equal(calls.length,n,'redrawing the same case keeps the position');
 });
 
 test('iOS date and date-time fields keep the native picker and fit the form width',()=>{

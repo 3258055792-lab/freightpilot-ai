@@ -4,7 +4,7 @@
   "TEST-RESULTS.txt": "5673dc19ce6b0394d6499b7437f3aa53d165c89648f2bdc84eb989c646698534",
   "dist/accounts.html": "1ccf98b11b0b8f5e79a7ce228b2717a8be681203769099171f02db535117414e",
   "dist/accounts.js": "458e1fb10585406e93df1d7d1bce37436cac3e153069f9d0ad99b66712dd5bfb",
-  "dist/app.js": "b075b3d12f0c0ee1ec98eb3784610642496a421700c18d7b5d03a769c992659d",
+  "dist/app.js": "c0a86402d0925310c6b85537a48df694f2c16537cf4681aff043914695ed1d30",
   "dist/core.js": "4199b0007c06ad72eee9892b35402b8aed701a8acb658eeadd5c69d9a0733f3e",
   "dist/demo-rates.json": "b88c43e080e9a6595cf8836be75de805bcd88d400f6c16e32f88e058bda70951",
   "dist/fx.html": "44686c6d23d6af93da38b8924c730808949f5bfc9c310560759f4daec82a92da",
@@ -40,6 +40,6 @@
   "tests/quote-sheet.test.mjs": "6ce0fccbe2a76492f14cdea6ff095b564862d3d793fdc6b121078424237806f7",
   "tests/rates-review.test.mjs": "79650cf42579a74449598a676de38be96c629b2966b693e0bdd93e4a9e486002",
   "tests/tracking-watch.test.mjs": "1866a984aaec93c0911354b5424674670fb037b73a8cc702fdd342600f69f6cc",
-  "tests/ui-regression.test.mjs": "476cc942939d0841bd0bff64283ef61b3ef03ffeba5b23637218329fb4fec366",
+  "tests/ui-regression.test.mjs": "4e5155714cb4e92e1d90173dc0723963cee8154dc72786a11b6851cef13aa8d4",
   "tests/workflow.test.mjs": "1d253adb7469f6c081ba98c1c30e6b19157bbd2d6f551f3603150ef245c9721d"
 }
