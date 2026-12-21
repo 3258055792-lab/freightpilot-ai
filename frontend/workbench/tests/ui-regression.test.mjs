@@ -630,3 +630,41 @@ test('the connected workbench leads with the model and keeps workflow examples s
  assert.match(actions(),/data-action="new".*新建流程案例/);
  assert.doesNotMatch(actions(),/新建询价/);
 });
+
+test('switching pages or copying a case opens the new page at the top even under a sticky top bar, and returning from a case restores the list position',()=>{
+ const c=core.newCase('合成滚动');
+ let stored=JSON.stringify({schema:1,cases:[c],rules,training:[],actor:'测试'});
+ const calls=[];
+ const page={scrollY:0};
+ // The top bar is position:sticky, so once scrolled its box always reports top 0.
+ const context=vm.createContext({...core,document:{querySelector:s=>s==='.topbar'?{getBoundingClientRect:()=>({top:0})}:null},
+  localStorage:{getItem:()=>stored,setItem(k,v){stored=v;}},window:{setTimeout:()=>0},setTimeout:()=>0,clearTimeout(){},
+  scrollTo:(x,y)=>{calls.push(y);page.scrollY=y;}});
+ Object.defineProperty(context,'scrollY',{get:()=>page.scrollY});
+ vm.runInContext(source+'\npaint=()=>{};globalThis.go=(v,id)=>{view=v;if(id)active=id;render()};',context);
+ page.scrollY=900;context.go('overview');
+ assert.deepEqual(calls,[],'same-page redraw keeps the scroll position');
+ context.go('cases');
+ assert.deepEqual(calls,[0],'the all-inquiries page opens at the top');
+ page.scrollY=740;context.go('detail');
+ assert.equal(calls.at(-1),0,'a case opens at the top');
+ page.scrollY=60;context.go('cases');
+ assert.equal(calls.at(-1),740,'back from the case returns to the list position');
+ page.scrollY=300;context.go('orders');
+ assert.equal(calls.at(-1),0);
+ page.scrollY=0;context.go('detail','合成甲');
+ page.scrollY=650;context.go('detail','合成乙');
+ assert.equal(calls.at(-1),0,'copying a case opens the copy at the top');
+ const n=calls.length;page.scrollY=650;context.go('detail','合成乙');
+ assert.equal(calls.length,n,'redrawing the same case keeps the position');
+});
+
+test('iOS date and date-time fields keep the native picker and fit the form width',()=>{
+ const css=readFileSync(new URL('../dist/style.css',import.meta.url),'utf8');
+ const ios=css.slice(css.indexOf('@supports (-webkit-touch-callout:none)'));
+ assert.ok(ios.length<css.length,'iOS-only rule present');
+ const block=ios.slice(0,ios.indexOf('\n}\n'));
+ assert.match(block,/input\[type=date\],input\[type=datetime-local\]\{width:calc\(100% - 24px\)/);
+ assert.doesNotMatch(block,/appearance/,'native appearance stays so Safari still opens its picker');
+ assert.match(css,/input,select,textarea\{width:100%;border:1px solid var\(--line\);border-radius:8px;background:var\(--surface\);padding:9px 11px/,'24px = 11px padding and 1px border on each side');
+});

@@ -32,6 +32,12 @@ export function element(tag, text, className) {
   return node;
 }
 
+function chargeName(tag, text) {
+  const node = element(tag, text);
+  node.translate = false;
+  return node;
+}
+
 function table(headers, rows) {
   const wrap = element('div', undefined, 'table-wrap');
   const t = element('table');
@@ -98,12 +104,16 @@ function cardDetails(card) {
   details.append(facts);
   for (const charge of card.charges) {
     const block = element('div', undefined, 'spaced');
-    block.append(element('h3', charge.name + '（' + (charge.currency || '') + '）'));
+    block.append(chargeName('h3', charge.name + '（' + (charge.currency || '') + '）'));
     const extras = [];
     if (charge.rounding) extras.push('计费量按 ' + charge.rounding.step + ' 进位');
     if (charge.minimum) extras.push('最低 ' + charge.minimum);
     if (charge.maximum) extras.push('最高 ' + charge.maximum);
-    if (extras.length) block.append(element('p', extras.join('；'), 'tiny'));
+    if (extras.length) {
+      const summary = element('p', undefined, 'tiny');
+      extras.forEach((text, i) => summary.append(i ? ' · ' : '', element('span', text)));
+      block.append(summary);
+    }
     block.append(describePricing(charge.pricing, charge.unit));
     details.append(block);
   }
@@ -356,7 +366,7 @@ async function decide(action) {
 
 function money(lines) {
   return table(['费项', '金额', '币种', '说明', '计价依据'], lines.map(l => [
-    l.name, l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '',
+    chargeName('span', l.name), l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '',
     cell(l.source) || (l.source?.page ? '第 '+l.source.page+' 页' : l.source?.note || '待核'),
   ]));
 }
@@ -396,7 +406,11 @@ const trial = createTrial({
     }
     if (result.lines?.length) parts.push(money(result.lines));
     for (const line of result.pending_lines || []) parts.push(element('p', '待核：' + line.name + (line.note ? '，' + line.note : ''), 'notice'));
-    for (const block of result.blocked || []) parts.push(element('p', '未能计算：' + block.message, 'notice'));
+    for (const block of result.blocked || []) {
+      const notice = element('p', '未能计算： ', 'notice');
+      notice.append(element('span', block.message));
+      parts.push(notice);
+    }
     for (const warning of result.warnings || []) parts.push(element('p', warning, 'tiny'));
     quoteResult.replaceChildren(...parts);
   },

@@ -18,7 +18,7 @@
     <section class="card card-body spaced">
       <h2>按提单号查询</h2>
       <form id="tracking-form" hidden>
-        <label>完整提单号<input name="bill" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+        <label>完整提单号<input name="bill" required maxlength="64" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
         <button type="submit" class="primary spaced">查询箱货</button>
       </form>
       <p id="static-mode">箱货跟踪尚未接入数据来源。</p>
@@ -48,7 +48,7 @@
       <p class="tiny">确认货箱已经发出后开始监控。工作台会定时查询，每到一个节点、出现截关临近、甩柜、改箱、查验、船期变动等突发情况，都会在下面的「汇报」里主动告诉你。</p>
       <p id="watch-demo" class="tiny" hidden></p>
       <form id="watch-form" class="form-grid">
-        <label>提单号<input name="bill" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+        <label>提单号<input name="bill" required maxlength="64" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
         <label>客户（可选）<input name="customer" maxlength="60" autocomplete="off"></label>
         <label>截关时间（可选，数据源没给时用）<input name="cutoff" type="datetime-local"></label>
         <label>备注（可选）<input name="note" maxlength="200" autocomplete="off"></label>

@@ -18,7 +18,7 @@ import {rateStore} from './rate-store-client.mjs';
 import {runRateInquiry,rateQuoteReceipt} from './rate-inquiry.mjs';
 import {PERMS,ROLES,createInvite,defaultOperatorsFile,listAccounts,permsOf,readOperators,register,removeManaged,revokeInvite,roleOf,setPerms,verifyOperator} from './operators.mjs';
 import {ArchiveConflict,MAX_BYTES as ARCHIVE_MAX,defaultArchiveDir,readArchive,writeArchive} from './case-archive.mjs';
-import {checkWatch,defaultWatchFile,newWatch,publicWatch,readWatchStore,writeWatchStore} from './shipment-watch.mjs';
+import {checkWatch,defaultWatchFile,newWatch,publicWatch,readWatchStore,reportsForView,writeWatchStore} from './shipment-watch.mjs';
 
 const systemPython=process.platform==='win32'?'python':'python3';
 const draftPython=process.env.FREIGHT_PYTHON || (existsSync(projectPython)?projectPython:systemPython);
@@ -270,7 +270,7 @@ function createWatcher(file,getSource){
   };
 }
 function watchView(store,quoteViewer){
-  const reports=store.reports.slice(-200).reverse();
+  const reports=reportsForView(store.watches,store.reports.slice(-200).reverse());
   return {watches:store.watches.slice().reverse().map(w=>publicWatch(w,store.reports,quoteViewer)),reports,
     unread:store.reports.filter(r=>!r.read).length,alerts:store.reports.filter(r=>!r.read&&r.kind==='exception').length};
 }

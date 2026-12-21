@@ -32,7 +32,7 @@
     // 优先匹配完整句式，避免「运价簿 {0}」吞掉后面的计数或版本提示。
     formats.sort((a, b) => b.parts.join('').length - a.parts.join('').length);
   };
-  function t(text) {
+  function t(text, formatValue) {
     if (language === 'zh-CN' || typeof text !== 'string') return text;
     const column = language === 'en' ? 1 : 0;
     if (labels.has(text)) return labels.get(text)[column];
@@ -41,10 +41,14 @@
       if (text.startsWith(prefix) && text.length > prefix.length) {
         const fields = text.slice(prefix.length).split('、');
         if (fields.every(field => labels.has(field)))
-          return t(prefix).replace(/[:：]$/, '') + (language === 'en' ? ': ' : '：') + fields.map(t).join(language === 'en' ? ', ' : '、');
+          return t(prefix).replace(/[:：]$/, '') + (language === 'en' ? ': ' : '：') + fields.map(field => t(field)).join(language === 'en' ? ', ' : '、');
       }
     }
+    // 计价说明可在档位公式后再附加最低或封顶金额。
+    const limit = text.match(/^(.+)，(低于最低收费按|超过封顶按) ([0-9.]+)$/);
+    if (limit) return t(limit[1]) + (language === 'en' ? ', ' : '，') + t(limit[2] + ' ' + limit[3]);
     for (const {parts, slots, pair} of formats) {
+      if (parts[1] === '月' && !/^\d+月\d+日 /.test(text)) continue;
       if (!text.startsWith(parts[0]) || !text.endsWith(parts.at(-1))) continue;
       let pos = parts[0].length;
       const values = {};
@@ -55,7 +59,7 @@
         values[slots[i]] = text.slice(pos, end);
         pos = end + next.length;
       }
-      if (pos === text.length) return pair[column].replace(/\{\d+\}/g, key => values[key]);
+      if (pos === text.length) return pair[column].replace(/\{\d+\}/g, key => typeof formatValue === 'function' ? formatValue(values[key]) : values[key]);
     }
     return text;
   }
@@ -68,7 +72,8 @@
     const previous = fields?.get(attr);
     const source = previous?.display === current ? previous.source : current;
     const value = source.trim();
-    const display = source.replace(value, () => t(value));
+    const watch = !attr && node.parentElement?.closest?.('#report-list, #watch-list, .ship-monitor');
+    const display = source.replace(value, () => watch ? FPLocale.watchText(value) : t(value));
     if (display === current) return;
     if (!fields) originals.set(node, fields = new Map());
     fields.set(attr, {source, display});
@@ -115,7 +120,7 @@
   const controls = '<div class="fp-preferences">' + picker + '<div class="theme" role="group" aria-label="白天 / 黑夜">' +
     '<button type="button" data-theme-set="day" aria-label="白天模式"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3"/></svg>白天</button>' +
     '<button type="button" data-theme-set="night" aria-label="黑夜模式"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 10.2A5.5 5.5 0 0 1 5.8 3.5 5.5 5.5 0 1 0 12.5 10.2Z"/></svg>黑夜</button></div></div>';
-  globalThis.FPLocale = {add, t, controls, picker, get language() { return language; }};
+  globalThis.FPLocale = {add, t, hasLabel: key => labels.has(key), controls, picker, get language() { return language; }};
   add({
   "白天 / 黑夜": ["白天 / 黑夜", "Day / night"],
   "FreightPilot 标志": ["FreightPilot 標誌", "FreightPilot logo"],

@@ -50,6 +50,7 @@ function watchCard(w, onStop) {
   const head = el('div', undefined, 'watch-head');
   card.id = 'watch-' + w.id;
   const title = el('h3', w.bill);
+  title.translate = false;
   if (w.customer) title.append(el('small', ' · ' + w.customer));
   head.append(title, el('span', STATUS[w.status] || w.status, 'badge ' + (w.status === 'active' ? 'ok' : 'neutral')));
   if (w.alerts) head.append(el('span', w.alerts + ' 条突发情况未读', 'badge warn'));
@@ -178,7 +179,8 @@ if (typeof document !== 'undefined' && document.querySelector('meta[name="shipme
     const ids = new Set(data.reports.map(r => r.id));
     if (seen && 'Notification' in window && Notification.permission === 'granted') {
       for (const r of data.reports.filter(r => !r.read && !r.superseded && !seen.has(r.id)).slice(0, 5).reverse()) {
-        new Notification((LEVEL[r.level] || '') + '｜' + r.title, {body: r.detail, tag: r.id});
+        const display = globalThis.FPLocale?.watchText || (text => text);
+        new Notification(display(LEVEL[r.level] || '') + '｜' + display(r.title), {body: display(r.detail), tag: r.id});
       }
     }
     seen = ids;

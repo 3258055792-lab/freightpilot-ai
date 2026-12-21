@@ -120,3 +120,53 @@ test('textarea placeholders change language without replacing original or unsave
     assert.equal(input.value, '管理员');
   }
 });
+
+test('monitoring replay translates the actual reports, including changed and expired alerts', async () => {
+  const {shipmentDemoSource, demoWatchBills} = await import('../../../prototype/agent/shipment-demo-source.mjs');
+  const {newWatch, checkWatch, reportsForView} = await import('../../../prototype/agent/shipment-watch.mjs');
+  const {locale, change} = page('en');
+  const reports = [];
+  let now = Date.UTC(2026, 11, 1);
+  const source = shipmentDemoSource({clock: () => now});
+  const watches = [...demoWatchBills, 'DEMO-BR-1234567890'].map(bill => newWatch({bill}, now));
+  for (let step = 0; step < 12; step++) {
+    for (const w of watches) await checkWatch({reports}, w, source, now);
+    now += 20000;
+  }
+  const items = reportsForView(watches, reports);
+  assert.ok(items.some(r => r.superseded && r.key.startsWith('eta:')));
+  assert.ok(items.some(r => r.key.startsWith('cutoff-near:') && r.customerDraft));
+  assert.ok(items.some(r => r.key.startsWith('rolled:')));
+  const original = JSON.stringify(items);
+  const lines = items.flatMap(r => [r.title, r.detail, ...r.actions, r.superseded && '历史记录 · ' + r.superseded]).filter(Boolean);
+  for (const line of lines) assert.doesNotMatch(locale.watchText(line), /\p{Script=Han}/u, line + ' → ' + locale.watchText(line));
+  assert.match(locale.watchText('DEMO-WATCH-002 距截关 20 小时，还有 1 个箱子没进港'), /DEMO-WATCH-002 .*20 h.*1/);
+  assert.equal(locale.watchText('预计 12月22日 17:30'), 'Estimated 12/22 17:30');
+  assert.equal(locale.watchText('备注：登录 20 小时'), 'Notes: 登录 20 小时');
+  change('zh-TW');
+  for (const line of lines) assert.doesNotMatch(locale.watchText(line), /[柜关装进时预计货还转发运余]/u, line);
+  change('zh-CN');
+  for (const line of lines) assert.equal(locale.watchText(line), line);
+  assert.equal(JSON.stringify(items), original);
+});
+
+test('dynamic counts, demo hints, rate bands and quote validation use complete messages', () => {
+  const {locale, change} = page('en');
+  assert.equal(locale.t('3 条未读，其中突发 1 条'), '3 unread · Alerts: 1');
+  assert.equal(locale.t('3 条未读'), '3 unread');
+  assert.equal(locale.t('0–5 档：1.5 m3 × 120，低于最低收费按 240'), 'Tier 0–5: 1.5 m3 × 120, minimum charge applied: 240');
+  assert.equal(locale.t('最低 240'), 'Minimum 240');
+  assert.equal(locale.t('15 – 以上'), '15 and above');
+  assert.equal(locale.t('合计 35.00 CNY + 360.00 USD'), 'Total 35.00 CNY + 360.00 USD');
+  assert.equal(locale.t('0–5 档：3 m3 × 120'), 'Tier 0–5: 3 m3 × 120');
+  for (const text of [
+    '演示提单（合成数据，开始监控后每 20 秒推进一步）：DEMO-WATCH-001、DEMO-WATCH-002。001 正常走完全程，002 演示截关临近和甩柜，003 演示改箱和海关查验。',
+    '已开始监控 DEMO-WATCH-002。', '按档位，边界：下限不含，单位 m3', '运价已于 2026-12-06 到期',
+    '报价有效期不能晚于运价本身的有效期（2026-12-06）', '报价单已过期，请重新试算并预览'
+  ]) assert.doesNotMatch(locale.t(text), /\p{Script=Han}/u);
+  change('zh-TW');
+  assert.equal(locale.t('体积计重系数必须大于零'), '體積計重係數必須大於零');
+  let dict;
+  runInNewContext(read('messages.js'), {FPLocale: {add: messages => { dict = messages; }}});
+  for (const [key, [tw]] of Object.entries(dict)) assert.doesNotMatch(tw, /[于余范柜采]|注明|備注|系數/, key);
+});
