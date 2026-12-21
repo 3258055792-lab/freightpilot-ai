@@ -149,7 +149,19 @@ export function compare(f,rules){return CHANNELS.map(channel=>{
  const base=Math.max(quantity*r.rate,r.min),extra=r.surcharges.reduce((s,x)=>s+x.amount,0);
  return{channel,status:'可直接计算',reason:r.demo?'演示规则 · 非真实运价':'已人工核验的导入规则',rule:r,quantity,base,extra,total:Math.round((base+extra)*100)/100};
  });}
-export function newCase(name='新客户询价'){return{id:crypto.randomUUID(),name,created:new Date().toISOString(),version:1,text:'',fields:emptyFields(),evidence:{},classification:'候选分类',trial:'未生成',quote:'草稿',order:'未下单',exception:'无异常',approval:'未申请',logs:[],events:[],selected:'',locked:false};}
+// Plain HTTP on a trusted LAN may expose getRandomValues without randomUUID.
+// Keep a standard UUID v4 for local workflow records, including cloned cases.
+function caseId(){
+ const source=globalThis.crypto;
+ if(typeof source?.randomUUID==='function')return source.randomUUID();
+ if(typeof source?.getRandomValues!=='function')throw Error('当前浏览器无法生成案例编号，请通过 HTTPS 打开工作台。');
+ const bytes=source.getRandomValues(new Uint8Array(16));
+ bytes[6]=(bytes[6]&0x0f)|0x40;
+ bytes[8]=(bytes[8]&0x3f)|0x80;
+ const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+ return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+export function newCase(name='新客户询价'){return{id:caseId(),name,created:new Date().toISOString(),version:1,text:'',fields:emptyFields(),evidence:{},classification:'候选分类',trial:'未生成',quote:'草稿',order:'未下单',exception:'无异常',approval:'未申请',logs:[],events:[],selected:'',locked:false};}
 export function log(c,action,actor,details=''){c.logs.push({at:new Date().toISOString(),action,actor,details,version:c.version});}
 export function edit(c,fields,actor,action='人工修改',status){
  if(c.locked)throw Error('版本已锁定，请复制为新案例');

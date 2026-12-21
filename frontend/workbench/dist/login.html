@@ -199,9 +199,9 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 .theme button:not([aria-pressed=true]):hover{color:var(--ink)}
 @media (max-width:1400px){.card{width:470px}}
 /* 手机：从上到下排成一列，可以滚动；地球仍在背后转，开场动画、扫描线和拒绝/欢迎特效都保留 */
-@media (max-width:720px){
+@media screen and (max-width:960px), screen and (max-height:660px){
   body{overflow-x:hidden;overflow-y:auto}
-  .stage{height:auto;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;gap:18px;padding:64px 16px calc(24px + env(safe-area-inset-bottom));box-sizing:border-box}
+  .stage{width:min(100%,600px);margin-inline:auto;height:auto;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;gap:18px;padding:64px 16px calc(24px + env(safe-area-inset-bottom));box-sizing:border-box}
   .vline,.log{display:none}
   .title{position:relative;left:auto;top:auto}
   .title svg{width:44px;height:44px;margin-bottom:14px}
@@ -232,10 +232,31 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
   .foot{position:relative;right:auto;bottom:auto;justify-content:center;order:6}
   .subtitle{position:relative;bottom:auto;white-space:normal;order:4}
   .subtitle b{font-size:15px}
-  .theme{right:16px;top:12px}
+  .theme{position:absolute;right:16px;top:12px}
   html[data-theme=day] body{cursor:auto}
 }
-@media (max-width:359px){.clock{display:none}.title h1{font-size:25px}}
+@media screen and (max-width:410px){.clock .date{display:none}.time{font-size:38px}}
+@media screen and (max-width:359px){
+  .clock,.avatar{display:none}
+  .title h1{font-size:25px}
+  .keybar button{padding:0 12px}
+}
+@media screen and (min-width:540px) and (max-height:520px){
+  .stage{width:min(100%,620px);padding-block:12px 18px;gap:10px}
+  .title{display:flex;align-items:center;gap:12px;min-height:30px}
+  .title svg{width:30px;height:30px;margin:0}
+  .title h1{font-size:21px}
+  .title .sub,.title .big,.clock,.section,.foot,.subtitle,.ctop,.avatar{display:none}
+  .card{margin:0;padding:12px 18px}
+  .tagrow,.who{margin-top:0}
+  .who{margin-top:10px}
+  .id{display:flex;gap:16px;align-items:center;justify-content:space-between}
+  .id dl{margin:0;max-width:60%;flex:1}
+  .keyhead,.switch{margin-top:10px}
+  .switch{padding-top:8px}
+  .keybar,.hint{margin-top:6px}
+  .roletabs{flex:none}
+}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition:none!important}}
 
 /* ---------- 登录失败：地球外圈一道红色冲击环 + 一条红色扫描带，地球中间闪一下「口令不对」 ---------- */
@@ -255,7 +276,7 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 @keyframes deny-glitch{0%,14%,100%{transform:none;clip-path:none}4%{transform:translateX(-6px);clip-path:inset(0 0 55% 0)}8%{transform:translateX(5px);clip-path:inset(45% 0 0 0)}11%{transform:translateX(-2px)}}
 html[data-theme=day] #deny .word span{color:var(--ink)}
 /* 手机：原规则在上面的 720px 段里被后面的 nowrap 覆盖，字跟着地球偏右被裁。这里放在后面，居中、缩字号，并盖在卡片上面 */
-@media (max-width:720px){#deny{z-index:6}#deny .word{left:50%;top:var(--wy,var(--cy));width:calc(100vw - 32px);white-space:normal;padding:8px 0;background:color-mix(in srgb,var(--bg) 84%,transparent);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);border-top:1px solid var(--red);border-bottom:1px solid var(--red)}#deny .word b{font-size:clamp(22px,7.2vw,30px);letter-spacing:.08em}#deny .word span{letter-spacing:.12em}}
+@media screen and (max-width:960px), screen and (max-height:660px){#deny{z-index:6}#deny .word{left:50%;top:var(--wy,var(--cy));width:calc(100vw - 32px);white-space:normal;padding:8px 0;background:color-mix(in srgb,var(--bg) 84%,transparent);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);border-top:1px solid var(--red);border-bottom:1px solid var(--red)}#deny .word b{font-size:clamp(22px,7.2vw,30px);letter-spacing:.08em}#deny .word span{letter-spacing:.12em}}
 
 /* ---------- 登录成功：地球散开后，屏幕中间「欢迎回来，管理员 / 操作员」 ---------- */
 #welcome{position:fixed;inset:0;z-index:60;display:grid;place-items:center;pointer-events:none;opacity:0}

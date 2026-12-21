@@ -73,3 +73,6 @@
  .ship-row{padding:12px;gap:8px}
  .ship-code{font-size:12px}
 }
+@media screen and (max-width:1024px) and (pointer:coarse){
+ .ship-form input:not([type=checkbox]){font-size:16px}
+}
