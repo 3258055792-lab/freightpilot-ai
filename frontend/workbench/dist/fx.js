@@ -5,12 +5,17 @@ const amount = document.querySelector('#amount');
 const result = document.querySelector('#result');
 const details = document.querySelector('#details');
 const currencies = ['USD', 'CNY', 'EUR', 'GBP', 'JPY', 'HKD', 'BRL', 'AUD', 'CAD', 'CHF', 'SGD'];
-const names = new Intl.DisplayNames(['zh-CN'], {type: 'currency'});
-for (const code of currencies) {
+function nameCurrencies() {
+  const names = new Intl.DisplayNames([document.documentElement.lang || 'zh-CN'], {type: 'currency'});
   for (const select of [base, quote]) {
-    select.add(new Option(code + ' · ' + names.of(code), code));
+    for (const option of select.options) option.textContent = option.value + ' · ' + names.of(option.value);
   }
 }
+for (const code of currencies) {
+  for (const select of [base, quote]) select.add(new Option(code, code));
+}
+nameCurrencies();
+window.addEventListener('freightpilot:language', nameCurrencies);
 quote.value = 'CNY';
 const offline=Boolean(document.querySelector('meta[name="local-mode"]'));
 const manual=document.querySelector('#manual-rate');

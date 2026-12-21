@@ -152,6 +152,7 @@ function cardRow(card) {
   box.setAttribute('aria-label', '选择 ' + card.id);
   box.addEventListener('change', () => { box.checked ? selected.add(card.id) : selected.delete(card.id); updateSelection(); });
   const name = element('div', undefined, 'crow-name');
+  name.translate = false;
   name.append(element('b', card.id), element('span', card.name, 'tiny'));
   const flags = element('div', undefined, 'crow-flags');
   for (const text of issues(card)) flags.append(element('span', text, text.includes('拒运') ? 'flag bad' : 'flag'));
@@ -187,7 +188,9 @@ function renderSheets() {
     section.addEventListener('toggle', () => { section.open ? closedSheets.delete(sheet) : closedSheets.add(sheet); updateSelection(); });
     const head = element('summary');
     const pendingIds = cards.filter(c => c.review.state !== 'confirmed').map(c => c.id);
-    head.append(element('h2', sheet), element('span', cards.length + ' 张' + (pendingIds.length ? ' · ' + pendingIds.length + ' 张未确认' : ' · 全部已确认'), 'fold-meta'));
+    const title = element('h2', sheet);
+    if (sheet !== '未注明工作表') title.translate = false;
+    head.append(title, element('span', cards.length + ' 张' + (pendingIds.length ? ' · ' + pendingIds.length + ' 张未确认' : ' · 全部已确认'), 'fold-meta'));
     const all = element('button', '选中本表未确认', 'quiet pick-all');
     all.type = 'button';
     all.disabled = !pendingIds.length;
@@ -219,7 +222,11 @@ function renderBook(data) {
   document.querySelector('#books-meta').textContent = '当前：运价簿 ' + data.number;
   const sheets = [...new Set(data.cards.map(c => c.import?.sheet).filter(Boolean))];
   const keep = sheetFilter.value;
-  sheetFilter.replaceChildren(element('option', '全部'), ...sheets.map(s => element('option', s)));
+  sheetFilter.replaceChildren(element('option', '全部'), ...sheets.map(s => {
+    const item = element('option', s);
+    item.translate = false;
+    return item;
+  }));
   sheetFilter.options[0].value = '';
   sheetFilter.value = sheets.includes(keep) ? keep : '';
   renderSheets();
@@ -231,7 +238,7 @@ function renderBook(data) {
     ? table(['位置', '处理', '原文', '内容'], specials) : element('p', '没有。', 'empty'));
   const select = quoteForm.elements.card;
   const confirmed = data.cards.filter(c => c.review.state === 'confirmed');
-  select.replaceChildren(...confirmed.map(c => { const o = element('option', c.id + ' · ' + c.name); o.value = c.id; return o; }));
+  select.replaceChildren(...confirmed.map(c => { const o = element('option', c.id + ' · ' + c.name); o.translate = false; o.value = c.id; return o; }));
   quoteForm.querySelector('button').disabled = !confirmed.length;
   document.querySelector('#events-meta').textContent = data.events.length + ' 条';
   document.querySelector('#events').replaceChildren(data.events.length

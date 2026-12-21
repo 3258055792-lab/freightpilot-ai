@@ -121,7 +121,9 @@ function reportItem(r, onRead) {
     const box = el('details', undefined, 'report-draft');
     box.dataset.report = r.id;
     box.open = r.open;
-    box.append(el('summary', '给客户的说明草稿（核对后自己发送，系统不会自动发）'), el('p', r.customerDraft));
+    const draft = el('p', r.customerDraft);
+    draft.translate = false;
+    box.append(el('summary', '给客户的说明草稿（核对后自己发送，系统不会自动发）'), draft);
     const copy = el('button', '复制草稿');
     copy.type = 'button';
     copy.onclick = async () => { try { await navigator.clipboard.writeText(r.customerDraft); copy.textContent = '已复制'; } catch { copy.textContent = '复制失败，请手动选中'; } };
@@ -169,7 +171,7 @@ if (typeof document !== 'undefined' && document.querySelector('meta[name="shipme
   };
   const markRead = async ids => { try { render(await send('/reports/read', ids === 'all' ? {all: true} : {ids})); } catch (e) { status.textContent = e.message; } };
   const stop = async w => {
-    if (!confirm('停止监控 ' + w.bill + '？停止后不再查询和汇报。')) return;
+    if (!confirm((globalThis.FPLocale?.t || (v => v))('停止监控 ' + w.bill + '？停止后不再查询和汇报。'))) return;
     try { render(await send('/watches/' + w.id + '/stop')); } catch (e) { status.textContent = e.message; }
   };
   function notify(data) {
@@ -201,7 +203,7 @@ if (typeof document !== 'undefined' && document.querySelector('meta[name="shipme
     }
     const paused = '箱货跟踪尚未接入数据来源，监控暂停。';
     if (data.enabled === false) status.textContent = paused;
-    else if (data.enabled && status.textContent === paused) status.textContent = '';
+    else if (data.enabled && status.textContent === (globalThis.FPLocale?.t(paused) ?? paused)) status.textContent = '';
   }
   async function refresh() {
     const previous = last;

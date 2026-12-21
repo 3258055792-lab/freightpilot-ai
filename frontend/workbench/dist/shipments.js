@@ -15,6 +15,7 @@ function el(tag,text,cls){
   if(cls)node.className=cls;
   return node;
 }
+function raw(node){node.translate=false;return node;}
 function group(cls,...children){
   const div=el('div',null,cls);
   div.append(...children.filter(Boolean));
@@ -55,7 +56,7 @@ function list(data){
     const matches=data.items.filter(i=>[i.id,i.number,i.customer,i.tracking?.bill,i.route?.country].some(v=>v?.toLowerCase().includes(needle)));
     items.replaceChildren(...matches.map(i=>{
       const a=link('', 'shipments.html?id='+encodeURIComponent(i.id),'ship-row');
-      a.append(group('',el('strong',i.customer||'询价第 '+i.revision+' 版'),el('span',i.id,'ship-code')),
+      a.append(group('',i.customer?raw(el('strong',i.customer)):el('strong','询价第 '+i.revision+' 版'),el('span',i.id,'ship-code')),
         group('',el('span',route(i.route)),tiny(join([i.number,i.tracking?.bill])||date(i.opened))),
         badge(stage(i),i.decision==='reject'?'warn':i.ordered?'ok':''),el('span','→'));
       return a;
@@ -90,11 +91,11 @@ function quoteSummary(q){
   const source=q.source;
   const card=group('ship-block',group('ship-line',el('h2','客户报价'),badge(decision[q.decision]||'待审核',q.decision==='approve'?'ok':'warn')),
     el('strong',totals(q),'ship-amount'),tiny(join([q.number,'有效至 '+q.validUntil,q.notice])));
-  for(const line of q.lines)card.append(group('ship-line ship-fee',el('span',line.name),el('b',line.currency+' '+line.amount)));
+  for(const line of q.lines)card.append(group('ship-line ship-fee',raw(el('span',line.name)),el('b',line.currency+' '+line.amount)));
   if(q.pending.length)card.append(tiny('待核费用 · '+q.pending.map(p=>p.name).join('、')));
   const details=el('details');
   details.append(el('summary','查看运价依据与条款'),tiny('运价簿 '+source.book+' · '+source.card),
-    tiny(join([source.file,...source.cells.map(c=>c.sheet+'!'+c.cell)])),tiny(provenance(source)),...q.terms.map(tiny));
+    tiny(join([source.file,...source.cells.map(c=>c.sheet+'!'+c.cell)])),tiny(provenance(source)),...q.terms.map(term=>raw(tiny(term))));
   card.append(details);
   if(q.reviewedAt)card.append(tiny(join([q.reviewedBy,date(q.reviewedAt),decision[q.decision]])));
   return card;
@@ -196,7 +197,7 @@ function monitoring(data){
     const block=group('ship-alert',el('b',(current?'异常预警 · ':'历史预警 · ')+alert.title),el('p',alert.detail));
     if(current){
       for(const action of alert.actions)block.append(tiny(action));
-      if(alert.customerDraft)block.append(el('strong','给客户的说明草稿 · 未发送'),el('p',alert.customerDraft));
+      if(alert.customerDraft)block.append(el('strong','给客户的说明草稿 · 未发送'),raw(el('p',alert.customerDraft)));
     }
     section.append(block);
   }
@@ -232,7 +233,7 @@ function detail(data){
   const facts=data.inquiries[0].facts;
   const restore=[...root.querySelectorAll('details')].map(d=>d.open);
   root.replaceChildren(group('ship-line',el('span',data.id,'ship-code'),badge('询价第 '+data.revision+' 版')),
-    el('h1',q?.customer||'同票跟进'),tiny(join([q?route(q.route):facts.destination_country,facts.category,cargo(q?.cargo||facts)])),
+    q?.customer?raw(el('h1',q.customer)):el('h1','同票跟进'),tiny(join([q?route(q.route):facts.destination_country,facts.category,cargo(q?.cargo||facts)])),
     steps(data,q),group('ship-grid',q?quoteSummary(q):group('ship-block',el('h2','模型询价'),tiny(join([date(data.opened),facts.card]))),nextAction(data,q)));
   if(data.watch)root.append(monitoring(data));
   root.append(audit(data));

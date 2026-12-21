@@ -6,6 +6,9 @@
   <title>客户报价单 · FreightPilot</title>
   <script>try{var t=localStorage.getItem('freightpilot-theme');if(t!=='day'&&t!=='night')t=matchMedia('(prefers-color-scheme: light)').matches?'day':'night';document.documentElement.dataset.theme=t}catch(e){}</script>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="preferences.css">
+  <script src="locale.js"></script>
+  <script src="messages.js"></script>
 </head>
 <body class="qs-page">
   <div class="shell">
@@ -48,7 +51,7 @@
         <a class="qs-next" id="qs-next" hidden>登记客户确认并下单 →</a>
         </div>
       </div>
-      <article id="qs-sheet" class="quote-sheet spaced"></article>
+      <article translate="no" id="qs-sheet" class="quote-sheet spaced"></article>
     </section>
   </main>
   </div>

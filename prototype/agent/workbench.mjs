@@ -41,6 +41,9 @@ files.set('quote-sheet.html', 'text/html');
 files.set('quote-sheet.js', 'text/javascript');
 files.set('rates-review.js', 'text/javascript');
 files.set('nav.js', 'text/javascript');
+files.set('messages.js', 'text/javascript');
+// 登录和注册也需要偏好控件，登录前仅提供这两个静态文件。
+const publicAssets=new Map([['/locale.js','text/javascript'],['/preferences.css','text/css']]);
 files.set('login.html', 'text/html');
 files.set('accounts.html', 'text/html');
 files.set('accounts.js', 'text/javascript');
@@ -335,6 +338,11 @@ async function handleRequest(req,res,{origin,trackingSource:fixedSource,tracking
     if('http://'+req.headers.host!==origin)return json(403,{error:'仅本机使用'});
     const url=new URL(req.url,origin);
     const path=url.pathname;
+    if(req.method==='GET'&&publicAssets.has(path)){
+      const body=await readFile(new URL('../../frontend/workbench/dist'+path,import.meta.url));
+      res.writeHead(200,{'Content-Type':publicAssets.get(path)+'; charset=utf-8','Cache-Control':'no-store'});
+      return res.end(body);
+    }
     const who=currentUser(req,auth);
     const user=who?.name;
     const owner=auth?.sessions.get(cookies(req)[auth.cookie]);

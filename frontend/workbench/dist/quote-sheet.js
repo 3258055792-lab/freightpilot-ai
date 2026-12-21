@@ -279,7 +279,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     updateClock();
-    if (trial && previousNumber && !window.confirm('生成新版将使 ' + previousNumber + ' 停止导出和下单。是否继续？')) return;
+    if (trial && previousNumber && !window.confirm((globalThis.FPLocale?.t || (v => v))('生成新版将使 ' + previousNumber + ' 停止导出和下单。是否继续？'))) return;
     if (trial) flow.preview();
   });
 
