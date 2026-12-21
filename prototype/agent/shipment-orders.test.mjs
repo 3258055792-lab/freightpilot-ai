@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {addOperator,createInvite,register,setPerms} from './operators.mjs';
 import {storePython} from './rate-store-client.mjs';
 import {shipmentDemoSource} from './shipment-demo-source.mjs';
-import {checkWatch,newWatch,readWatchStore} from './shipment-watch.mjs';
+import {checkWatch,newWatch,readWatchStore,reportsForView,writeWatchStore} from './shipment-watch.mjs';
 import {currentAlert} from './shipment-orders.mjs';
 import {startWorkbench} from './workbench.mjs';
 
@@ -243,4 +243,58 @@ test('ordinary binding uses an existing successful own watch and never calls a p
   assert.equal((await bind('DEMO-WATCH-004')).watch.id,linked.watch.id);
   assert.equal(lookups,3);
   assert.equal(readWatchStore(h.watchFile).watches.length,3);
+});
+
+test('order alerts and the watch report page agree as one synthetic box arrives, is picked up and returned', async () => {
+  const {reportForDisplay,visibleReports}=await import('../../frontend/workbench/dist/tracking-watch.js');
+  let clock=Date.UTC(2026,11,21,5,57,15);
+  const demo=shipmentDemoSource({stepSeconds:20,clock:()=>clock});
+  const watch=Object.assign(newWatch({bill:'DEMO-BR-5A1E000001',by:'合成甲'},clock),{synthetic:true});
+  demo.startShipment(watch.bill,watch.createdAt);
+  const store={watches:[watch],reports:[]};
+  const dir=mkdtempSync(join(tmpdir(),'fp-stale-'));
+  const watchFile=join(dir,'watch.json');
+  const server=startWorkbench({port:0,watchFile,watchSeconds:0,trackingSource:demo});
+  try{
+    await once(server,'listening');
+    const url='http://127.0.0.1:'+server.address().port+'/watches';
+    const served=async input=>{
+      writeWatchStore(watchFile,input);
+      const page=await (await nativeFetch(url)).json();
+      return visibleReports(page.reports,true);
+    };
+    const shown=(list,r)=>reportForDisplay(list.find(x=>x.id===r.id),new Set([r.id]));
+    const seen={};
+    for(let step=0;step<=11;step++){
+      await checkWatch(store,watch,demo,clock);
+      const list=await served(store);
+      for(const r of store.reports.filter(r=>/^(eta|lfd):/.test(r.key))){
+        const current=currentAlert(watch,r),ui=shown(list,r);
+        assert.ok(ui,'history stays listed');
+        assert.equal(Boolean(ui.actions.length||ui.customerDraft||ui.open),current,step+' '+r.key);
+        (seen[r.key.slice(0,3)]||=[]).push(step+':'+current);
+      }
+      clock+=20000;
+    }
+    assert.equal(watch.status,'done');
+    // In transit the delay draft stays; arrival retires it; free time holds until pickup.
+    assert.deepEqual(seen.eta,['6:true','7:false','8:false','9:false','10:false','11:false']);
+    assert.deepEqual(seen.lfd,['7:true','8:true','9:true','10:false','11:false']);
+    // A finished record written before this fix, already read, still hides the draft and keeps its text.
+    const old=structuredClone(store);
+    const eta=old.reports.find(r=>r.key.startsWith('eta:'));
+    delete eta.superseded;
+    eta.read=true;
+    const ui=shown(await served(old),eta);
+    assert.equal(ui.customerDraft,'');
+    assert.deepEqual(ui.actions,[]);
+    assert.equal(ui.read,true);
+    assert.ok(ui.superseded);
+    const kept=readWatchStore(watchFile).reports.find(r=>r.id===eta.id);
+    assert.ok(kept.customerDraft&&!kept.superseded,'stored original is untouched');
+    assert.equal(reportsForView([watch],old.reports).length,old.reports.length);
+  }finally{
+    await new Promise(r=>{server.close(r);server.closeAllConnections();});
+    rmSync(dir,{recursive:true,force:true});
+  }
 });
