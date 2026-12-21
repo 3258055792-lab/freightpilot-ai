@@ -137,6 +137,9 @@ function inputField(label,name,placeholder,size){
   const input=el('input');
   input.name=name;
   input.autocomplete='off';
+  input.setAttribute('autocorrect','off');
+  input.setAttribute('autocapitalize','none');
+  input.spellcheck=false;
   input.required=true;
   input.placeholder=placeholder;
   input.maxLength=size;

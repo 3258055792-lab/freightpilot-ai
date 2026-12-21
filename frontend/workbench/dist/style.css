@@ -207,7 +207,7 @@ pre{font-size:12px;white-space:pre-wrap;word-break:break-word;color:var(--text);
 
 /* Responsive */
 @media(min-width:1500px){.content{padding-top:48px}.hero{padding:36px 40px}.stat{padding:24px}}
-@media(max-width:1100px){.shell{grid-template-columns:200px 1fr}.sidebar{padding:24px 10px}.content{padding:28px}.topbar{padding:0 28px}.grid{grid-template-columns:1fr}.status-grid{grid-template-columns:repeat(3,1fr)}.brand strong{font-size:19px}.stats{gap:10px}}
+@media(max-width:1100px){.shell{grid-template-columns:200px 1fr}.sidebar{padding:24px 10px}.content{padding:28px}.topbar{padding:0 28px}.grid{grid-template-columns:minmax(0,1fr)}.status-grid{grid-template-columns:repeat(3,1fr)}.brand strong{font-size:19px}.stats{gap:10px}}
 @media(max-width:720px){.shell{display:block}.sidebar{position:static;height:auto;padding:14px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 14px}.sidebar-foot{display:none}.nav{margin:0 -14px}.topbar{height:56px;padding:0 18px}.topbar .pill{display:none}.content{padding:24px 16px}.heading{align-items:flex-start;flex-direction:column}h1{font-size:26px}.hero{padding:22px;align-items:flex-start;flex-direction:column}.hero h2{font-size:20px}.stats{grid-template-columns:1fr 1fr}.form-grid{grid-template-columns:1fr 1fr}.status-grid{grid-template-columns:1fr 1fr}.card-body{padding:18px}.demo-layout{display:block}.demo-side{display:flex;overflow:auto;margin-bottom:20px;gap:6px}.demo-side button{min-width:125px}.traces{grid-template-columns:1fr}.top-actions>span{display:none}.footer{flex-direction:column}.form-grid .full{grid-column:1/-1}}
 @media print{.sidebar,.topbar,button,.filters,.file-label,.footer{display:none!important}.shell{display:block}.content{padding:0}.card{break-inside:avoid}.grid{display:block}body{background:white}}
 
@@ -492,8 +492,8 @@ a.stat:hover .stat-label span{color:var(--clay);transform:translateX(3px)}
 .signed-in button{padding:4px 10px;font-size:12px}
 #reviewer[readonly]{background:var(--well);cursor:default}
 /* 货箱监控与汇报 */
-.watch-list{display:grid;gap:14px;margin-top:14px}
-.watch-card{border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;background:var(--surface)}
+.watch-list{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:14px}
+.watch-card{min-width:0;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;background:var(--surface)}
 .watch-card.has-alerts{border-left:4px solid var(--amber)}
 .watch-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .watch-head h3{margin:0;font-size:16px}
@@ -506,8 +506,8 @@ a.stat:hover .stat-label span{color:var(--clay);transform:translateX(3px)}
 .report-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .report-bar h2{margin:0;margin-right:auto}
 .report-bar small{font-size:13px;color:var(--muted);font-weight:400}
-.report-list{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:10px}
-.report{border:1px solid var(--line-soft);border-radius:var(--radius);padding:12px 14px;background:var(--surface)}
+.report-list{list-style:none;padding:0;margin:14px 0 0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.report{min-width:0;overflow-wrap:anywhere;border:1px solid var(--line-soft);border-radius:var(--radius);padding:12px 14px;background:var(--surface)}
 .report.unread{box-shadow:inset 3px 0 0 var(--clay)}
 .report.critical{border-color:var(--red)}
 .report-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -655,3 +655,47 @@ html[data-theme=night] .globe-stage{background:radial-gradient(ellipse at 50% 45
 }
 @keyframes drawer-in{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.nav-toggle i{transition:none}.sidebar.menu-open>.nav,.sidebar.menu-open>.sidebar-foot{animation:none}}
+
+/* Keep the whole watch visible in the available column, even inside a grid. */
+@media screen and (max-width:900px){
+  .content table.watch-boxes{display:table;table-layout:fixed;width:100%;overflow:visible}
+  .content .watch-boxes th,.content .watch-boxes td{padding:9px 3px;white-space:normal;overflow-wrap:anywhere;vertical-align:top;line-height:1.5}
+  .watch-boxes th:first-child{width:34%}
+  .watch-boxes th:nth-child(2){width:17%}
+  .watch-boxes th:nth-child(3){width:22%}
+  .watch-boxes th:last-child{width:27%}
+  .watch-head>*{min-width:0}
+  .watch-head h3 small{display:inline-block;max-width:100%}
+  #watch-form,.qs-page .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #watch-form label:has(input[type=datetime-local]),#watch-form label:has(input[name=note]){grid-column:1/-1}
+  #watch-form input,.qs-page input[type=date]{min-width:0;max-width:100%;box-sizing:border-box;min-height:44px}
+  .report .badge{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+  .watch-card>a{display:inline-block;max-width:100%;padding-block:8px;line-height:1.5}
+  .inquiry-dialog{max-height:calc(100dvh - 32px)}
+}
+/* iOS Safari 把原生日期框按 content-box 算宽（真机：设 352 实绘 376），box-sizing 对它无效。
+   保留原生外观，选择器才能点开；只在 iOS 上扣掉左右内边距 11px×2 和边框 1px×2。 */
+@supports (-webkit-touch-callout:none){
+  @media screen and (max-width:900px){
+    input[type=date],input[type=datetime-local]{width:calc(100% - 24px);max-width:calc(100% - 24px)}
+  }
+}
+@media screen and (max-width:720px){
+  #watch-panel,#report-panel{padding:14px 10px}
+  .watch-card{padding:14px 10px}
+  .watch-card .tracking-fields{column-gap:12px;grid-template-columns:max-content minmax(0,1fr)}
+  .watch-card .watch-steps{row-gap:6px}
+  .watch-card .watch-head{gap:6px}
+  .content{padding-bottom:calc(54px + env(safe-area-inset-bottom,0px))}
+  .qs-page .form-grid>label:has(input[type=date]){grid-column:1/-1}
+}
+@media screen and (max-width:359px){
+  .content .watch-boxes td{font-size:12px}
+  .qs-page .form-grid,#watch-form{grid-template-columns:minmax(0,1fr)}
+}
+@media screen and (min-width:721px) and (max-width:1100px){
+  .sidebar .nav{margin-inline:-10px}
+}
+@media screen and (min-width:721px) and (max-width:1024px) and (pointer:coarse){
+  input,select,textarea{font-size:16px}
+}

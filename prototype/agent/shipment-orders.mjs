@@ -1,7 +1,7 @@
 // Only the signed-in quote operator can open their file. Delivery reports
 // stay in the existing watcher store, joined by the locked order and quote.
 import {rateStore} from './rate-store-client.mjs';
-import {checkWatch,newWatch,publicWatch,readWatchStore,writeWatchStore} from './shipment-watch.mjs';
+import {checkWatch,newWatch,publicWatch,readWatchStore,reportsForView,staleReason,writeWatchStore} from './shipment-watch.mjs';
 
 const billFor=id=>'DEMO-BR-'+id.split('-').at(-1);
 const linkFor=(watch,order)=>watch.shipmentId===order.id && watch.shipmentQuote===order.number;
@@ -9,7 +9,7 @@ const linkFor=(watch,order)=>watch.shipmentId===order.id && watch.shipmentQuote=
 // Never revive an old pickup instruction after a hold, pickup, or data loss.
 // Arrival ends a delay alert, but starts the destination free-time window.
 export function currentAlert(watch,report){
-  if(watch.status!=='active'||watch.failures||watch.missingSince||report.superseded||report.kind!=='exception')return false;
+  if(watch.status!=='active'||watch.failures||watch.missingSince||staleReason(watch,report)||report.kind!=='exception')return false;
   const snap=watch.snapshot;
   if(!snap)return false;
   if(report.key.startsWith('lfd:'))return !!snap.lastFreeDay&&report.key.startsWith('lfd:'+snap.lastFreeDay)
@@ -33,7 +33,7 @@ function trackingView(detail,watcher,canWatch,demo){
     const store=readWatchStore(watcher.file);
     const watch=store.watches.find(w=>linkFor(w,order));
     if(!watch)return {demoBill:demo?billFor(order.id):null};
-    const reports=store.reports.filter(r=>r.watchId===watch.id).reverse().map(r=>({
+    const reports=reportsForView([watch],store.reports.filter(r=>r.watchId===watch.id).reverse()).map(r=>({
       ...r,current:currentAlert(watch,r)
     }));
     return {watch:publicWatch(watch,reports,order.by),reports,synthetic:!!watch.synthetic,

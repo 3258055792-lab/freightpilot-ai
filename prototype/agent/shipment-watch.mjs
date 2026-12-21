@@ -386,6 +386,34 @@ function addReports(store, watch, list, at) {
 
 // 数据源漏回一条查验记录不能当成放行。只认同一事项（类型、发生时间）的明确解除。
 // 保留历史原稿和已读状态，标注后续变化，页面不再提供失效建议的复制入口。
+// 读取时判断一条汇报的建议和客户草稿是否已过期。订单页和货箱监控共用，旧记录也适用；
+// 只在返回给页面的数据上标记，监控文件里的原文和已读状态不变。
+export function staleReason(watch, r) {
+  if (r.superseded) return r.superseded;
+  if (!watch || r.watchId !== watch.id || r.kind !== 'exception' || (!r.actions?.length && !r.customerDraft)) return '';
+  const snap = watch.snapshot;
+  if (!snap) return '';
+  for (const [field, actual, done, label] of [['eta', 'ata', '已实际到港', '到港'], ['etd', 'atd', '已实际开船', '开船']]) {
+    if (!r.key.startsWith(field + ':')) continue;
+    if (snap[actual]) return done + '，这条预计' + label + '提醒已失效。';
+    if (snap[field] && !r.key.startsWith(field + ':' + snap[field] + '@')) return '预计' + label + '时间已再次更新，以最新记录为准。';
+  }
+  if (watch.status === 'done') return '本票已完结，仅保留历史记录。';
+  // 以下三种只是暂时看不清现状：读取时撤下建议和草稿，恢复查询且仍在途时自动重新显示。
+  if (watch.status !== 'active') return '监控已停止，这条建议暂不作为当前操作。';
+  if (watch.missingSince) return '数据源暂时查不到这票，恢复后再核对这条建议。';
+  if (watch.failures) return '最近一次查询失败，恢复后再核对这条建议。';
+  return '';
+}
+
+export function reportsForView(watches, reports) {
+  const byId = new Map(watches.map(w => [w.id, w]));
+  return reports.map(r => {
+    const reason = staleReason(byId.get(r.watchId), r);
+    return reason && !r.superseded ? {...r, superseded: reason} : r;
+  });
+}
+
 function followUp(store, watch, snap, list) {
   const active = new Set(snap.holds.filter(h => !h.cleared).map(holdKey));
   const cleared = new Set(snap.holds.filter(h => h.cleared).map(holdKey));
