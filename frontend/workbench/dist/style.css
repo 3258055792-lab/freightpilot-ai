@@ -673,6 +673,13 @@ html[data-theme=night] .globe-stage{background:radial-gradient(ellipse at 50% 45
   .watch-card>a{display:inline-block;max-width:100%;padding-block:8px;line-height:1.5}
   .inquiry-dialog{max-height:calc(100dvh - 32px)}
 }
+/* iOS Safari 把原生日期框按 content-box 算宽（真机：设 352 实绘 376），box-sizing 对它无效。
+   保留原生外观，选择器才能点开；只在 iOS 上扣掉左右内边距 11px×2 和边框 1px×2。 */
+@supports (-webkit-touch-callout:none){
+  @media screen and (max-width:900px){
+    input[type=date],input[type=datetime-local]{width:calc(100% - 24px);max-width:calc(100% - 24px)}
+  }
+}
 @media screen and (max-width:720px){
   #watch-panel,#report-panel{padding:14px 10px}
   .watch-card{padding:14px 10px}

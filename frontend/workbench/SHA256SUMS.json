@@ -4,7 +4,7 @@
   "TEST-RESULTS.txt": "5673dc19ce6b0394d6499b7437f3aa53d165c89648f2bdc84eb989c646698534",
   "dist/accounts.html": "1ccf98b11b0b8f5e79a7ce228b2717a8be681203769099171f02db535117414e",
   "dist/accounts.js": "458e1fb10585406e93df1d7d1bce37436cac3e153069f9d0ad99b66712dd5bfb",
-  "dist/app.js": "a2ead38384128632f729e0f403c6d225e999cda37829f88292c101071e8422a7",
+  "dist/app.js": "c24dd917a14a6283615fdfac170b3e2789243d5dbf968d89d62e0cd95da1a998",
   "dist/core.js": "4199b0007c06ad72eee9892b35402b8aed701a8acb658eeadd5c69d9a0733f3e",
   "dist/demo-rates.json": "b88c43e080e9a6595cf8836be75de805bcd88d400f6c16e32f88e058bda70951",
   "dist/fx.html": "44686c6d23d6af93da38b8924c730808949f5bfc9c310560759f4daec82a92da",
@@ -24,7 +24,7 @@
   "dist/shipments.css": "88c9b8918da4862ccaa1a6871e765c9939e9c011d7d14e6188aa08e8ad94f4ac",
   "dist/shipments.html": "e104e00f7462fcd9e035904891cff1e4338a06a911569badedb8da9f0d560481",
   "dist/shipments.js": "c8815e60b5ad4ee7f93a3e0fcf6dec2674fad1db1a4130d80e3fa3d8b0369f9f",
-  "dist/style.css": "ac53997bf6e80503b19414dd105503523312b952ebb982403638f5b27b46d316",
+  "dist/style.css": "7bbd07def70cc3f85878525c06078306c8debaf3fedec14fd14dd64ebef08ebb",
   "dist/tracking-watch.js": "902880a073e0b31513a7ce1c36a498e9a339cd529fe9f073ac5cb3127dfdcf97",
   "dist/tracking.html": "948466629e07b6bc72812eb559f51e67ed1ff3def17ba012f0996d4f6c949166",
   "dist/tracking.js": "a2692fd421077a4851e116884665bd6270904ec1e64240a0942d00abde5f789b",
@@ -40,6 +40,6 @@
   "tests/quote-sheet.test.mjs": "6ce0fccbe2a76492f14cdea6ff095b564862d3d793fdc6b121078424237806f7",
   "tests/rates-review.test.mjs": "79650cf42579a74449598a676de38be96c629b2966b693e0bdd93e4a9e486002",
   "tests/tracking-watch.test.mjs": "1866a984aaec93c0911354b5424674670fb037b73a8cc702fdd342600f69f6cc",
-  "tests/ui-regression.test.mjs": "54115bd5b6f9cb500679e8d1f7c873850580a3f010d245c0ca0a3fa6caefccc9",
+  "tests/ui-regression.test.mjs": "a93e5214e1226d91b5a9d0175dfef04a3f6a545d27b290b458c2f7153eb3723f",
   "tests/workflow.test.mjs": "1d253adb7469f6c081ba98c1c30e6b19157bbd2d6f551f3603150ef245c9721d"
 }

@@ -710,7 +710,20 @@ function exportPage(){
  const chooser=c.archivedDrafts?.length>1?`<span id="archive-copy-picker" ${types[0]===archiveReportType?'':'hidden'}><label>复制哪份归档<select id="archive-copy-version"><option value="">选择归档记录</option>${c.archivedDrafts.map(({draft,source},i)=>`<option value="${i}">${i+1} · v${esc(draft.version)} · ${esc(source)}</option>`).join('')}</select></label></span>`:'';
  return title+card('材料类型',`<div class="actions"><select id="report-type" style="width:auto">${types.map(x=>`<option>${x}</option>`).join('')}</select>${btn('复制文字','copy-report',true)}${btn('下载 Markdown','download-report')}${btn('打印 / PDF','print')}${chooser}${btn('按所选材料复制案例','clone')}</div><textarea id="report" class="spaced" style="min-height:460px" readonly>${esc(report(c,types[0]))}</textarea>`)+card('数据备份',`<div class="actions">${btn('下载完整备份','backup')}${restoreControls()}</div>`);
 }
-function render(){const N=globalThis.FPNav,nav=[['overview','◫','工作台概览'],['cases','▤','询价与案例'],['sources','▦','报价来源库'],['orders','⇢','订单与物流']];$('#app').innerHTML=`<div class="shell"><aside class="sidebar">${N?N.brandHTML+N.navHTML({view})+N.footHTML:''}</aside><main class="main"><header class="topbar"><div>工作空间 <span style="margin:0 12px;color:var(--faint)">/</span> <b>${nav.find(x=>x[0]===view)?.[2]||'案例详情'}</b></div><div class="top-actions"><span>${esc(N?.signedInUser||state.actor)}</span><div class="avatar">FP</div></div></header><div class="content">${({overview, cases:caseList,detail:caseDetail,sources,orders:orderPage,export:exportPage}[view]||overview)()}<footer class="footer"><span>FREIGHTPILOT · 货代询价与报价工作台</span></footer></div></main></div>`;N?.bindNav();bind();}
+// 切页时整页重绘，窗口滚动位置会留在上一页的位置。换页后把新页标题带进视口；
+// 从案例详情返回列表时，回到离开列表时的位置。同页重绘（筛选、保存）不动滚动。
+const listScroll={};let shownView=view;
+function render(){
+ const from=shownView,y=globalThis.scrollY||0;paint();
+ if(from===view)return;
+ if(from!=='detail')listScroll[from]=y;
+ shownView=view;
+ const back=from==='detail'?listScroll[view]:undefined;
+ const bar=document.querySelector('.topbar');
+ const title=bar?bar.getBoundingClientRect().top+(globalThis.scrollY||0):0;
+ globalThis.scrollTo?.(0,back??Math.min(globalThis.scrollY||0,title));
+}
+function paint(){const N=globalThis.FPNav,nav=[['overview','◫','工作台概览'],['cases','▤','询价与案例'],['sources','▦','报价来源库'],['orders','⇢','订单与物流']];$('#app').innerHTML=`<div class="shell"><aside class="sidebar">${N?N.brandHTML+N.navHTML({view})+N.footHTML:''}</aside><main class="main"><header class="topbar"><div>工作空间 <span style="margin:0 12px;color:var(--faint)">/</span> <b>${nav.find(x=>x[0]===view)?.[2]||'案例详情'}</b></div><div class="top-actions"><span>${esc(N?.signedInUser||state.actor)}</span><div class="avatar">FP</div></div></header><div class="content">${({overview, cases:caseList,detail:caseDetail,sources,orders:orderPage,export:exportPage}[view]||overview)()}<footer class="footer"><span>FREIGHTPILOT · 货代询价与报价工作台</span></footer></div></main></div>`;N?.bindNav();bind();}
 async function sha(bytes){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('')}
 function download(name,text,type='application/json'){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function fieldsFromForm(){return Object.fromEntries(new FormData($('#fields-form')))}
