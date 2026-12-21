@@ -631,12 +631,13 @@ test('the connected workbench leads with the model and keeps workflow examples s
  assert.doesNotMatch(actions(),/新建询价/);
 });
 
-test('switching pages brings the new title into view and returning from a case restores the list position',()=>{
+test('switching pages opens the new page at the top even under a sticky top bar, and returning from a case restores the list position',()=>{
  const c=core.newCase('合成滚动');
  let stored=JSON.stringify({schema:1,cases:[c],rules,training:[],actor:'测试'});
  const calls=[];
- const page={scrollY:0,top:180};
- const context=vm.createContext({...core,document:{querySelector:s=>s==='.topbar'?{getBoundingClientRect:()=>({top:page.top-page.scrollY})}:null},
+ const page={scrollY:0};
+ // The top bar is position:sticky, so once scrolled its box always reports top 0.
+ const context=vm.createContext({...core,document:{querySelector:s=>s==='.topbar'?{getBoundingClientRect:()=>({top:0})}:null},
   localStorage:{getItem:()=>stored,setItem(k,v){stored=v;}},window:{setTimeout:()=>0},setTimeout:()=>0,clearTimeout(){},
   scrollTo:(x,y)=>{calls.push(y);page.scrollY=y;}});
  Object.defineProperty(context,'scrollY',{get:()=>page.scrollY});
@@ -644,13 +645,13 @@ test('switching pages brings the new title into view and returning from a case r
  page.scrollY=900;context.go('overview');
  assert.deepEqual(calls,[],'same-page redraw keeps the scroll position');
  context.go('cases');
- assert.deepEqual(calls,[180],'the all-inquiries page opens at its title');
- page.scrollY=1400;context.go('detail');
- assert.equal(calls.at(-1),180,'a case opens at its title');
+ assert.deepEqual(calls,[0],'the all-inquiries page opens at the top');
+ page.scrollY=740;context.go('detail');
+ assert.equal(calls.at(-1),0,'a case opens at the top');
  page.scrollY=60;context.go('cases');
- assert.equal(calls.at(-1),1400,'back from the case returns to the list position');
- page.scrollY=40;context.go('orders');
- assert.equal(calls.at(-1),40,'already above the title stays put');
+ assert.equal(calls.at(-1),740,'back from the case returns to the list position');
+ page.scrollY=300;context.go('orders');
+ assert.equal(calls.at(-1),0);
 });
 
 test('iOS date and date-time fields keep the native picker and fit the form width',()=>{

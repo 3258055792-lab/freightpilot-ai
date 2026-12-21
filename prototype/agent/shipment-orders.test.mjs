@@ -298,3 +298,32 @@ test('order alerts and the watch report page agree as one synthetic box arrives,
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+test('a stopped, missing or failing watch hides the in-transit delay draft until tracking resumes', async () => {
+  const {reportForDisplay}=await import('../../frontend/workbench/dist/tracking-watch.js');
+  let clock=Date.UTC(2026,11,21,5,57,15);
+  const demo=shipmentDemoSource({stepSeconds:20,clock:()=>clock});
+  const watch=Object.assign(newWatch({bill:'DEMO-BR-5A1E000002',by:'合成甲'},clock),{synthetic:true});
+  demo.startShipment(watch.bill,watch.createdAt);
+  const store={watches:[watch],reports:[]};
+  for(let step=0;step<=6;step++){await checkWatch(store,watch,demo,clock);clock+=20000;}
+  const eta=store.reports.find(r=>r.key.startsWith('eta:'));
+  assert.ok(eta?.customerDraft,'delay draft exists after the transshipment departure');
+  const shown=()=>reportForDisplay(reportsForView([watch],store.reports).find(r=>r.id===eta.id),new Set([eta.id]));
+  assert.equal(currentAlert(watch,eta),true);
+  assert.ok(shown().customerDraft);
+  for(const [field,value] of [['status','stopped'],['missingSince','2026-12-21T06:00:00Z'],['failures',1]]){
+    const before=watch[field];
+    watch[field]=value;
+    const ui=shown();
+    assert.equal(currentAlert(watch,eta),false,field);
+    assert.equal(ui.customerDraft,'',field);
+    assert.deepEqual(ui.actions,[],field);
+    assert.equal(ui.open,false,field);
+    assert.ok(ui.superseded,field);
+    watch[field]=before;
+    assert.ok(shown().customerDraft,field+' restored');
+    assert.equal(currentAlert(watch,eta),true,field+' restored');
+  }
+  assert.ok(eta.customerDraft&&!eta.superseded,'stored original is untouched');
+});

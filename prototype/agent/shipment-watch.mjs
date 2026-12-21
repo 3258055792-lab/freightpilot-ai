@@ -399,6 +399,10 @@ export function staleReason(watch, r) {
     if (snap[field] && !r.key.startsWith(field + ':' + snap[field] + '@')) return '预计' + label + '时间已再次更新，以最新记录为准。';
   }
   if (watch.status === 'done') return '本票已完结，仅保留历史记录。';
+  // 以下三种只是暂时看不清现状：读取时撤下建议和草稿，恢复查询且仍在途时自动重新显示。
+  if (watch.status !== 'active') return '监控已停止，这条建议暂不作为当前操作。';
+  if (watch.missingSince) return '数据源暂时查不到这票，恢复后再核对这条建议。';
+  if (watch.failures) return '最近一次查询失败，恢复后再核对这条建议。';
   return '';
 }
 
