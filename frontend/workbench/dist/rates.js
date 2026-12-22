@@ -405,7 +405,12 @@ const trial = createTrial({
       parts.push(element('p', (result.complete ? '合计 ' : '已计部分合计 ') + totals, 'price'));
     }
     if (result.lines?.length) parts.push(money(result.lines));
-    for (const line of result.pending_lines || []) parts.push(element('p', '待核：' + line.name + (line.note ? '，' + line.note : ''), 'notice'));
+    for (const line of result.pending_lines || []) {
+      const notice = element('p', '待核：', 'notice');
+      notice.append(chargeName('span', line.name));
+      if (line.note) notice.append('，', element('span', line.note));
+      parts.push(notice);
+    }
     for (const block of result.blocked || []) {
       const notice = element('p', '未能计算： ', 'notice');
       notice.append(element('span', block.message));

@@ -22,11 +22,12 @@
     for (const [key, pair] of Object.entries(dict)) {
       if (!key.includes('{')) labels.set(key, pair);
       else {
-        // 只匹配词典里完整的界面句式。占位值原样回填，不再做词语替换。
+        // 默认原样回填。词典第三列仅标记后台字段、状态或嵌套提示所在的占位符。
         const parts = key.split(/\{\d+\}/);
         const slots = key.match(/\{\d+\}/g);
         if (!slots || parts.slice(1, -1).includes('')) throw Error('Invalid message: ' + key);
-        formats.push({parts, slots, pair});
+        const count = /^\{0\} [条个本张项天处件月]$/.test(key);
+        formats.push({parts, slots, pair, count});
       }
     }
     // 优先匹配完整句式，避免「运价簿 {0}」吞掉后面的计数或版本提示。
@@ -37,17 +38,25 @@
     const column = language === 'en' ? 1 : 0;
     if (labels.has(text)) return labels.get(text)[column];
     if (!/[\u3400-\u9fff]/.test(text) || text.length > 2048) return text;
-    for (const prefix of ['完整运输方案待核对：', '待补充 / 待核验：']) {
+    for (const prefix of ['完整运输方案待核对：', '待补充 / 待核验：', '本版草稿待补充：']) {
       if (text.startsWith(prefix) && text.length > prefix.length) {
         const fields = text.slice(prefix.length).split('、');
         if (fields.every(field => labels.has(field)))
           return t(prefix).replace(/[:：]$/, '') + (language === 'en' ? ': ' : '：') + fields.map(field => t(field)).join(language === 'en' ? ', ' : '、');
       }
     }
+    // 外层错误先拆开，避免内层“件数应为正整数”等句式把前缀当成字段名。
+    const message = text.match(/^(货物信息有误：|体积重：|确认后的运价簿没有通过校验：|这次试算没有通过，不能出报价单：|本机存档读不出来：|存档写入失败，本机存档仍是上一版：|取较高者。)(.+)$/);
+    if (message) {
+      const [, prefix, detail] = message;
+      const multiple = ['确认后的运价簿没有通过校验：', '这次试算没有通过，不能出报价单：', '取较高者。'].includes(prefix);
+      const reasons = multiple ? detail.split('；') : [detail];
+      return t(prefix) + (column ? ' ' : '') + reasons.map(reason => t(reason)).join(column ? '; ' : '；');
+    }
     // 计价说明可在档位公式后再附加最低或封顶金额。
     const limit = text.match(/^(.+)，(低于最低收费按|超过封顶按) ([0-9.]+)$/);
     if (limit) return t(limit[1]) + (language === 'en' ? ', ' : '，') + t(limit[2] + ' ' + limit[3]);
-    for (const {parts, slots, pair} of formats) {
+    for (const {parts, slots, pair, count} of formats) {
       if (parts[1] === '月' && !/^\d+月\d+日 /.test(text)) continue;
       if (!text.startsWith(parts[0]) || !text.endsWith(parts.at(-1))) continue;
       let pos = parts[0].length;
@@ -59,7 +68,12 @@
         values[slots[i]] = text.slice(pos, end);
         pos = end + next.length;
       }
-      if (pos === text.length) return pair[column].replace(/\{\d+\}/g, key => typeof formatValue === 'function' ? formatValue(values[key]) : values[key]);
+      if (pos !== text.length || (count && !/^\d+$/.test(values['{0}']))) continue;
+      return pair[column].replace(/\{\d+\}/g, key => {
+        const value = values[key];
+        if (pair[2]?.includes(key)) return value.split('、').map(part => t(part)).join(column ? ', ' : '、');
+        return typeof formatValue === 'function' ? formatValue(value) : value;
+      });
     }
     return text;
   }
