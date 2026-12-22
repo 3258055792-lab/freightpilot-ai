@@ -359,9 +359,14 @@ test('nested errors localize fields but preserve original inputs, fee names and 
   assert.equal(t("件数: 不是数字：'登录$&'"), "Pieces: invalid number: '登录$&'");
   assert.equal(t("货物信息有误：件数: 不是数字：'A；登录'"), "Invalid cargo details: Pieces: invalid number: 'A；登录'");
   assert.equal(t('90 天'), '90 days');
+  assert.equal(t('45-55 天'), '45-55 days');
+  assert.equal(t('1.5 天'), '1.5 days');
+  assert.equal(t('1.5 – 2.5 天'), '1.5 – 2.5 days');
+  assert.equal(t('3~5 天'), '3~5 days');
   assert.equal(t('30 件'), '30 pcs');
   for (const unit of '条个本张项天处件月') {
-    for (const prefix of ['合成示例 5', 'abc', '1x', '-2', '1.2']) {
+    assert.doesNotMatch(t('预计 45-55 ' + unit), /\p{Script=Han}/u);
+    for (const prefix of ['合成示例 5', 'abc', '1x', '-2', '1.2.3', '1-', '1-2-3', '合成示例 45-55']) {
       const line = prefix + ' ' + unit;
       assert.equal(t(line), line);
     }

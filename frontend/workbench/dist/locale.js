@@ -7,6 +7,8 @@
   const themeKey = 'freightpilot-theme';
   const labels = new Map();
   const formats = [];
+  // 运输时效可为小数或区间（45-55 天），不能把整句当作数量。
+  const quantity = /^\d+(?:\.\d+)?(?:\s*[-–~]\s*\d+(?:\.\d+)?)? [条个本张项天处件月]$/;
   const originals = new WeakMap();
   const attrs = ['aria-label', 'title', 'placeholder', 'alt', 'content'];
   const exclude = 'script,style,pre:not([data-fp-status]),code,[translate="no"],[contenteditable="true"]';
@@ -26,7 +28,7 @@
         const parts = key.split(/\{\d+\}/);
         const slots = key.match(/\{\d+\}/g);
         if (!slots || parts.slice(1, -1).includes('')) throw Error('Invalid message: ' + key);
-        const count = /^\{0\} [条个本张项天处件月]$/.test(key);
+        const count = quantity.test(key.replace('{0}', '1'));
         formats.push({parts, slots, pair, count});
       }
     }
@@ -68,9 +70,10 @@
         values[slots[i]] = text.slice(pos, end);
         pos = end + next.length;
       }
-      if (pos !== text.length || (count && !/^\d+$/.test(values['{0}']))) continue;
+      if (pos !== text.length || (count && !quantity.test(text))) continue;
       return pair[column].replace(/\{\d+\}/g, key => {
         const value = values[key];
+        if (parts[0] === '预计 ' && quantity.test(value)) return t(value);
         if (pair[2]?.includes(key)) return value.split('、').map(part => t(part)).join(column ? ', ' : '、');
         return typeof formatValue === 'function' ? formatValue(value) : value;
       });
