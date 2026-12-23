@@ -212,15 +212,20 @@ for(const event of ['freightpilot:session-ended','freightpilot:quotes-revoked'])
 function shipmentSummary(){
  return document.querySelector('meta[name="shipment-register"]')?'<section class="card shipment-summary" id="shipment-summary" hidden></section>':'';
 }
-// 同票摘要在列表上方，异步返回后才显示。从详情返回列表时先按离开时的高度占位，
-// 否则先恢复滚动、后插入摘要，列表会整体偏移。只记高度，不留客户资料。
-const summaryHeight=()=>{const slot=$('#shipment-summary');return slot&&!slot.hidden?slot.offsetHeight:0;};
-function reserveSummary(height){
- const slot=$('#shipment-summary');
- if(!slot||!height)return;
- slot.style.minHeight=height+'px';
- slot.style.visibility='hidden';
- slot.hidden=false;
+// 这几块异步填入后会变高。从详情返回列表时先按离开时的高度占位，都读完再撤掉；
+// 否则先恢复滚动、后填内容，列表会整体偏移。只记高度，不留客户资料。
+const LATE_BLOCKS=['.stats','#shipment-summary','.globe-card','#rate-books-card'];
+function lateHeights(){
+ return {width:globalThis.innerWidth,blocks:LATE_BLOCKS.map(s=>[s,$(s)]).filter(([,el])=>el&&!el.hidden).map(([s,el])=>[s,el.offsetHeight]).filter(([,height])=>height>0)};
+}
+function holdLateBlocks({width,blocks}){
+ if(width!==globalThis.innerWidth)return;   // 转屏后旧高度不再适用
+ const held=blocks.map(([s,height])=>[$(s),height]).filter(([el])=>el);
+ for(const [el,height] of held){
+  el.style.minHeight=height+'px';
+  if(el.hidden){el.style.visibility='hidden';el.hidden=false;}
+ }
+ lateLoads.then(()=>{for(const [el] of held)el.style.minHeight='';});
 }
 async function loadShipments(){
  const slot=$('#shipment-summary');
@@ -284,7 +289,7 @@ function overview(){
 // 首页地球单独加载：模块出错也不影响首页其他部分
 async function mountHomeGlobe(){
  const root=$('#home-globe');if(!root)return;
- try{const {mountGlobe}=await import('./home-globe.js');if(root.isConnected)mountGlobe(root);}
+ try{const {mountGlobe}=await import('./home-globe.js');if(root.isConnected)await mountGlobe(root).ready;}
  catch(err){root.textContent='地球没有加载出来：'+err.message;}
 }
 // 服务端开了货箱监控时，「物流异常」改为显示监控里未读的突发情况，点开去箱货跟踪
@@ -730,17 +735,17 @@ function exportPage(){
 // 从案例详情返回列表时，回到离开列表时的位置。同页重绘（筛选、保存）不动滚动。
 // 详情页按案例区分：复制或新建案例会从一个详情换到另一个详情，也算换页。
 const pageKey=()=>view==='detail'?'detail:'+active:view;
-const listScroll={};let shownPage=pageKey();
+const listScroll={};let lateLoads=Promise.resolve(),shownPage=pageKey();
 function render(){
- const from=shownPage,y=globalThis.scrollY||0,summary=summaryHeight();paint();
+ const from=shownPage,y=globalThis.scrollY||0,late=lateHeights();paint();
  const to=pageKey();
  if(from===to)return;
  const fromDetail=from.startsWith('detail:');
- if(!fromDetail)listScroll[from]={y,summary};
+ if(!fromDetail)listScroll[from]={y,late};
  shownPage=to;
  // 顶栏是吸顶的，不能用它的位置推算页首；新页一律回到顶部。
  const back=fromDetail&&view!=='detail'?listScroll[view]:undefined;
- if(back)reserveSummary(back.summary);
+ if(back)holdLateBlocks(back.late);
  globalThis.scrollTo?.(0,back?.y??0);
 }
 function paint(){const N=globalThis.FPNav,nav=[['overview','◫','工作台概览'],['cases','▤','询价与案例'],['sources','▦','报价来源库'],['orders','⇢','订单与物流']];$('#app').innerHTML=`<div class="shell"><aside class="sidebar">${N?N.brandHTML+N.navHTML({view})+N.footHTML:''}</aside><main class="main"><header class="topbar"><div>工作空间 <span style="margin:0 12px;color:var(--faint)">/</span> <b>${nav.find(x=>x[0]===view)?.[2]||'案例详情'}</b></div><div class="top-actions"><span>${esc(N?.signedInUser||state.actor)}</span><div class="avatar">FP</div></div></header><div class="content">${({overview, cases:caseList,detail:caseDetail,sources,orders:orderPage,export:exportPage}[view]||overview)()}<footer class="footer"><span>FREIGHTPILOT · 货代询价与报价工作台</span></footer></div></main></div>`;N?.bindNav();bind();}
@@ -927,7 +932,7 @@ async function action(a,autoIntake=false){
  case 'template':{const response=await fetch('demo-rates.json');const d=await response.json();const r=d.rules[0];delete r.demo;delete r.verified;r.id='YOUR-RULE-ID';r.originalFile='请填写真实报价表.xlsx';r.originalSha='请用原文件 SHA 功能生成64位哈希';r.version='请填写版本';r.pending=['请核验所有价格、服务范围和费用后清空'];download('freightpilot-rule-template.json',JSON.stringify({rules:[r]},null,2));return;}
  }await persist();render();}
 function bind(){
- loadRateSummary();loadWatchSummary();loadShipments();mountHomeGlobe();
+ lateLoads=Promise.allSettled([loadRateSummary(),loadWatchSummary(),loadShipments(),mountHomeGlobe()]);
  const reviewNote=$('#draft-review-note');
  if(reviewNote){
   const id=current().serverDraft.approval.approval_id;
