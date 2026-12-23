@@ -666,6 +666,7 @@ test('returning from a case holds the space of late blocks before restoring the 
  const context=vm.createContext({...core,document:{querySelector:s=>s==='#shipment-summary'?slot:s==='.stats'?stats:null},innerWidth:402,
   localStorage:{getItem:()=>stored,setItem(k,v){stored=v;}},window:{setTimeout:()=>0},setTimeout:()=>0,clearTimeout(){},
   fetch:()=>new Promise(resolve=>{answer=items=>resolve({ok:!!items,json:async()=>({items})});}),
+  FPLocale:{flush:()=>calls.push('translated')},
   scrollTo:(x,y)=>{calls.push([y,slot&&!slot.hidden?slot.style.minHeight:'']);page.scrollY=y;}});
  Object.defineProperty(context,'scrollY',{get:()=>page.scrollY});
  context.newSlot=()=>{stats={style:{},offsetHeight:292};slot={hidden:true,innerHTML:'',style:{},isConnected:true,offsetHeight:174};};
@@ -675,6 +676,8 @@ test('returning from a case holds the space of late blocks before restoring the 
  context.go('cases');
  leaveAndReturn();
  assert.deepEqual(calls.at(-1),[892,''],'nothing is held when the summary was not on screen');
+ assert.equal(calls.at(-2),'translated','the list is translated before its position is restored');
+ assert.equal(calls.filter(x=>x==='translated').length,1,'opening a page at the top does not need it');
  answer(items);await context.loading;
  assert.equal(slot.hidden,false);
  leaveAndReturn();

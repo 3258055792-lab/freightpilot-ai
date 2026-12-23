@@ -389,3 +389,26 @@ test('nested errors localize fields but preserve original inputs, fee names and 
   assert.equal(t('客户要求 5 条'), '客户要求 5 条');
   assert.ok(t(pending).includes('文件费、海运费'));
 });
+
+test('pending changes can be translated at once, before a page restores its scroll position', () => {
+  const listeners = {};
+  let pending = [];
+  const text = data => ({nodeType: 3, data, isConnected: true, parentElement: {tagName: 'P', closest: () => null}});
+  const root = {nodeType: 1, childNodes: [], dataset: {}, matches: () => false, hasAttribute: () => false};
+  const context = {
+    document: {documentElement: root, addEventListener: (name, fn) => { listeners[name] = fn; }, querySelectorAll: () => [], getElementById: () => null},
+    window: {addEventListener() {}, dispatchEvent() {}}, Event,
+    localStorage: {getItem: () => 'en', setItem() {}},
+    MutationObserver: class { observe() {} takeRecords() { const records = pending; pending = []; return records; } }
+  };
+  runInNewContext(read('locale.js'), context);
+  runInNewContext(read('messages.js'), context);
+  listeners.DOMContentLoaded();
+  const node = text('工作台概览');
+  pending.push({type: 'childList', target: {isConnected: true, parentElement: null, matches: () => false}, addedNodes: [node]});
+  context.FPLocale.flush();
+  assert.equal(node.data, 'Overview');
+  assert.equal(pending.length, 0);
+  context.FPLocale.flush();
+  assert.equal(node.data, 'Overview', 'nothing pending, nothing changes');
+});

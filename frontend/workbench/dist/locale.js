@@ -241,7 +241,7 @@
     const standalone = document.getElementById('page-language');
     if (standalone) standalone.innerHTML = picker;
     paint(document.documentElement);
-    const observer = new MutationObserver(records => {
+    const translate = records => {
       for (const {type, target, addedNodes, attributeName} of records) {
         if (!target.isConnected || (target.parentElement?.closest(exclude)) || target.matches?.(exclude)) continue;
         if (type !== 'attributes' && (target.tagName === 'TEXTAREA' || target.parentElement?.tagName === 'TEXTAREA')) continue;
@@ -249,8 +249,11 @@
         else if (type === 'characterData') render(target);
         else render(target, attributeName);
       }
-    });
+    };
+    const observer = new MutationObserver(translate);
     observer.observe(document.documentElement, {subtree: true, childList: true, characterData: true, attributeFilter: attrs.slice(0, 4)});
+    // 译文的高度可能和原文不同。重画后要马上恢复滚动位置的页面，先把攒下的改动翻译完。
+    FPLocale.flush = () => translate(observer.takeRecords());
   });
   document.addEventListener('change', event => {
     if (!event.target.matches('[data-fp-language]')) return;

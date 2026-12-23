@@ -745,7 +745,7 @@ function render(){
  shownPage=to;
  // 顶栏是吸顶的，不能用它的位置推算页首；新页一律回到顶部。
  const back=fromDetail&&view!=='detail'?listScroll[view]:undefined;
- if(back)holdLateBlocks(back.late);
+ if(back){globalThis.FPLocale?.flush?.();holdLateBlocks(back.late);}   // 先换成译文，再按离开时的高度恢复
  globalThis.scrollTo?.(0,back?.y??0);
 }
 function paint(){const N=globalThis.FPNav,nav=[['overview','◫','工作台概览'],['cases','▤','询价与案例'],['sources','▦','报价来源库'],['orders','⇢','订单与物流']];$('#app').innerHTML=`<div class="shell"><aside class="sidebar">${N?N.brandHTML+N.navHTML({view})+N.footHTML:''}</aside><main class="main"><header class="topbar"><div>工作空间 <span style="margin:0 12px;color:var(--faint)">/</span> <b>${nav.find(x=>x[0]===view)?.[2]||'案例详情'}</b></div><div class="top-actions"><span translate="no">${esc(N?.signedInUser||state.actor)}</span><div class="avatar">FP</div></div></header><div class="content">${({overview, cases:caseList,detail:caseDetail,sources,orders:orderPage,export:exportPage}[view]||overview)()}<footer class="footer"><span>FREIGHTPILOT · 货代询价与报价工作台</span></footer></div></main></div>`;N?.bindNav();bind();}
