@@ -55,10 +55,15 @@ html:lang(en) .sidebar .signed-in{flex-wrap:wrap}
   .stage{-webkit-mask-image:linear-gradient(#000 calc(100% - 14px),#0000);mask-image:linear-gradient(#000 calc(100% - 14px),#0000)}
 }
 @media screen and (min-width:540px) and (max-height:520px){#login-preferences{width:min(100%,620px)}}
-/* 平板竖屏的侧栏只有 200px，手指点不准一排五个，分成上下两排 */
+/* 窗口窄时侧栏只有 200px，一排五格均分；触屏平板分成上下两排，日月对齐在「简」「繁」下面 */
+@media(min-width:721px) and (max-width:1100px){
+  .sidebar-foot .fp-preferences{gap:14px}
+  .sidebar-foot .fp-theme button{width:29px}
+}
 @media(min-width:721px) and (max-width:1100px) and (min-height:600px) and (pointer:coarse){
   .sidebar-foot .fp-preferences{flex-direction:column;gap:6px}
   .sidebar-foot .fp-language{flex:none}
+  .sidebar-foot .fp-theme{width:66.6667%}
   .sidebar-foot .fp-switch button{flex:1;height:44px}
 }
 @media(max-width:720px){
