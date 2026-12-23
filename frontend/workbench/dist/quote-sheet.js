@@ -110,6 +110,7 @@ export function renderSheet(doc, sheet) {
 }
 
 if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
+  const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
   const form = document.querySelector('#qs-form');
   const status = document.querySelector('#qs-status');
   const result = document.querySelector('#qs-result');
@@ -160,8 +161,14 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
         link.textContent = request.flow.id + ' · 询价第 ' + request.flow.revision + ' 版';
         ticket.hidden = false;
       }
-      const cargo = Object.entries(request.shipment).filter(([k]) => Object.hasOwn(CARGO, k)).map(([k, v]) => CARGO[k][0] + ' ' + v + ' ' + CARGO[k][1]).join('，');
-      document.querySelector('#qs-source').textContent = '运价簿 ' + request.book + ' · 运价卡 ' + request.card + ' · 报价日 ' + request.date + (cargo ? ' · ' + cargo : '');
+      const source = document.querySelector('#qs-source');
+      source.textContent = '运价簿 ' + request.book + ' · 运价卡 ' + request.card + ' · 报价日 ' + request.date;
+      for (const [key, value] of Object.entries(request.shipment)) {
+        if (!Object.hasOwn(CARGO, key)) continue;
+        const [label, unit] = CARGO[key];
+        source.append(' · ', el('span', label), ' ' + value);
+        if (unit) source.append(' ', el('span', unit));
+      }
       if (!restored) form.elements.valid_until.value = addDays(request.date, 7);
       form.hidden = false;
       result.hidden = !flow.last;
@@ -208,7 +215,6 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
       if (body.flow) previousNumber = body.flow.number;
       document.querySelector('#qs-sheet').replaceChildren(...renderSheet(document, body.sheet));
       const internal = body.internal;
-      const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
       document.querySelector('#qs-internal').replaceChildren(
         el('h2', '内部核对（不打印、不导出）'),
         el('p', '成本合计 ' + Object.entries(internal.cost_totals).map(([c, a]) => a + ' ' + c).join(' + ') + '，加价 ' + internal.markup_percent + '%，报价合计 ' + Object.entries(body.sheet.totals).map(([c, a]) => a + ' ' + c).join(' + ') + '。'),
@@ -279,7 +285,7 @@ if (typeof document !== 'undefined' && document.querySelector('#qs-form')) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     updateClock();
-    if (trial && previousNumber && !window.confirm('生成新版将使 ' + previousNumber + ' 停止导出和下单。是否继续？')) return;
+    if (trial && previousNumber && !window.confirm((globalThis.FPLocale?.t || (v => v))('生成新版将使 ' + previousNumber + ' 停止导出和下单。是否继续？'))) return;
     if (trial) flow.preview();
   });
 

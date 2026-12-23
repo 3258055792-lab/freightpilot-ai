@@ -32,6 +32,12 @@ export function element(tag, text, className) {
   return node;
 }
 
+function chargeName(tag, text) {
+  const node = element(tag, text);
+  node.translate = false;
+  return node;
+}
+
 function table(headers, rows) {
   const wrap = element('div', undefined, 'table-wrap');
   const t = element('table');
@@ -98,12 +104,16 @@ function cardDetails(card) {
   details.append(facts);
   for (const charge of card.charges) {
     const block = element('div', undefined, 'spaced');
-    block.append(element('h3', charge.name + '（' + (charge.currency || '') + '）'));
+    block.append(chargeName('h3', charge.name + '（' + (charge.currency || '') + '）'));
     const extras = [];
     if (charge.rounding) extras.push('计费量按 ' + charge.rounding.step + ' 进位');
     if (charge.minimum) extras.push('最低 ' + charge.minimum);
     if (charge.maximum) extras.push('最高 ' + charge.maximum);
-    if (extras.length) block.append(element('p', extras.join('；'), 'tiny'));
+    if (extras.length) {
+      const summary = element('p', undefined, 'tiny');
+      extras.forEach((text, i) => summary.append(i ? ' · ' : '', element('span', text)));
+      block.append(summary);
+    }
     block.append(describePricing(charge.pricing, charge.unit));
     details.append(block);
   }
@@ -152,6 +162,7 @@ function cardRow(card) {
   box.setAttribute('aria-label', '选择 ' + card.id);
   box.addEventListener('change', () => { box.checked ? selected.add(card.id) : selected.delete(card.id); updateSelection(); });
   const name = element('div', undefined, 'crow-name');
+  name.translate = false;
   name.append(element('b', card.id), element('span', card.name, 'tiny'));
   const flags = element('div', undefined, 'crow-flags');
   for (const text of issues(card)) flags.append(element('span', text, text.includes('拒运') ? 'flag bad' : 'flag'));
@@ -187,7 +198,9 @@ function renderSheets() {
     section.addEventListener('toggle', () => { section.open ? closedSheets.delete(sheet) : closedSheets.add(sheet); updateSelection(); });
     const head = element('summary');
     const pendingIds = cards.filter(c => c.review.state !== 'confirmed').map(c => c.id);
-    head.append(element('h2', sheet), element('span', cards.length + ' 张' + (pendingIds.length ? ' · ' + pendingIds.length + ' 张未确认' : ' · 全部已确认'), 'fold-meta'));
+    const title = element('h2', sheet);
+    if (sheet !== '未注明工作表') title.translate = false;
+    head.append(title, element('span', cards.length + ' 张' + (pendingIds.length ? ' · ' + pendingIds.length + ' 张未确认' : ' · 全部已确认'), 'fold-meta'));
     const all = element('button', '选中本表未确认', 'quiet pick-all');
     all.type = 'button';
     all.disabled = !pendingIds.length;
@@ -219,7 +232,11 @@ function renderBook(data) {
   document.querySelector('#books-meta').textContent = '当前：运价簿 ' + data.number;
   const sheets = [...new Set(data.cards.map(c => c.import?.sheet).filter(Boolean))];
   const keep = sheetFilter.value;
-  sheetFilter.replaceChildren(element('option', '全部'), ...sheets.map(s => element('option', s)));
+  sheetFilter.replaceChildren(element('option', '全部'), ...sheets.map(s => {
+    const item = element('option', s);
+    item.translate = false;
+    return item;
+  }));
   sheetFilter.options[0].value = '';
   sheetFilter.value = sheets.includes(keep) ? keep : '';
   renderSheets();
@@ -231,7 +248,7 @@ function renderBook(data) {
     ? table(['位置', '处理', '原文', '内容'], specials) : element('p', '没有。', 'empty'));
   const select = quoteForm.elements.card;
   const confirmed = data.cards.filter(c => c.review.state === 'confirmed');
-  select.replaceChildren(...confirmed.map(c => { const o = element('option', c.id + ' · ' + c.name); o.value = c.id; return o; }));
+  select.replaceChildren(...confirmed.map(c => { const o = element('option', c.id + ' · ' + c.name); o.translate = false; o.value = c.id; return o; }));
   quoteForm.querySelector('button').disabled = !confirmed.length;
   document.querySelector('#events-meta').textContent = data.events.length + ' 条';
   document.querySelector('#events').replaceChildren(data.events.length
@@ -349,7 +366,7 @@ async function decide(action) {
 
 function money(lines) {
   return table(['费项', '金额', '币种', '说明', '计价依据'], lines.map(l => [
-    l.name, l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '',
+    chargeName('span', l.name), l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '',
     cell(l.source) || (l.source?.page ? '第 '+l.source.page+' 页' : l.source?.note || '待核'),
   ]));
 }
@@ -388,8 +405,17 @@ const trial = createTrial({
       parts.push(element('p', (result.complete ? '合计 ' : '已计部分合计 ') + totals, 'price'));
     }
     if (result.lines?.length) parts.push(money(result.lines));
-    for (const line of result.pending_lines || []) parts.push(element('p', '待核：' + line.name + (line.note ? '，' + line.note : ''), 'notice'));
-    for (const block of result.blocked || []) parts.push(element('p', '未能计算：' + block.message, 'notice'));
+    for (const line of result.pending_lines || []) {
+      const notice = element('p', '待核：', 'notice');
+      notice.append(chargeName('span', line.name));
+      if (line.note) notice.append('，', element('span', line.note));
+      parts.push(notice);
+    }
+    for (const block of result.blocked || []) {
+      const notice = element('p', '未能计算： ', 'notice');
+      notice.append(element('span', block.message));
+      parts.push(notice);
+    }
     for (const warning of result.warnings || []) parts.push(element('p', warning, 'tiny'));
     quoteResult.replaceChildren(...parts);
   },

@@ -11,7 +11,7 @@ panel.innerHTML=`<h2>模型询价</h2>
     <div class="inquiry-progress"><strong data-stage></strong><span data-gate></span></div>
     <div class="inquiry-tools"><span data-model-count></span><span data-find-count></span><span data-quote-count></span></div>
   </section>
-  <pre style="white-space:pre-wrap" aria-live="polite"></pre>
+  <pre data-fp-status style="white-space:pre-wrap" aria-live="polite"></pre>
   <section data-external hidden>
     <strong>本次使用外部模型</strong>
     <p data-target dir="ltr"></p>
@@ -61,7 +61,7 @@ button('fresh').onclick=()=>{
 };
 button('example').onclick=()=>{
   if(jobId||field.disabled||!demo||shipment)return;
-  if(field.value.trim()&&!confirm('使用合成示例替换当前输入？'))return;
+  if(field.value.trim()&&!confirm((globalThis.FPLocale?.t || (v => v))('使用合成示例替换当前输入？')))return;
   field.value='您好，想从宁波走海运到巴西，目的港是桑托斯。塑料收纳盒，普货，不带电，整票共30箱，总毛重400公斤，总体积3立方米。请帮忙算一下拼箱运费和文件费。';
   field.oninput();
 };
@@ -303,7 +303,7 @@ async function submit(confirmed){
     feedback.textContent='有尚未追加的回复。请先追加或清空回复。';
     return;
   }
-  if(shipment?.number&&!confirmed&&!confirm('提交新版将停止原报价的导出和下单，是否继续？'))return;
+  if(shipment?.number&&!confirmed&&!confirm((globalThis.FPLocale?.t || (v => v))('提交新版将停止原报价的导出和下单，是否继续？')))return;
   followup(null);
   setTrial(null);
   showActivity(null);

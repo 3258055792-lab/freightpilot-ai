@@ -58,11 +58,14 @@ footer{margin:14px 0 28px}.screen{padding:22px 0} [hidden]{display:none!importan
 @media(max-width:840px){.grid{grid-template-columns:1fr}.hero{padding:17px}.facts b{font-size:16px}}
 @media(max-width:560px){.card{padding:14px}h1{font-size:23px}.port b{font-size:17px}.port small{font-size:11px}.controls button{font-size:12px}.bar{padding:10px 0}.brand{font-size:18px}.top{margin-top:13px}li{grid-template-columns:11px 77px 1fr .95fr 37px;gap:3px;font-size:12px}li time,li small{font-size:11px}.facts b{font-size:14px}.facts small{font-size:12px}.hero strong{font-size:18px}.tools{gap:7px}button{font-size:14px;padding:7px 10px}.route{margin:20px 0}.facts{gap:6px}.hero{padding:14px}body{font-size:14px}}
 </style>
+  <link rel="stylesheet" href="preferences.css">
+  <script src="locale.js"></script>
+  <script src="messages.js"></script>
 </head>
 <body>
 <header><div class="wrap bar">
   <div class="tools"><b class="logo">↗</b><b class="brand">FreightPilot</b><span class="tag">海运跟踪</span></div>
-  <div class="tools"><a id="back" href="tracking.html" hidden>返回箱货工作台</a><span class="tag warn" id="mode">本地合成回放</span></div>
+  <div class="tools"><span id="page-language"></span><a id="back" href="tracking.html" hidden>返回箱货工作台</a><span class="tag warn" id="mode">本地合成回放</span></div>
 </div></header>
 <main class="wrap">
   <div class="row top">
@@ -91,7 +94,7 @@ footer{margin:14px 0 28px}.screen{padding:22px 0} [hidden]{display:none!importan
       <section class="card"><div class="row"><h2>异常核查</h2><span id="risk" class="tag"></span></div>
         <p id="reason"></p><p id="actions"></p>
         <div class="row"><h2>客户通知草稿</h2><button id="copy">复制草稿</button></div>
-        <p id="draft"></p><small>按规则生成，仅供人工审核。系统不会发送消息。</small>
+        <p id="draft" translate="no"></p><small>按规则生成，仅供人工审核。系统不会发送消息。</small>
       </section>
     </div>
   </div>

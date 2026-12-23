@@ -11,7 +11,7 @@
   document.documentElement.dataset.theme=t})();
 </script>
 <style>
-/* 工作台登录页：粒子地球，右上角可切换白天 / 黑夜（记在本机 localStorage freightpilot-theme，和工作台共用）。开场粒子散落全屏，再聚成地球；鼠标靠近会把粒子拨开，离开后自动归位；
+/* 工作台登录页：粒子地球，左下角可切换白天 / 黑夜（记在本机 localStorage freightpilot-theme，和工作台共用）。开场粒子散落全屏，再聚成地球；鼠标靠近会把粒子拨开，离开后自动归位；
    地球不能拖动，只自己慢慢转；鼠标经过荡开小水波，点一下荡开一圈大一点的。口令错误时地球外一道红环、中间闪「ACCESS DENIED」；登录成功后屏幕中间显示「欢迎回来，管理员 / 操作员」再进工作台。用户名、口令和邀请码由本机工作台服务核对（prototype/agent/operators.mjs）。
    卡片标题可切换管理员 / 操作员；点「注册账号」后同一张卡片变成「注册管理员 / 注册操作员」，操作员要填同公司管理员给的邀请码。
    大陆轮廓是凭记忆手描的多边形，比原来的椭圆细，但仍是示意，不是精确地图。 */
@@ -191,24 +191,47 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 .foot em{font-style:normal;font-weight:300}
 .foot em b{font-weight:800}
 
-/* 白天 / 黑夜切换 */
-.theme{position:fixed;right:56px;top:18px;z-index:5;display:flex;border:1px solid var(--line2);background:var(--card);padding:2px;gap:2px;pointer-events:auto;box-shadow:var(--lift)}
-.theme button{border:0;background:none;color:var(--muted);font:700 10px/1 var(--mono);letter-spacing:.16em;padding:6px 10px;cursor:pointer;display:flex;align-items:center;gap:6px;transition:background .3s,color .3s}
-.theme button svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6}
-.theme button[aria-pressed=true]{background:var(--ink);color:var(--bg);box-shadow:0 2px 6px #0004,0 1px 0 #ffffff26 inset}
-.theme button:not([aria-pressed=true]):hover{color:var(--ink)}
+@media (min-width:721px){
+  .section{display:none}
+  .log{bottom:132px}
+  .subtitle{left:198px;right:198px;white-space:normal}
+}
 @media (max-width:1400px){.card{width:470px}}
+@media (min-width:721px) and (max-width:940px){
+  .title{left:26px;top:32px}
+  .title svg{width:50px;height:50px;margin-bottom:12px}
+  .title .big{display:none}
+  .clock{top:32px;right:26px}
+  .card{right:26px;top:172px;bottom:80px}
+  .foot{display:none}
+}
+@media (min-width:721px) and (max-height:740px){
+  body{overflow-y:auto}
+  .stage{min-height:670px}
+  .log,.foot{display:none}
+  .clock{top:20px}
+  .time{font-size:52px}
+  .where,.dots{display:none}
+  .card{top:126px;bottom:64px;padding-top:18px;padding-bottom:16px}
+  .title .big{display:none}
+  .title svg{width:40px;height:40px;margin-bottom:8px}
+  .title{top:22px}
+  .title h1{font-size:26px}
+  .subtitle{bottom:16px}
+}
 /* 手机：从上到下排成一列，可以滚动；地球仍在背后转，开场动画、扫描线和拒绝/欢迎特效都保留 */
 @media screen and (max-width:960px), screen and (max-height:660px){
   body{overflow-x:hidden;overflow-y:auto}
-  .stage{width:min(100%,600px);margin-inline:auto;height:auto;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;gap:18px;padding:64px 16px calc(24px + env(safe-area-inset-bottom));box-sizing:border-box}
+  /* 预留独立底栏，短屏滚动时也不会挡住密码或注册入口。 */
+  .stage{width:min(100%,600px);margin-inline:auto;height:calc(100vh - 74px);height:calc(100dvh - 74px - env(safe-area-inset-bottom));min-height:0;overflow-y:auto;pointer-events:auto;display:flex;flex-direction:column;gap:18px;padding:32px 16px 18px;box-sizing:border-box}
+  .stage>*{flex-shrink:0}
   .vline,.log{display:none}
   .title{position:relative;left:auto;top:auto}
   .title svg{width:44px;height:44px;margin-bottom:14px}
   .title h1{font-size:28px}
   .title .sub{font-size:11px;margin-top:8px}
   .title .big{font-size:22px}
-  .clock{position:absolute;right:16px;top:64px}
+  .clock{position:absolute;right:16px;top:32px}
   .dots{margin-bottom:8px;gap:7px}
   .time{font-size:46px}
   .time sup{font-size:11px;margin:3px 0 0 4px}
@@ -230,16 +253,19 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
   .keybar button{padding:0 16px}
   .section{position:relative;left:auto;bottom:auto;font-size:11px;gap:12px;order:5}
   .foot{position:relative;right:auto;bottom:auto;justify-content:center;order:6}
-  .subtitle{position:relative;bottom:auto;white-space:normal;order:4}
+  .subtitle{position:relative;inset:auto;white-space:normal;order:4}
   .subtitle b{font-size:15px}
-  .theme{position:absolute;right:16px;top:12px}
   html[data-theme=day] body{cursor:auto}
 }
 @media screen and (max-width:410px){.clock .date{display:none}.time{font-size:38px}}
-@media screen and (max-width:359px){
-  .clock,.avatar{display:none}
+@media (max-width:375px){
+  .clock,.who .avatar,.title .big{display:none}
   .title h1{font-size:25px}
-  .keybar button{padding:0 12px}
+  .stage{padding-top:20px;gap:12px}
+  .id dl{grid-template-columns:auto minmax(0,1fr)}
+  .keybar input::placeholder{letter-spacing:.02em}
+  .keybar button{padding:0 10px}
+  .card.registering .roletabs button[aria-selected=true] b{font-size:22px}
 }
 @media screen and (min-width:540px) and (max-height:520px){
   .stage{width:min(100%,620px);padding-block:12px 18px;gap:10px}
@@ -285,7 +311,7 @@ html[data-theme=day] #deny .word span{color:var(--ink)}
 #welcome .lbl2{font:600 11px var(--mono);letter-spacing:.3em;color:var(--clay);opacity:0;transform:translateY(6px)}
 #welcome .lbl2::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--clay);box-shadow:0 0 10px var(--clay);margin-right:10px;vertical-align:1px}
 #welcome h1{margin:18px 0 0;font:800 var(--fs,64px)/1.15 var(--sans);letter-spacing:.06em;color:var(--ink);white-space:nowrap}
-#welcome h1 i{font-style:normal;display:inline-block;opacity:0;transform:translateY(.35em);filter:blur(8px)}
+#welcome h1 i{white-space:pre;font-style:normal;display:inline-block;opacity:0;transform:translateY(.35em);filter:blur(8px)}
 #welcome h1 .nm{color:var(--clay);text-shadow:0 0 30px var(--glow-clay)}
 #welcome .line{position:relative;width:min(420px,60vw);height:2px;margin:26px auto 0;background:var(--line2);overflow:hidden}
 #welcome .line::after{content:"";position:absolute;inset:0;background:var(--clay);box-shadow:0 0 12px var(--clay);transform:scaleX(0);transform-origin:left}
@@ -301,6 +327,8 @@ html[data-theme=day] #deny .word span{color:var(--ink)}
 /* 白天：系统十字光标是白色的，在纸色背景上看不清，换成墨色十字加白描边，中心一个陶土色小点 */
 html[data-theme=day] body{cursor:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g fill='none' stroke-linecap='square'><path d='M12 2v7M12 15v7M2 12h7M15 12h7' stroke='%23fffdf9' stroke-width='4.6'/><path d='M12 2v7M12 15v7M2 12h7M15 12h7' stroke='%231f1e1b' stroke-width='2.2'/><circle cx='12' cy='12' r='1.6' fill='%23c6613f' stroke='%23fffdf9' stroke-width='1'/></g></svg>") 12 12,crosshair}
 </style>
+  <link rel="stylesheet" href="preferences.css">
+  <script src="locale.js"></script>
 </head>
 <body>
 <canvas id="bg" aria-hidden="true"></canvas>
@@ -308,13 +336,10 @@ html[data-theme=day] body{cursor:url("data:image/svg+xml;utf8,<svg xmlns='http:/
 <canvas id="sky" aria-hidden="true"></canvas>
 
 
-<div class="theme" role="group" aria-label="白天 / 黑夜">
-  <button type="button" data-set="day" aria-pressed="false"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3"/></svg>DAY</button>
-  <button type="button" data-set="night" aria-pressed="true"><svg viewBox="0 0 16 16"><path d="M12.5 10.2A5.5 5.5 0 0 1 5.8 3.5 5.5 5.5 0 1 0 12.5 10.2Z"/></svg>NIGHT</button>
-</div>
+<div id="login-preferences"></div>
 
 <div id="deny" aria-hidden="true"><span class="ring"></span><span class="band"></span><div class="word"><b>ACCESS DENIED</b><span>口令不对 · 请再试一次</span></div></div>
-<div id="welcome" role="status" aria-live="polite"><div class="wbox"><div class="lbl2" id="w-lbl">ACCESS GRANTED · 权限通过</div><h1 id="w-title"></h1><div class="line"></div><div class="who2" id="w-who"></div></div></div>
+<div id="welcome" role="status" aria-live="polite"><div class="wbox"><div class="lbl2" id="w-lbl">ACCESS GRANTED · 权限通过</div><h1 id="w-title" translate="no"></h1><div class="line"></div><div class="who2" id="w-who"></div></div></div>
 <div class="stage">
   <div class="vline"></div>
 
@@ -619,15 +644,10 @@ function frame(now){
 requestAnimationFrame(frame);
 
 /* ---------- 白天 / 黑夜 ---------- */
-const themeBtns=[...document.querySelectorAll('.theme button')];
-function paintToggle(){const t=document.documentElement.dataset.theme;themeBtns.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.set===t)))}
-function setTheme(t){if(!THEMES[t]||document.documentElement.dataset.theme===t)return;
-  document.documentElement.dataset.theme=t;try{localStorage.setItem('freightpilot-theme',t)}catch(e){}
-  TH=THEMES[t];SP=TH.sp;layout();paintToggle();
-  if(mode==='live')shock(CX,CY,5);   // 换色时地球轻轻荡一下
-}
-themeBtns.forEach(b=>b.addEventListener('click',()=>setTheme(b.dataset.set)));
-paintToggle();
+window.addEventListener('freightpilot:theme',()=>{
+  TH=THEMES[document.documentElement.dataset.theme];SP=TH.sp;layout();
+  if(mode==='live')shock(CX,CY,5);
+});
 
 /* ---------- 时钟、启动记录、登录 ---------- */
 const WD=['SUN','MON','TUE','WED','THU','FRI','SAT'],MO=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
@@ -776,14 +796,15 @@ card.onsubmit=async e=>{
 };
 // 欢迎回来，管理员 / 操作员：逐字浮现，角色名是橙色
 function welcome(user,reg){   // user 这里是角色名：只分「管理员」「操作员」两种
-  const w=$('welcome'),h=$('w-title'),head=reg?'欢迎加入，':'欢迎回来，';
+  const w=$('welcome'),h=$('w-title'),head=FPLocale.t(reg?'欢迎加入，':'欢迎回来，');
+  user=FPLocale.t(user);
   h.textContent='';let i=0;
   for(const ch of head){const e=document.createElement('i');e.textContent=ch;e.style.setProperty('--i',i++);h.appendChild(e)}
   const nm=document.createElement('span');nm.className='nm';
   for(const ch of user){const e=document.createElement('i');e.textContent=ch;e.style.setProperty('--i',i++);nm.appendChild(e)}
   h.appendChild(nm);
   const len=[...head+user].reduce((n,c)=>n+(/[\u0000-\u00ff]/.test(c)?.6:1),0);
-  w.style.setProperty('--fs',Math.max(30,Math.min(72,innerWidth*.8/len))+'px');
+  w.style.setProperty('--fs',Math.min(72,innerWidth*.8/len)+'px');
   $('w-who').textContent='正在打开工作台';
   setTimeout(()=>w.classList.add('show'),reduce?0:450);
 }

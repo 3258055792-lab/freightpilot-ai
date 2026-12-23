@@ -411,7 +411,11 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       ['开船', w.atd ? fmtDay(w.atd) + '（实际）' : fmtDay(w.etd)], ['到港', w.ata ? fmtDay(w.ata) + '（实际）' : fmtDay(w.eta) + '（预计）']];
     if (w.customer) rows.unshift(['客户', w.customer]);
     const dl = el('dl');
-    for (const [k, v] of rows) dl.append(el('dt', '', k), el('dd', '', v));
+    for (const [k, v] of rows) {
+      const detail = el('dd', '', v);
+      if (k === '客户') detail.translate = false;
+      dl.append(el('dt', '', k), detail);
+    }
     tip.append(dl);
     if (it.route) tip.append(el('div', 'globe-progress', it.progress === null ? '位置待核：缺开船或预计到港时间，地球上没有画货箱点' : `航程约 ${Math.round(it.progress * 100)}%`));
     const a = el('a', 'link-button', '打开监控详情 →'); a.href = 'tracking.html';

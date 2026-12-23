@@ -95,6 +95,7 @@ h3{font-size:16px;margin:0 0 12px}
 .stat-label{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
 .stat-value{font-family:var(--serif);font-size:34px;line-height:1.1;margin-top:14px;color:var(--ink)}
 .stat-foot{font-size:12px;color:var(--faint);margin-top:8px}
+.grid>*{min-width:0}
 .grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr);gap:24px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:24px;overflow:hidden}
 .card-head{padding:18px 24px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line-soft);gap:12px}
@@ -362,11 +363,6 @@ svg.brand-icon{width:36px;height:36px;background:none;border-radius:0;flex:none;
 .nav-sub :is(a,button):hover{background:var(--hover)}
 .nav-sub .active:before,.nav .nav-one.active:before{box-shadow:0 0 8px var(--clay)}
 .sidebar-foot{padding:16px 10px 0;border-top-color:var(--line)}
-.theme{display:flex;border:1px solid var(--line2);background:var(--surface);padding:2px;gap:2px;box-shadow:var(--lift);width:max-content}
-.theme button{border:0;border-radius:0;background:none;box-shadow:none;color:var(--muted);font:700 10px/1 var(--mono);letter-spacing:.16em;padding:7px 10px;display:flex;align-items:center;gap:6px}
-.theme button svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6}
-.theme button[aria-pressed=true]{background:var(--ink);color:var(--paper);box-shadow:0 2px 6px #0004,0 1px 0 #ffffff26 inset}
-.theme button:not([aria-pressed=true]):hover{background:none;color:var(--ink)}
 
 /* 顶栏 */
 .topbar{background:color-mix(in srgb,var(--paper) 86%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom-color:var(--line);position:sticky;top:0;z-index:20}
