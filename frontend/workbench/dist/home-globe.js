@@ -472,9 +472,9 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
   }
 
   raf = requestAnimationFrame(frame);
-  refresh();
+  const ready = refresh();
   timer = setInterval(refresh, REFRESH_MS);
-  return {stop, refresh, select: id => select(items.find(it => it.watch.id === id) || null), get items() { return items; }};
+  return {stop, refresh, ready, select: id => select(items.find(it => it.watch.id === id) || null), get items() { return items; }};
 }
 
 async function loadWatches() {
