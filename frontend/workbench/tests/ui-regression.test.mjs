@@ -572,6 +572,26 @@ test('P2-1 approved states read as OK, the list shows a short workbook hash, det
  assert.match(view('caseDetail()'),/分类状态<\/div><span class="badge bad">已拒绝/);
 });
 
+test('names and customer wording keep their original language, reminders from the program do not',()=>{
+ const {context}=harness(), view=code=>vm.runInContext(code,context), raw=words=>'<bdi translate="no">'+words+'</bdi>';
+ assert.equal(view("evidenceHtml('2方，或者3方')"),'原文：'+raw('2方，或者3方'));
+ assert.equal(view("evidenceHtml('多处数值或描述，需要人工确认：2方，或者3方')"),'原文：<span>多处数值或描述，需要人工确认：</span>'+raw('2方，或者3方'));
+ assert.equal(view("evidenceHtml('巴西 · 请确认本票的目的国。')"),'原文：'+raw('巴西')+'<span> · 请确认本票的目的国。</span>');
+ assert.equal(view("evidenceHtml('<b>海运</b>')"),'原文：'+raw('&lt;b&gt;海运&lt;/b&gt;'));
+ const c=context.getCase();c.name='海运 · 巴西';
+ assert.match(view('caseTable(state.cases)'),/<button class="link-button" translate="no" data-open="[^"]+">海运 · 巴西<\/button>/);
+ c.text=text+'，运输方式：海运';
+ assert.match(view('customerNotes(current())'),/<ul translate="no"><li>[^<]*海运/);
+});
+
+test('a long status wraps inside its box, so the case page never gets wider than the window',()=>{
+ const css=readFileSync(new URL('../dist/style.css',import.meta.url),'utf8');
+ const grids=[...css.matchAll(/\.status-grid\{(?:display:grid;)?grid-template-columns:([^;}]+)/g)].map(found=>found[1]);
+ assert.equal(grids.length,3);
+ for(const columns of grids)assert.doesNotMatch(columns.replace(/minmax\(0,[\d.]+fr\)/g,''),/fr/,columns);
+ assert.match(css,/\.status-box \.badge\{white-space:normal;overflow-wrap:anywhere\}/);
+});
+
 test('P2-1b switching only the rate table or transport mode still saves the backend draft',async()=>{
  const {context,nodes}=harness(),c=context.getCase();
  const sea='中国海运到巴西，塑料收纳盒30箱，总体积3CBM，总毛重400kg。';

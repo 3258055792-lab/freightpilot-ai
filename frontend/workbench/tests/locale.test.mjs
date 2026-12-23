@@ -429,6 +429,89 @@ test('nested errors localize fields but preserve original inputs, fee names and 
   assert.ok(t(pending).includes('文件费、海运费'));
 });
 
+test('sentences that pages join from parts are translated part by part', () => {
+  const {locale, change} = page('en');
+  const {t} = locale;
+  const both = (text, english, traditional) => {
+    change('en');
+    assert.equal(t(text), english);
+    change('zh-TW');
+    assert.equal(t(text), traditional);
+  };
+  both('巴西 · 海运 · 45-55 天 · 普货 · 30 件 · 3 m³', 'Brazil · Ocean · 45-55 days · General cargo · 30 pcs · 3 m³', '巴西 · 海運 · 45-55 天 · 普貨 · 30 件 · 3 m³');
+  both('宁波 → 桑托斯', 'Ningbo → Santos', '寧波 → 桑托斯');
+  both('已下单 →', 'Ordered →', '已下單 →');
+  both('普货、带电', 'General cargo, With batteries', '普貨、帶電');
+  both('本次未试算。请补充目的国、货类和整票总毛重。',
+    'No calculation. Details needed: Destination country, Cargo type and Total gross weight.', '本次未試算。請補充目的國、貨類和整票總毛重。');
+  // 认不出的几段保持原样，不会把整行都改掉
+  both('南星贸易 · 海运', '南星贸易 · Ocean', '南星贸易 · 海運');
+  both('普货、南星贸易', '普货、南星贸易', '普货、南星贸易');
+  both('备注：上海 · 宁波', 'Notes: 上海 · 宁波', '備註：上海 · 宁波');
+  // 一串单号或箱号，英文用逗号分隔
+  both('DEMO-WATCH-001、DEMO-WATCH-002', 'DEMO-WATCH-001, DEMO-WATCH-002', 'DEMO-WATCH-001、DEMO-WATCH-002');
+  change('en');
+  assert.equal(locale.watchText('FPDU1000001、FPDU1000002 已装船，时间 12月23日 17:59（2/2 个箱子已装船）。'),
+    'FPDU1000001, FPDU1000002 · Loaded, Time 12/23 17:59 (2/2 containers: Loaded).');
+  change('zh-CN');
+  assert.equal(t('巴西 · 海运'), '巴西 · 海运');
+});
+
+test('a count of one reads as singular in English', () => {
+  const {locale: {t}} = page('en');
+  for (const [text, english] of [['货箱监控 · 1 票监控中', 'Monitoring · 1 shipment'], ['货箱监控 · 12 票监控中', 'Monitoring · 12 shipments'],
+    ['1 档单询', '1 tier on request'], ['3 张 · 1 张未确认', '3 cards · 1 pending'], ['确认 1 张运价卡', 'Confirm 1 rate card'],
+    ['查卡 1 次（最近 1 张）', 'Rate lookups: 1 (last: 1 card)'], ['监控记录 1 条 · 含 0 条预警', 'Monitoring log: 1 entry · Alerts: 0'],
+    ['1 天', '1 day'], ['45-55 天', '45-55 days']]) assert.equal(t(text), english);
+});
+
+test('the approval text and the receipt are translated line by line, names and amounts stay', () => {
+  const {locale: {t}, change} = page('en');
+  const approval = ['请核对本次试算：', '未能从原文唯一核实目的国、运输方式。请人工核对，不确定时先向客户补问。', '运价卡：合成拼箱 甲（运价簿 4 · 合成海运.xlsx）',
+    '线路：巴西 · 海运 · 时效 45-55 天', '有效期：有效期至 2027-04-22（报价日 2026-12-23）', '货类：普货', '总重量：400 kg', '',
+    '同一线路、货类还有 1 张可选的已确认运价卡：', '- 合成拼箱 乙（运价簿 5 · 时效 30-35 天 · 自 2026-12-01 起有效 · 需邮编）', '',
+    '可以在下方改选其中一张，确认后按所选的卡计算。'].join('\n');
+  assert.deepEqual(t(approval).split('\n'), ['Check this calculation:',
+    'Not clearly stated in the message: Destination country, Transport mode. Check it yourself, and ask the customer if unsure.',
+    'Rate card: 合成拼箱 甲 (Book 4 · 合成海运.xlsx)', 'Route: Brazil · Ocean · Transit 45-55 days', 'Valid until 2027-04-22 (quote date 2026-12-23)',
+    'Cargo type: General cargo', 'Total weight: 400 kg', '', 'Other confirmed cards for this route and cargo type (1):',
+    '- 合成拼箱 乙 (Book 5 · Transit 30-35 days · Valid from 2026-12-01 · Postcode required)', '',
+    'You can pick another card below. The chosen card is used once you confirm.']);
+  const receipt = ['计费重：400.00 kg', '海运费：0–5 档：3 m3 × 120 = 360.00 USD · 依据 合成-体积档!E5', '文件费：35.00 CNY · 依据 第 3 页',
+    '待核：燃油附加费（按实结算） · 依据 表1!H5', '合计：35.00 CNY，360.00 USD'].join('\n');
+  assert.deepEqual(t(receipt).split('\n').slice(0, 3), ['Chargeable weight: 400.00 kg',
+    '海运费: Tier 0–5: 3 m3 × 120 = 360.00 USD · Source: 合成-体积档!E5', '文件费: 35.00 CNY · Source: page 3']);
+  assert.match(t(receipt), /\nTo check: 燃油附加费 \([^\n]+\) · Source: 表1!H5\nTotal: 35\.00 CNY, 360\.00 USD$/);
+  change('zh-TW');
+  assert.deepEqual(t(receipt).split('\n').slice(0, 3), ['計費重：400.00 kg',
+    '海运费：0–5 檔：3 m3 × 120 = 360.00 USD · 依據 合成-体积档!E5', '文件费：35.00 CNY · 依據 第 3 頁']);
+});
+
+test('messages from the local service leave no Chinese behind in English', () => {
+  const {locale: {t}} = page('en');
+  // 会显示在页面上的提示，直接取自服务端源码；提示词、命令行和给客户的草稿不在此列
+  const service = file => readFileSync(new URL('../../../prototype/agent/' + file, import.meta.url), 'utf8');
+  const quoted = (source, pattern) => [...source.matchAll(pattern)].map(found => found[1]);
+  const messages = [
+    ...quoted(service('rate-tools.mjs'), /blocked\('([^']+)'\)/g),
+    ...quoted(service('rate-inquiry.mjs'), /(?:reason|issue): '([^']+。)'[,}]/g),
+    ...quoted(service('shipment-orders.mjs'), /(?:return |unavailable:|warning=|error:)'([^']+)'/g),
+    ...quoted(service('haulsense-client.mjs'), /'([^']+。)'/g),
+    ...quoted(service('container-tracking.mjs'), /'([^']+。)'/g),
+  ];
+  assert.ok(messages.length >= 50, String(messages.length));
+  for (const message of messages) assert.doesNotMatch(t(message), /\p{Script=Han}/u, message);
+});
+
+test('every port name the globe can draw has a translation', () => {
+  const list = read('globe-geo.js').split('const PORT_LIST = [')[1].split('\n];')[0];
+  const names = [...list.matchAll(/\[\['([^']+)'/g)].map(found => found[1]);
+  assert.ok(names.length > 60, String(names.length));
+  const {locale} = page('en');
+  for (const name of names) assert.doesNotMatch(locale.t(name), /\p{Script=Han}/u, name);
+  assert.match(read('home-globe.js'), /text: FPLocale\.t\(p\.name\)/);
+});
+
 test('pending changes can be translated at once, before a page restores its scroll position', () => {
   const listeners = {};
   let pending = [];

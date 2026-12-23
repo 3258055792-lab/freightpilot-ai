@@ -20,7 +20,7 @@ panel.innerHTML=`<h2>模型询价</h2>
   </section>
   <section data-followup hidden>
     <strong data-heading>给客户的补充询问</strong>
-    <p data-question></p>
+    <p data-question translate="no"></p>
     <button data-copy>复制询问</button> <span role="status" data-feedback></span>
     <label>客户补充回复<textarea rows="2" maxlength="8000" data-reply placeholder="只粘贴客户的新回复，不用重复原文"></textarea></label>
     <button data-append>追加到原文</button> <small>追加后请核对原文，再点「开始询价」。</small>
@@ -237,7 +237,8 @@ function display(job){
   button('yes').hidden=button('no').hidden=job.status!=='review';
   showChoices(job.status==='review'?job.choices:null);
   button('refresh').hidden=true;
-  if(output.textContent!==job.detail)output.textContent=job.detail;
+  // 页面上显示的可能是译文，和译文比较，避免每次轮询都重写、打断正在选中的文字。
+  if(output.textContent!==(globalThis.FPLocale?.t(job.detail)??job.detail))output.textContent=job.detail;
   clearTimeout(timer);
   if(busy)timer=setTimeout(()=>refresh(job.id),800);
 }

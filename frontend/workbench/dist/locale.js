@@ -9,6 +9,8 @@
   const formats = [];
   // 运输时效可为小数或区间（45-55 天），不能把整句当作数量。
   const quantity = /^\d+(?:\.\d+)?(?:\s*[-–~]\s*\d+(?:\.\d+)?)? [条个本张项天处件月]$/;
+  // 英文里数量是 1 时用单数
+  const plural = /(\{\d+\}) ((?:rate |manual |excluded )?)(card|case|rule|record|book|item|day|place|shipment|tier|check|month|hour|second|container|entrie)s\b/g;
   const originals = new WeakMap();
   const attrs = ['aria-label', 'title', 'placeholder', 'alt', 'content'];
   const exclude = 'script,style,pre:not([data-fp-status]),code,[translate="no"],[contenteditable="true"]';
@@ -39,7 +41,13 @@
     if (language === 'zh-CN' || typeof text !== 'string') return text;
     const column = language === 'en' ? 1 : 0;
     if (labels.has(text)) return labels.get(text)[column];
-    if (!/[\u3400-\u9fff]/.test(text) || text.length > 2048) return text;
+    if (!/[\u3400-\u9fff]/.test(text)) {
+      // 一串单号、箱号或费项组，英文用逗号分隔
+      return column && /^[\w-]+(?:、[\w-]+)+$/.test(text) ? text.replaceAll('、', ', ') : text;
+    }
+    // 试算回执一行一件事，逐行翻译；「- 」是列表符号。
+    if (text.includes('\n')) return text.replace(/^(\s*(?:- )?)(.*\S)/gm, (_, mark, line) => mark + t(line, formatValue));
+    if (text.length > 2048) return text;
     for (const prefix of ['完整运输方案待核对：', '待补充 / 待核验：', '本版草稿待补充：']) {
       if (text.startsWith(prefix) && text.length > prefix.length) {
         const fields = text.slice(prefix.length).split('、');
@@ -71,13 +79,30 @@
         pos = end + next.length;
       }
       if (pos !== text.length || (count && !quantity.test(text))) continue;
-      return pair[column].replace(/\{\d+\}/g, key => {
+      const shape = column ? pair[1].replace(plural, (many, key, word, noun) =>
+        values[key] === '1' ? key + ' ' + word + noun.replace('entrie', 'entry') : many) : pair[0];
+      return shape.replace(/\{\d+\}/g, key => {
         const value = values[key];
         if (parts[0] === '预计 ' && quantity.test(value)) return t(value);
-        if (pair[2]?.includes(key)) return value.split('、').map(part => t(part)).join(column ? ', ' : '、');
+        if (pair[2]?.includes(key)) {
+          const shown = t(value);
+          return shown === value ? value.split('、').map(part => t(part)).join(column ? ', ' : '、') : shown;
+        }
         return typeof formatValue === 'function' ? formatValue(value) : value;
       });
     }
+    // 整段没有词条时先逐句、再按「 · 」「 / 」「 → 」逐段翻译。段里的客户资料由页面标成不翻译。
+    const sentences = text.split(/(?<=。)\s*(?=\S)/);
+    if (sentences.length > 1) return sentences.map(sentence => t(sentence, formatValue)).join(column ? ' ' : '');
+    const pieces = text.split(/( · | \/ | → | [→↗]$)/);
+    if (pieces.length > 1) return pieces.map((piece, i) => {
+      if (i % 2) return piece;
+      const shown = t(piece, formatValue);
+      return shown === piece && typeof formatValue === 'function' ? formatValue(piece) : shown;
+    }).join('');
+    const names = text.split(/([、和])/);
+    if (names.length > 1 && names.every((name, i) => i % 2 || labels.has(name)))
+      return names.map((name, i) => i % 2 ? (column ? (name === '和' ? ' and ' : ', ') : name) : t(name)).join('');
     return text;
   }
 

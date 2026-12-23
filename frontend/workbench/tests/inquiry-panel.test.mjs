@@ -19,7 +19,7 @@ function node(){
   }};
 }
 
-function workbench(saved=new Map(),signedIn=false){
+function workbench(saved=new Map(),signedIn=false,extra={}){
   const dialogs=[],requests=[],responses=[],timers=new Map(),events={};
   let nextTimer=0;
   const listeners=[];
@@ -31,7 +31,7 @@ function workbench(saved=new Map(),signedIn=false){
   };
   const location=signedIn?{href:'http://127.0.0.1/'}:{};
   vm.runInNewContext(source,{
-    document,location,URL,
+    ...extra,document,location,URL,
     addEventListener(type,callback){events[type]=callback;},
     sessionStorage:{getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)},
     async fetch(path,options){
@@ -78,6 +78,25 @@ test('only a completed priced inquiry passes its opaque trial to the customer sh
   w.responses.push(()=>response(200,{...done,status:'not_calculated',trial}));
   await w.button('send').onclick();
   assert.equal(w.button('sheet').hidden,true);
+});
+
+test('polling leaves the translated status alone until the inquiry has something new to say',async()=>{
+  const w=workbench(new Map(),false,{FPLocale:{t:text=>text===pending.detail?'Waiting for approval':text}});
+  let shown='',writes=0;
+  Object.defineProperty(w.el('pre'),'textContent',{get:()=>shown,set(text){shown=text;writes++;}});
+  w.responses.push(()=>response(202,pending),()=>response(200,pending),()=>response(200,done));
+  await w.button('send').onclick();
+  assert.equal(shown,pending.detail);
+  shown='Waiting for approval';  // 页面译文由 locale.js 填入
+  writes=0;
+  await w.poll();
+  assert.equal(writes,0,'the text a user may be selecting is not written again');
+  await w.poll();
+  assert.equal(shown,done.detail);
+});
+
+test('the follow-up question for the customer stays in the language of the customer',()=>{
+  assert.match(source,/<p data-question translate="no"><\/p>/);
 });
 
 test('a missing inquiry after server restart unlocks the original text and allows a new request',async()=>{

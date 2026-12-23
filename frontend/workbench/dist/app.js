@@ -261,7 +261,8 @@ async function fillShipments(slot){
    const stage=i.tracking?({done:'监控完成',stopped:'监控停止',active:'监控中'}[i.tracking.status]||'监控待核'):
      i.ordered?'已下单':i.decision==='approve'?'待客户确认':i.decision==='reject'?'已拒绝':i.number?'待审核':'待报价';
    const line=[i.route?.country,i.route?.mode,i.number,i.tracking?.bill].filter(Boolean).join(' · ');
-   return '<a class="shipment-brief" href="shipments.html?id='+encodeURIComponent(i.id)+'"><span><b>'+esc(i.customer||'询价第 '+i.revision+' 版')+'</b><small>'+esc(i.id)+'</small></span><span>'+esc(line||date(i.opened))+'</span><strong>'+stage+' →</strong></a>';
+   const name=i.customer?'<b translate="no">'+esc(i.customer)+'</b>':'<b>询价第 '+esc(i.revision)+' 版</b>';
+   return '<a class="shipment-brief" href="shipments.html?id='+encodeURIComponent(i.id)+'"><span>'+name+'<small>'+esc(i.id)+'</small></span><span>'+esc(line||date(i.opened))+'</span><strong>'+stage+' →</strong></a>';
  });
  slot.innerHTML=header+rows.join('');
 }
@@ -355,9 +356,17 @@ function followupPanel(c){
 function customerNotes(c){
  const clauses=(c.text||'').split(/[，,。；;！？!?\n]+/).map(part=>part.trim()).filter(Boolean);
  const notes=clauses.filter(part=>/海运|空运|保险|包装|报[价價]|美元|欧元|人民币|费用/.test(part));
- return notes.length?'<details open><summary>运输与报价要求（客户原话）</summary><ul>'+notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul></details>':'';
+ return notes.length?'<details open><summary>运输与报价要求（客户原话）</summary><ul translate="no">'+notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul></details>':'';
 }
-function fieldInput(c,k){const value=c.fields[k],disabled=c.locked?'disabled':'';const opts={category:['普货','敏感货','危险品','待核验'],delivery:['到门','自提'],customs:['代理清关','自行清关'],tax:['DAP','DDP','双清包税','待核验']};return `<label>${FIELDS[k]}${opts[k]?`<select name="${k}" ${disabled}>${selectOptions(opts[k],value)}</select>`:`<input name="${k}" value="${esc(value)}" placeholder="待补充" ${['volume','weight','boxes','days'].includes(k)?'type="number" min="0.001" step="any"':''} ${disabled}>`}<span class="form-help">${c.evidence[k]?'原文：<bdi translate="no">'+esc(c.evidence[k])+'</bdi>':!value?'待补充':''}</span></label>`}
+// 识别时加的提醒是界面文字，冒号后面才是客户原文
+const EVIDENCE_NOTE=/^(修订原文待核对|多处数值或描述，需要人工确认|无效箱数，须人工确认正整数|原文为估算、界限或待确认数值，须核对整票实测总量|该数值不是整票毛重，须核对含包装的总毛重|数量范围、分隔符或单件数据，须人工确认总量)：/;
+// 本机模型识别时，核对提示写在客户原文后面，或只有提示
+const EVIDENCE_HINT=/(^| · )(这票原文提到混装。.*|原文(?:是从巴西运往中国|目的地为中国)，当前样例.*|请确认本票的目的国。)$/;
+function evidenceHtml(text){
+ const note=text.match(EVIDENCE_NOTE)?.[0]||'',hint=text.match(EVIDENCE_HINT)?.[0]||'',said=text.slice(note.length,text.length-hint.length);
+ return '原文：'+(note&&'<span>'+note+'</span>')+(said&&'<bdi translate="no">'+esc(said)+'</bdi>')+(hint&&'<span>'+esc(hint)+'</span>');
+}
+function fieldInput(c,k){const value=c.fields[k],disabled=c.locked?'disabled':'';const opts={category:['普货','敏感货','危险品','待核验'],delivery:['到门','自提'],customs:['代理清关','自行清关'],tax:['DAP','DDP','双清包税','待核验']};return `<label>${FIELDS[k]}${opts[k]?`<select name="${k}" ${disabled}>${selectOptions(opts[k],value)}</select>`:`<input name="${k}" value="${esc(value)}" placeholder="待补充" ${['volume','weight','boxes','days'].includes(k)?'type="number" min="0.001" step="any"':''} ${disabled}>`}<span class="form-help">${c.evidence[k]?evidenceHtml(c.evidence[k]):!value?'待补充':''}</span></label>`}
 function previousTrials(c){
  if(!c.previousTrials?.length)return '';
  const rows=c.previousTrials.map(({row,version})=>'<li>v'+esc(version)+' · '+esc(row.channel)+' · '+esc(money(row.total,row.rule.currency))+' '+esc(row.rule.currency)+'</li>');
@@ -366,7 +375,7 @@ function previousTrials(c){
 function channels(c){const rows=compare(c.fields,state.rules);
  const estimate=brazilEstimate(c);
  const baseRow=estimate?`<tr><td><b>巴西海运</b><small>基础运费 · 模拟</small></td><td>${badge('已试算')}</td><td>${esc(estimate.quote.calculation)}<small>${esc(draftSummary(c).country)} · ${esc(internalReview(c))} · 到门时效、派送及清关费用待核</small></td><td><label><input type="radio" aria-label="选择巴西海运基础运费" name="channel" value="${baseChannel}" ${selectedBase(c)?'checked':''} ${c.locked||internalReview(c)==='内部草稿已拒绝'?'disabled':''}>选择基础运费</label>${btn('查看试算记录','export')}</td></tr>`:'';
- return `<div class="table-wrap"><table><thead><tr><th>渠道</th><th>可计算性</th><th>规则覆盖 / 说明</th><th>选择</th></tr></thead><tbody>${baseRow}${rows.map(r=>`<tr><td><b>${r.channel}</b>${r.rule?`<small>${r.rule.transitDays} 天 · ${r.rule.currency}</small>`:''}</td><td>${badge(r.status)}</td><td><span class="tiny">${esc(r.reason)}</span>${r.rule?`<small>${esc(r.rule.file)} · ${esc(r.rule.sheet)}!${esc(r.rule.cell)}</small>`:''}</td><td><input type="radio" aria-label="选择${r.channel}" name="channel" value="${r.channel}" ${c.selected===r.channel?'checked':''} ${c.locked||r.status!=='可直接计算'?'disabled':''}></td></tr>`).join('')}</tbody></table></div>`}
+ return `<div class="table-wrap"><table><thead><tr><th>渠道</th><th>可计算性</th><th>规则覆盖 / 说明</th><th>选择</th></tr></thead><tbody>${baseRow}${rows.map(r=>`<tr><td><b>${r.channel}</b>${r.rule?`<small>${r.rule.transitDays} 天 · ${r.rule.currency}</small>`:''}</td><td>${badge(r.status)}</td><td><span class="tiny">${esc(r.reason)}</span>${r.rule?`<small translate="no">${esc(r.rule.file)} · ${esc(r.rule.sheet)}!${esc(r.rule.cell)}</small>`:''}</td><td><input type="radio" aria-label="选择${r.channel}" name="channel" value="${r.channel}" ${c.selected===r.channel?'checked':''} ${c.locked||r.status!=='可直接计算'?'disabled':''}></td></tr>`).join('')}</tbody></table></div>`}
 function sourceTrace(c){const s=c.snapshot;if(!s)return `<div class="empty">尚未申请审批。</div>`;const r=s.row.rule;return `<dl class="sources"><dt>来源文件 · 工作表 · 单元格</dt><dd translate="no">${esc(r.file)} · ${esc(r.sheet)}!${esc(r.cell)}</dd><dt>来源版本 · SHA-256</dt><dd>${esc(r.version)}<br>${esc(r.sha)}</dd><dt>原始报价文件 · 原始 SHA-256</dt><dd translate="no">${esc(r.originalFile||r.file)}<br>${esc(r.originalSha||r.sha)}</dd><dt>规则 · 币种 · 附加费</dt><dd>计费量 × ${r.rate} ${r.currency}/${r.basis}；最低 ${r.min} ${r.currency}${r.basis==='kg'?`；计费重量=max(实重, 体积×${r.volumetricFactor||0})`:''}<br>${r.surcharges.map(x=>`${esc(x.name)} ${money(x.amount,r.currency)}`).join('；')||'无附加费'}</dd><dt>待确认项</dt><dd>${r.pending.length?r.pending.map(esc).join('；'):'无已登记项；实际业务仍需核验来源适用性'}</dd></dl><details><summary>查看锁定输入快照 · v${s.version}</summary><pre>${esc(JSON.stringify(s.fields,null,2))}</pre></details>`}
 const localDrafts=()=>!!document.querySelector('meta[name=local-inquiries]');
 function savedTransport(c,text){
@@ -540,7 +549,7 @@ function draftCard(c){
  if(hasArchive && !d?.input)return archive+card('当前后端草稿',btn('读取服务端状态','draft-read'));
  const activeApproval=a?.case?.id===c.id && a.case.version===d.version?a:null;
  const statuses={APPROVED:'已批准',REJECTED:'已拒绝',PENDING:'待审批',INVALIDATED:'旧批准或申请已失效',CONSUMED:'已使用'};
- const info=d?.input ? '服务端版本 '+d.version+' · '+esc(d.input.product_name)+' · '+esc(d.input.volume_cbm)+' CBM · '+esc(d.input.weight_kg)+' kg' : '请先填写货物名称、体积和重量，保存为后端草稿。';
+ const info=d?.input ? '服务端版本 '+d.version+' · <span translate="no">'+esc(d.input.product_name)+'</span> · '+esc(d.input.volume_cbm)+' CBM · '+esc(d.input.weight_kg)+' kg' : '请先填写货物名称、体积和重量，保存为后端草稿。';
  const controls=[btn('读取服务端状态','draft-read')];
  const selected=['A','B'].includes(d?.rate_source)?d.rate_source:'';
  const picker='<label>合成巴西海运运价<select id="draft-source"><option value="">仅分类演示</option>'+['A','B'].map(k=>'<option value="'+k+'" '+(k===selected?'selected':'')+'>运价表 '+k+' · v1</option>').join('')+'</select></label>';
@@ -567,7 +576,7 @@ function draftCard(c){
  const rejectedCard=rejections.length?'<details><summary>历史拒绝的试算许可（'+rejections.length+'）</summary>'+rejections.map(line=>'<pre>'+esc(line)+'</pre>').join('')+'</details>':'';
  const pastIssues=pastTrialIssues(d||{});
  const pastCard=pastIssues.length?'<details><summary>历史受阻版本（'+pastIssues.length+'）</summary>'+pastIssues.map(line=>'<p>'+esc(line)+'</p>').join('')+'</details>':'';
- return archive+card('后端分类试算审批（合成）',(intake?'<p>'+esc(intake.status)+'</p><details><summary>依据：SOP-01 §1</summary>'+esc(intake.sop)+'<p>'+esc(intake.file)+' · '+esc(intake.sha)+'</p></details>':'')+picker+routePicker+'<p>'+info+'</p>'+(d?.review_issue?'<p>'+esc(d.review_issue)+'</p>':'')+issueCard+(d?.quote && !d.review_issue?'<p>基础运费 '+esc(d.quote.calculation)+' · '+esc(d.quote.source.file)+' / '+esc(d.quote.source.price_cell)+'</p><p>来源 SHA-256：'+esc(d.quote.source.sha256)+'</p>'+workbookButton(d.quote.source)+'<p>'+d.quote.unresolved.map(esc).join(' ')+'</p>':'')+'<p>'+ (a && a.case.version===d?.version?(a.scope==='internal_quote_review'?'内部草稿审核 · ':'试算许可 · '):'')+esc(statuses[activeApproval?.state] || '本版尚未申请')+'</p><div class="actions">'+controls.join('')+'</div>'+(history.length?'<details><summary>历版试算与审核（'+history.length+'）</summary>'+history.map((line,index)=>'<pre>'+esc(line)+'</pre>'+workbookButton(d.quote_history[index].source)).join('')+'</details>':'')+pastCard+rejectedCard+'');
+ return archive+card('后端分类试算审批（合成）',(intake?'<p>'+esc(intake.status)+'</p><details><summary>依据：SOP-01 §1</summary>'+esc(intake.sop)+'<p>'+esc(intake.file)+' · '+esc(intake.sha)+'</p></details>':'')+picker+routePicker+'<p>'+info+'</p>'+(d?.review_issue?'<p>'+esc(d.review_issue)+'</p>':'')+issueCard+(d?.quote && !d.review_issue?'<p>基础运费 '+esc(d.quote.calculation)+' · '+esc(d.quote.source.file)+' / '+esc(d.quote.source.price_cell)+'</p><p>来源 SHA-256：'+esc(d.quote.source.sha256)+'</p>'+workbookButton(d.quote.source)+'<p>'+d.quote.unresolved.map(line=>'<span>'+esc(line)+'</span>').join(' ')+'</p>':'')+'<p>'+ (a && a.case.version===d?.version?(a.scope==='internal_quote_review'?'内部草稿审核 · ':'试算许可 · '):'')+esc(statuses[activeApproval?.state] || '本版尚未申请')+'</p><div class="actions">'+controls.join('')+'</div>'+(history.length?'<details><summary>历版试算与审核（'+history.length+'）</summary>'+history.map((line,index)=>'<pre>'+esc(line)+'</pre>'+workbookButton(d.quote_history[index].source)).join('')+'</details>':'')+pastCard+rejectedCard+'');
 }
 async function saveBackend(c,fields,text,mode=selectedTransport(c,text)){
  const rate=$('#draft-source')?.value;
@@ -594,7 +603,7 @@ async function submitSop(event){
   output.textContent=data.source ? [data.source.sop,data.source.file,data.source.title,'SHA-256 '+data.source.sha].join(' · ') : data.message;
  }catch(error){output.textContent=error.message;}finally{button.disabled=false;}
 }
-function sources(){return heading('报价来源库','',btn('下载规则模板','template'))+sopSearch()+`${card('导入与核验',`<div class="actions"><label class="file-label">导入规则 JSON<input type="file" id="import-rules" accept=".json,application/json"></label><label class="file-label">计算原始报价文件 SHA<input type="file" id="hash-file"></label></div><p id="file-hash" class="sources spaced"></p>`)}<section class="card"><div class="card-head"><h2>来源规则 · ${state.rules.length}</h2>${badge('保留版本快照')}</div><div class="table-wrap"><table><thead><tr><th>规则 / 渠道</th><th>适用范围</th><th>来源与版本</th><th>核验</th><th></th></tr></thead><tbody>${state.rules.map((r,i)=>`<tr><td><b>${esc(r.channel)}</b><small>${esc(r.id)}${r.demo?' · 演示':''}</small></td><td>${esc(r.country)} / ${esc(r.category)}<small>${r.maxWeight}kg · ${r.maxVolume}m³ · ${r.transitDays}天</small><small>${esc(r.delivery)} / ${esc(r.customs)} / ${esc(r.tax)}</small></td><td><details><summary>${esc(r.file)} · ${esc(r.version)}</summary><div class="sources">${esc(r.sheet)}!${esc(r.cell)}<br>导入 SHA: ${esc(r.sha)}<br>原文件: ${esc(r.originalFile||'演示 / 未提供')}<br>原 SHA: ${esc(r.originalSha||'未提供')}<br>规则: ${r.rate} ${r.currency}/${r.basis}，最低${r.min}<br>待确认：${esc(r.pending.join('；')||'无')}</div></details></td><td>${badge(r.verified?'已确认':'待核验')}</td><td>${!r.verified?`<button data-verify="${i}">人工核验</button>`:'<span class="tiny">核验人：'+esc(r.verifiedBy||'演示数据')+'</span>'}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">暂无来源，导入规则开始。</td></tr>'}</tbody></table></div></section>`}
+function sources(){return heading('报价来源库','',btn('下载规则模板','template'))+sopSearch()+`${card('导入与核验',`<div class="actions"><label class="file-label">导入规则 JSON<input type="file" id="import-rules" accept=".json,application/json"></label><label class="file-label">计算原始报价文件 SHA<input type="file" id="hash-file"></label></div><p id="file-hash" class="sources spaced"></p>`)}<section class="card"><div class="card-head"><h2>来源规则 · ${state.rules.length}</h2>${badge('保留版本快照')}</div><div class="table-wrap"><table><thead><tr><th>规则 / 渠道</th><th>适用范围</th><th>来源与版本</th><th>核验</th><th></th></tr></thead><tbody>${state.rules.map((r,i)=>`<tr><td><b>${esc(r.channel)}</b><small>${esc(r.id)}${r.demo?' · 演示':''}</small></td><td>${esc(r.country)} / ${esc(r.category)}<small>${r.maxWeight}kg · ${r.maxVolume}m³ · ${r.transitDays}天</small><small>${esc(r.delivery)} / ${esc(r.customs)} / ${esc(r.tax)}</small></td><td><details><summary translate="no">${esc(r.file)} · ${esc(r.version)}</summary><div class="sources"><span translate="no">${esc(r.sheet)}!${esc(r.cell)}</span><br>导入 SHA: ${esc(r.sha)}<br>原文件: ${r.originalFile?'<span translate="no">'+esc(r.originalFile)+'</span>':'演示 / 未提供'}<br>原 SHA: ${esc(r.originalSha||'未提供')}<br>规则: ${r.rate} ${r.currency}/${r.basis}，最低${r.min}<br>待确认：${esc(r.pending.join('；')||'无')}</div></details></td><td>${badge(r.verified?'已确认':'待核验')}</td><td>${!r.verified?`<button data-verify="${i}">人工核验</button>`:'<span class="tiny">核验人：'+esc(r.verifiedBy||'演示数据')+'</span>'}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">暂无来源，导入规则开始。</td></tr>'}</tbody></table></div></section>`}
 function orderQuoteBasis(c){
  if(hasLockedSnapshot(c)){
   const {version,fields,row}=c.snapshot;
@@ -605,7 +614,8 @@ function orderQuoteBasis(c){
  if(d?.input){
   const source=['A','B'].includes(d.rate_source)?' · 运价表 '+d.rate_source:'';
   const quote=!d.review_issue && brazilEstimate(c)?.quote;
-  const amount=quote?'基础运费 '+esc(quote.base_freight_usd)+' USD · '+esc(quote.source.file)+' / '+esc(quote.source.price_cell)+'。':esc(d.review_issue || draftSummary(c).trial)+'。';
+  const amount=quote?'基础运费 '+esc(quote.base_freight_usd)+' USD · '+esc(quote.source.file)+' / '+esc(quote.source.price_cell)+'。':
+   d.review_issue?'<span>'+esc(d.review_issue)+'</span> ':esc(draftSummary(c).trial)+'。';
   return '<p>上次读取的内部草稿 v'+esc(d.version)+source+'</p><p>'+amount+'最终应付待核定。订单登记需使用已批准的浏览器锁定试算。</p>';
  }
  if(c.archivedDrafts?.length)return '<p>导入的后端记录仅供查阅。可在案例详情核对当前草稿。</p>';
