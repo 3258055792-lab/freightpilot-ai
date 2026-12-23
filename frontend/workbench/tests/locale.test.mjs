@@ -21,7 +21,7 @@ function page(initial, denied = false) {
   };
   runInNewContext(read('locale.js'), context);
   runInNewContext(read('messages.js'), context);
-  const change = value => listeners.change({target: {value, matches: () => true}});
+  const change = value => listeners.click({target: {closest: () => ({dataset: {languageSet: value}})}});
   return {root, change, changes, listeners, locale: context.FPLocale};
 }
 
@@ -60,6 +60,45 @@ test('three languages, invalid preferences and disabled storage', () => {
   assert.equal(blocked.locale.language, 'zh-CN');
   blocked.change('en');
   assert.equal(blocked.root.lang, 'en');
+});
+
+test('the language and day/night switches are plain buttons that show the current choice', () => {
+  const {locale, root, change, listeners, changes} = page('zh-CN');
+  assert.doesNotMatch(locale.controls, /<select/);
+  assert.ok(locale.controls.includes(locale.picker));
+  const buttons = [...locale.controls.matchAll(/<button type="button" data-(language|theme)-set="([^"]+)"[^>]* aria-label="([^"]+)" title="([^"]+)">/g)];
+  assert.deepEqual(buttons.map(([, group, value, label]) => [group, value, label]), [
+    ['language', 'zh-CN', '简体中文'], ['language', 'zh-TW', '繁體中文'], ['language', 'en', 'English'],
+    ['theme', 'day', '白天模式'], ['theme', 'night', '黑夜模式']
+  ]);
+  for (const [, , , label, title] of buttons) assert.equal(title, label);
+  // 语言名始终写各自的文字，不能被翻译
+  assert.equal(locale.picker.match(/<span class="(?:full|short)" translate="no">/g).length, 6);
+
+  const node = (key, value) => ({...root, dataset: {[key]: value}, childNodes: [], hasAttribute: name => name === 'data-' + key.replace('Set', '-set'), setAttribute(name, text) { this[name] = text; }});
+  const languages = ['zh-CN', 'zh-TW', 'en'].map(value => node('languageSet', value));
+  root.childNodes.push(...languages);
+  for (const current of ['en', 'zh-TW', 'zh-CN']) {
+    change(current);
+    assert.deepEqual(languages.map(el => el['aria-pressed']), languages.map(el => String(el.dataset.languageSet === current)));
+  }
+  changes.length = 0;
+  listeners.click({target: {closest: () => ({dataset: {themeSet: 'night'}})}});
+  assert.equal(root.dataset.theme, 'night');
+  assert.equal(root.lang, 'zh-CN');
+  listeners.click({target: {closest: () => null}});
+  assert.deepEqual(changes, [['freightpilot-theme', 'night']]);
+});
+
+test('the marker has a place for every choice, and the sign-in page keeps room for its bottom bar', () => {
+  const css = read('preferences.css');
+  // 标记的位置由 html 的 lang 和 data-theme 决定，首项在原位，其余各移一格
+  assert.match(css, /\.fp-language::before\{width:33\.3333%\}/);
+  assert.match(css, /html\[lang=zh-TW\] \.fp-language::before,html\[data-theme=night\] \.fp-theme::before\{transform:translateX\(100%\)\}/);
+  assert.match(css, /html\[lang=en\] \.fp-language::before\{transform:translateX\(200%\)\}/);
+  const bar = css.match(/#login-preferences\{[^}]*height:calc\((\d+)px \+ env\(safe-area-inset-bottom\)\)/)[1];
+  const kept = [...read('login.html').matchAll(/100d?vh - (\d+)px/g)].map(match => match[1]);
+  assert.deepEqual(kept, [bar, bar]);
 });
 
 test('storage events isolate theme, language and unrelated values', () => {

@@ -1,17 +1,41 @@
-/* 登录页和工作台共享同一套选择器。桌面上的边距对应侧栏内边距和页脚。 */
-.fp-preferences{display:flex;flex-direction:column;gap:8px;width:154px;max-width:100%;margin-top:10px;pointer-events:auto}
-.fp-language{position:relative;display:flex;align-items:center;width:100%;margin:0;color:var(--ink,currentColor)}
-.fp-language svg{position:absolute;left:11px;width:16px;height:16px;stroke:currentColor;stroke-width:1.45;fill:none;pointer-events:none}
-.fp-language select{appearance:none;margin:0;cursor:pointer;box-sizing:border-box;width:100%;min-width:0;min-height:34px;height:34px;background:var(--surface,var(--card,#fff));color:var(--ink,#24221e);border:1px solid var(--line2,#bab8b2);border-radius:0;padding:0 26px 0 35px;font:600 13px/1.2 var(--sans,system-ui);box-shadow:var(--lift)}
-.fp-language::after{content:"";position:absolute;right:13px;top:calc(50% - 5px);width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
-.fp-preferences .theme{display:flex;box-sizing:border-box;border:1px solid var(--line2);background:var(--surface,var(--card));padding:2px;gap:2px;box-shadow:var(--lift);height:34px}
-.fp-preferences .theme button{flex:1;border:0;border-radius:0;background:none;box-shadow:none;color:var(--muted);font:700 12px/1 var(--sans);padding:0;display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
-.fp-preferences .theme button svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6}
-.fp-preferences .theme button[aria-pressed=true]{background:var(--ink);color:var(--paper,var(--bg));box-shadow:0 2px 6px #0004,0 1px 0 #ffffff26 inset}
-.fp-preferences .theme button:not([aria-pressed=true]):hover{color:var(--ink)}
-.fp-language select:focus-visible,.fp-preferences button:focus-visible{outline:2px solid var(--clay,#b85230);outline-offset:2px}
-#login-preferences{position:fixed;left:26px;bottom:28px;z-index:5}
-#page-language{width:140px}
+/* 登录页和工作台共用的语言、昼夜开关：两段细线，陶土色短线停在当前项上，切换时滑过去。
+   宽处写语言全称，窄处（侧栏）写简称。 */
+.fp-preferences{container-type:inline-size;display:flex;gap:16px;box-sizing:border-box;width:100%;pointer-events:auto}
+.fp-switch{--mark:var(--clay,var(--green));position:relative;display:flex;border-top:1px solid var(--line2,var(--edge))}
+.fp-switch::before{content:"";position:absolute;left:0;top:-1px;width:50%;height:2px;background:var(--mark);box-shadow:0 0 8px var(--mark);pointer-events:none;transition:transform .4s cubic-bezier(.2,.7,.2,1)}
+.fp-language{flex:1}
+.fp-language::before{width:33.3333%}
+html[lang=zh-TW] .fp-language::before,html[data-theme=night] .fp-theme::before{transform:translateX(100%)}
+html[lang=en] .fp-language::before{transform:translateX(200%)}
+.fp-switch button{appearance:none;box-sizing:border-box;display:grid;place-items:center;flex:1;min-width:0;height:38px;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;color:color-mix(in srgb,var(--text,var(--ink)) 40%,var(--muted));font:400 13px/1 var(--sans,system-ui);white-space:nowrap;cursor:pointer;transition:color .25s;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.fp-switch button:hover,.fp-switch button[aria-pressed=true]{background:none;color:var(--ink)}
+.fp-switch button[aria-pressed=true]{font-weight:700}
+.fp-switch button:active:not(:disabled){transform:none;box-shadow:none;color:var(--mark)}
+.fp-switch button:focus-visible{outline:2px solid var(--mark);outline-offset:-3px}
+.fp-language .full{display:none}
+.fp-theme button{flex:none;width:33px}
+.fp-theme svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
+.fp-theme [aria-pressed=true] svg{fill:currentColor}
+.fp-theme [data-theme-set=day][aria-pressed=true] svg{transform:rotate(90deg)}
+.fp-theme [data-theme-set=night][aria-pressed=true] svg{transform:rotate(-14deg)}
+@container (min-width:250px){
+  .fp-language .full{display:inline}
+  .fp-language .short{display:none}
+  .fp-theme button{width:38px}
+}
+@container (min-width:320px){
+  .fp-switch button{font-size:14px}
+  .fp-theme button{width:48px}
+  .fp-theme svg{width:18px;height:18px}
+}
+.sidebar-foot .fp-preferences{margin-top:18px}
+#login-preferences{position:fixed;left:52px;bottom:20px;width:288px;z-index:5}
+/* 海运跟踪演示页是另一套配色：线放在文字下方，标记用它的绿色 */
+#page-language{display:inline-flex;width:126px}
+#page-language .fp-switch{border-top:0;border-bottom:1px solid var(--edge)}
+#page-language .fp-switch::before{top:auto;bottom:-1px;box-shadow:none}
+#page-language button{height:32px}
+@media(max-width:1100px){#login-preferences{width:240px}}
 html:lang(en) .roletabs button span,html:lang(en) #sub-en,html:lang(en) .page-title .en{display:none}
 html:lang(en) .card .roletabs button b{letter-spacing:0;font-size:18px}
 html:lang(en) .card .roletabs button[aria-selected=true] b{font-size:28px}
@@ -19,36 +43,42 @@ html:lang(en) #role-dd{letter-spacing:0;white-space:normal}
 html:lang(en) .sidebar .nav button,html:lang(en) .sidebar .nav a{letter-spacing:0;white-space:normal;line-height:1.35}
 html:lang(en) .sidebar-foot small{line-height:1.45}
 html:lang(en) .sidebar .signed-in{flex-wrap:wrap}
-@media(max-width:1100px){
-  #login-preferences{left:20px;bottom:24px}
-}
 @media(min-width:721px) and (max-width:1000px){
   html:lang(en) .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   html:lang(en) .heading{flex-direction:column;align-items:flex-start;gap:16px}
 }
+@media screen and (max-width:960px),screen and (max-height:660px){
+  /* 登录页排成一列时，开关是整宽的底栏，细线就是它的上沿；内容滚到线边淡出，不拦腰切断 */
+  #login-preferences{left:0;right:0;bottom:0;box-sizing:border-box;width:min(100%,600px);height:calc(60px + env(safe-area-inset-bottom));margin-inline:auto;padding:0 16px}
+  #login-preferences .fp-preferences{gap:22px}
+  #login-preferences button{height:52px}
+  .stage{-webkit-mask-image:linear-gradient(#000 calc(100% - 14px),#0000);mask-image:linear-gradient(#000 calc(100% - 14px),#0000)}
+}
+@media screen and (min-width:540px) and (max-height:520px){#login-preferences{width:min(100%,620px)}}
+/* 平板竖屏的侧栏只有 200px，手指点不准一排五个，分成上下两排 */
+@media(min-width:721px) and (max-width:1100px) and (min-height:600px) and (pointer:coarse){
+  .sidebar-foot .fp-preferences{flex-direction:column;gap:6px}
+  .sidebar-foot .fp-language{flex:none}
+  .sidebar-foot .fp-switch button{flex:1;height:44px}
+}
 @media(max-width:720px){
+  .sidebar-foot .fp-preferences{gap:22px}
+  .sidebar-foot .fp-switch button{height:50px}
   .sidebar.menu-open{height:100vh;height:100dvh;grid-template-rows:auto minmax(0,1fr) auto}
   .sidebar.menu-open>.nav{align-self:stretch;overflow-y:auto}
   .sidebar.menu-open>.sidebar-foot{padding-bottom:calc(6px + env(safe-area-inset-bottom))}
-  #login-preferences{left:20px;right:20px;bottom:calc(17px + env(safe-area-inset-bottom))}
-  .fp-preferences{display:grid;grid-template-columns:1fr 1fr;width:min(320px,calc(100vw - 40px));align-items:center}
-  .fp-preferences .theme{order:-1}
-  .fp-preferences .theme,.fp-preferences .fp-language{min-width:0}
-  .fp-preferences .theme,.fp-language select{height:40px;min-height:40px}
   html:lang(en) .globe-hint{width:max-content;max-width:calc(100% - 20px);text-align:center;white-space:normal;border-radius:8px}
   html:lang(en) .card .keybar input::placeholder{font-size:12px;letter-spacing:0}
   html:lang(en) .card .user::placeholder{font-size:13px}
   html:lang(en) .card .keybar button{padding:0 12px;letter-spacing:.04em}
+  html:lang(en) .card .keyhead b{letter-spacing:.03em}
+  html:lang(en) .card .attempt{white-space:nowrap}
   html:lang(en) .card .roletabs button b{font-size:16px}
   html:lang(en) .card .roletabs button[aria-selected=true] b{font-size:22px}
 }
-@media(max-width:720px),(max-width:1024px) and (pointer:coarse){
-  .fp-language select{font-size:16px}
-}
 @media(max-width:390px){
-  .fp-preferences .theme button{gap:3px}
-  .fp-preferences{gap:5px}
   html:lang(en) .card .roletabs{gap:7px}
   html:lang(en) .card .roletabs button[aria-selected=true] b{font-size:18px}
 }
-@media print{.fp-preferences,.fp-language{display:none!important}}
+@media (prefers-reduced-motion:reduce){.fp-switch::before,.fp-switch button,.fp-switch svg{transition:none}}
+@media print{.fp-preferences,.fp-switch{display:none!important}}

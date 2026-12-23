@@ -193,7 +193,6 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 
 @media (min-width:721px){
   .section{display:none}
-  .log{bottom:132px}
   .subtitle{left:198px;right:198px;white-space:normal}
 }
 @media (max-width:1400px){.card{width:470px}}
@@ -223,7 +222,7 @@ html[data-theme=day] .keybar:focus-within{border-color:#c9bfae}
 @media screen and (max-width:960px), screen and (max-height:660px){
   body{overflow-x:hidden;overflow-y:auto}
   /* 预留独立底栏，短屏滚动时也不会挡住密码或注册入口。 */
-  .stage{width:min(100%,600px);margin-inline:auto;height:calc(100vh - 74px);height:calc(100dvh - 74px - env(safe-area-inset-bottom));min-height:0;overflow-y:auto;pointer-events:auto;display:flex;flex-direction:column;gap:18px;padding:32px 16px 18px;box-sizing:border-box}
+  .stage{width:min(100%,600px);margin-inline:auto;height:calc(100vh - 60px);height:calc(100dvh - 60px - env(safe-area-inset-bottom));min-height:0;overflow-y:auto;pointer-events:auto;display:flex;flex-direction:column;gap:18px;padding:32px 16px 18px;box-sizing:border-box}
   .stage>*{flex-shrink:0}
   .vline,.log{display:none}
   .title{position:relative;left:auto;top:auto}
@@ -336,7 +335,7 @@ html[data-theme=day] body{cursor:url("data:image/svg+xml;utf8,<svg xmlns='http:/
 <canvas id="sky" aria-hidden="true"></canvas>
 
 
-<div id="login-preferences"></div>
+<div id="login-preferences" class="rise d1"></div>
 
 <div id="deny" aria-hidden="true"><span class="ring"></span><span class="band"></span><div class="word"><b>ACCESS DENIED</b><span>口令不对 · 请再试一次</span></div></div>
 <div id="welcome" role="status" aria-live="polite"><div class="wbox"><div class="lbl2" id="w-lbl">ACCESS GRANTED · 权限通过</div><h1 id="w-title" translate="no"></h1><div class="line"></div><div class="who2" id="w-who"></div></div></div>

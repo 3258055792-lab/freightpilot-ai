@@ -109,7 +109,8 @@
       node.textContent = new Date(Number(node.dataset.fpDay)).toLocaleDateString(language, {month:'long', day:'numeric', weekday:'long'});
       return;
     }
-    if (node.hasAttribute('data-fp-language')) node.value = language;
+    if (node.hasAttribute('data-language-set'))
+      node.setAttribute('aria-pressed', String(node.dataset.languageSet === language));
     if (node.hasAttribute('data-theme-set'))
       node.setAttribute('aria-pressed', String(node.dataset.themeSet === document.documentElement.dataset.theme));
     for (const attr of attrs) {
@@ -132,11 +133,14 @@
     window.dispatchEvent(new Event('freightpilot:theme'));
   }
 
-  const picker = '<label class="fp-language"><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.5" ry="8"/><path d="M2 10h16"/></svg>' +
-    '<select data-fp-language aria-label="界面语言"><option translate="no" lang="zh-CN" value="zh-CN">简体中文</option><option translate="no" lang="zh-TW" value="zh-TW">繁體中文</option><option translate="no" lang="en" value="en">English</option></select></label>';
-  const controls = '<div class="fp-preferences">' + picker + '<div class="theme" role="group" aria-label="白天 / 黑夜">' +
-    '<button type="button" data-theme-set="day" aria-label="白天模式"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3"/></svg>白天</button>' +
-    '<button type="button" data-theme-set="night" aria-label="黑夜模式"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 10.2A5.5 5.5 0 0 1 5.8 3.5 5.5 5.5 0 1 0 12.5 10.2Z"/></svg>黑夜</button></div></div>';
+  // 语言名写各自的文字，不随界面翻译。宽处显示全称，侧栏里显示简称，见 preferences.css。
+  const picker = '<div class="fp-switch fp-language" role="group" aria-label="界面语言">' +
+    [['zh-CN', '简体中文', '简'], ['zh-TW', '繁體中文', '繁'], ['en', 'English', 'EN']].map(([code, name, short]) =>
+      '<button type="button" data-language-set="' + code + '" lang="' + code + '" aria-label="' + name + '" title="' + name + '">' +
+      '<span class="full" translate="no">' + name + '</span><span class="short" translate="no">' + short + '</span></button>').join('') + '</div>';
+  const controls = '<div class="fp-preferences">' + picker + '<div class="fp-switch fp-theme" role="group" aria-label="白天 / 黑夜">' +
+    '<button type="button" data-theme-set="day" aria-label="白天模式" title="白天模式"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3"/></svg></button>' +
+    '<button type="button" data-theme-set="night" aria-label="黑夜模式" title="黑夜模式"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 10.2A5.5 5.5 0 0 1 5.8 3.5 5.5 5.5 0 1 0 12.5 10.2Z"/></svg></button></div></div>';
   globalThis.FPLocale = {add, t, hasLabel: key => labels.has(key), controls, picker, get language() { return language; }};
   add({
   "白天 / 黑夜": ["白天 / 黑夜", "Day / night"],
@@ -205,8 +209,6 @@
   "界面语言": ["介面語言", "Language"],
   "白天模式": ["白天模式", "Day mode"],
   "黑夜模式": ["黑夜模式", "Night mode"],
-  "白天": ["白天", "Day"],
-  "黑夜": ["黑夜", "Night"],
   "注册管理员": ["註冊管理員", "Admin"],
   "注册操作员": ["註冊操作員", "Operator"],
   "管理员，请出示口令。": ["管理員，請出示密碼。", "Admin, enter your access key."],
@@ -255,16 +257,12 @@
     // 译文的高度可能和原文不同。重画后要马上恢复滚动位置的页面，先把攒下的改动翻译完。
     FPLocale.flush = () => translate(observer.takeRecords());
   });
-  document.addEventListener('change', event => {
-    if (!event.target.matches('[data-fp-language]')) return;
-    setLanguage(event.target.value);
-    save(languageKey, language);
-  });
   document.addEventListener('click', event => {
-    const button = event.target.closest('[data-theme-set]');
+    const button = event.target.closest('[data-language-set], [data-theme-set]');
     if (!button) return;
-    setTheme(button.dataset.themeSet);
-    save(themeKey, button.dataset.themeSet);
+    const {languageSet, themeSet} = button.dataset;
+    if (languageSet) { setLanguage(languageSet); save(languageKey, language); }
+    else { setTheme(themeSet); save(themeKey, themeSet); }
   });
   window.addEventListener('storage', event => {
     if (event.key === languageKey) setLanguage(event.newValue ?? defaultLanguage);
