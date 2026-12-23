@@ -212,9 +212,26 @@ for(const event of ['freightpilot:session-ended','freightpilot:quotes-revoked'])
 function shipmentSummary(){
  return document.querySelector('meta[name="shipment-register"]')?'<section class="card shipment-summary" id="shipment-summary" hidden></section>':'';
 }
+// 同票摘要在列表上方，异步返回后才显示。从详情返回列表时先按离开时的高度占位，
+// 否则先恢复滚动、后插入摘要，列表会整体偏移。只记高度，不留客户资料。
+const summaryHeight=()=>{const slot=$('#shipment-summary');return slot&&!slot.hidden?slot.offsetHeight:0;};
+function reserveSummary(height){
+ const slot=$('#shipment-summary');
+ if(!slot||!height)return;
+ slot.style.minHeight=height+'px';
+ slot.style.visibility='hidden';
+ slot.hidden=false;
+}
 async function loadShipments(){
  const slot=$('#shipment-summary');
  if(!slot)return;
+ try{await fillShipments(slot);}
+ finally{
+  slot.style.minHeight=slot.style.visibility='';
+  slot.hidden=!slot.innerHTML;
+ }
+}
+async function fillShipments(slot){
  let items;
  try{
    const response=await fetch('/shipments',{cache:'no-store'});
@@ -242,7 +259,6 @@ async function loadShipments(){
    return '<a class="shipment-brief" href="shipments.html?id='+encodeURIComponent(i.id)+'"><span><b>'+esc(i.customer||'询价第 '+i.revision+' 版')+'</b><small>'+esc(i.id)+'</small></span><span>'+esc(line||date(i.opened))+'</span><strong>'+stage+' →</strong></a>';
  });
  slot.innerHTML=header+rows.join('');
- slot.hidden=false;
 }
 function shipmentLink(){
  return document.querySelector('meta[name="workbench-user"]')?'<a href="shipments.html" data-need="quotes">同票跟进 ↗</a> ':'';
@@ -716,15 +732,16 @@ function exportPage(){
 const pageKey=()=>view==='detail'?'detail:'+active:view;
 const listScroll={};let shownPage=pageKey();
 function render(){
- const from=shownPage,y=globalThis.scrollY||0;paint();
+ const from=shownPage,y=globalThis.scrollY||0,summary=summaryHeight();paint();
  const to=pageKey();
  if(from===to)return;
  const fromDetail=from.startsWith('detail:');
- if(!fromDetail)listScroll[from]=y;
+ if(!fromDetail)listScroll[from]={y,summary};
  shownPage=to;
  // 顶栏是吸顶的，不能用它的位置推算页首；新页一律回到顶部。
  const back=fromDetail&&view!=='detail'?listScroll[view]:undefined;
- globalThis.scrollTo?.(0,back??0);
+ if(back)reserveSummary(back.summary);
+ globalThis.scrollTo?.(0,back?.y??0);
 }
 function paint(){const N=globalThis.FPNav,nav=[['overview','◫','工作台概览'],['cases','▤','询价与案例'],['sources','▦','报价来源库'],['orders','⇢','订单与物流']];$('#app').innerHTML=`<div class="shell"><aside class="sidebar">${N?N.brandHTML+N.navHTML({view})+N.footHTML:''}</aside><main class="main"><header class="topbar"><div>工作空间 <span style="margin:0 12px;color:var(--faint)">/</span> <b>${nav.find(x=>x[0]===view)?.[2]||'案例详情'}</b></div><div class="top-actions"><span>${esc(N?.signedInUser||state.actor)}</span><div class="avatar">FP</div></div></header><div class="content">${({overview, cases:caseList,detail:caseDetail,sources,orders:orderPage,export:exportPage}[view]||overview)()}<footer class="footer"><span>FREIGHTPILOT · 货代询价与报价工作台</span></footer></div></main></div>`;N?.bindNav();bind();}
 async function sha(bytes){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('')}

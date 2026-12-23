@@ -659,6 +659,34 @@ test('switching pages or copying a case opens the new page at the top even under
  assert.equal(calls.length,n,'redrawing the same case keeps the position');
 });
 
+test('returning from a case holds the late shipment summary space before restoring the list position',async()=>{
+ const c=core.newCase('合成滚动');
+ let stored=JSON.stringify({schema:1,cases:[c],rules,training:[],actor:'测试'});
+ const calls=[],page={scrollY:0};let slot=null,answer;
+ const context=vm.createContext({...core,document:{querySelector:s=>s==='#shipment-summary'?slot:null},
+  localStorage:{getItem:()=>stored,setItem(k,v){stored=v;}},window:{setTimeout:()=>0},setTimeout:()=>0,clearTimeout(){},
+  fetch:()=>new Promise(resolve=>{answer=items=>resolve({ok:!!items,json:async()=>({items})});}),
+  scrollTo:(x,y)=>{calls.push([y,slot&&!slot.hidden?slot.style.minHeight:'']);page.scrollY=y;}});
+ Object.defineProperty(context,'scrollY',{get:()=>page.scrollY});
+ context.newSlot=()=>{slot={hidden:true,innerHTML:'',style:{},isConnected:true,offsetHeight:174};};
+ vm.runInContext(source+"\npaint=()=>{newSlot();if(view!=='detail')globalThis.loading=loadShipments();};globalThis.go=v=>{view=v;render()};",context);
+ const items=[{id:'SYN-1',customer:'合成客户',ordered:true}];
+ const leaveAndReturn=()=>{page.scrollY=892;context.go('detail');context.go('cases');};
+ context.go('cases');
+ leaveAndReturn();
+ assert.deepEqual(calls.at(-1),[892,''],'nothing is held when the summary was not on screen');
+ answer(items);await context.loading;
+ assert.equal(slot.hidden,false);
+ leaveAndReturn();
+ assert.deepEqual(calls.at(-1),[892,'174px'],'the space is held before the position is restored');
+ assert.equal(slot.style.visibility,'hidden','an empty card is not shown while loading');
+ answer(items);await context.loading;
+ assert.equal(slot.hidden,false);assert.equal(slot.style.minHeight,'');assert.equal(slot.style.visibility,'');
+ assert.match(slot.innerHTML,/合成客户/);
+ leaveAndReturn();answer(null);await context.loading;
+ assert.equal(slot.hidden,true,'a failed load leaves no blank space');
+});
+
 test('iOS date and date-time fields keep the native picker and fit the form width',()=>{
  const css=readFileSync(new URL('../dist/style.css',import.meta.url),'utf8');
  const ios=css.slice(css.indexOf('@supports (-webkit-touch-callout:none)'));
