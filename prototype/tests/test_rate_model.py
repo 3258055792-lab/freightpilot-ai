@@ -9,13 +9,19 @@ BOOK_PATH = Path(__file__).resolve().parents[2] / 'data/sample/rate-model/synthe
 DAY = '2026-12-10'
 
 
-class RateModelTests(unittest.TestCase):
+class CalculationTestCase(unittest.TestCase):
+    def calc(self, card, date=DAY, book=None, **shipment):
+        result = calculate(book or self.book, card, shipment, date)
+        for scenario in [result, *result.get('other_scenarios', {}).values()]:
+            for line in scenario['lines']:
+                self.assertNotIn('E+', line['detail'])
+        return result
+
+
+class RateModelTests(CalculationTestCase):
     @classmethod
     def setUpClass(cls):
         cls.book = load(BOOK_PATH)
-
-    def calc(self, card, date=DAY, book=None, **shipment):
-        return calculate(book or self.book, card, shipment, date)
 
     def amounts(self, result):
         return {line['charge']: line['amount'] for line in result['lines']}
@@ -177,15 +183,12 @@ class RateModelTests(unittest.TestCase):
                                               weight_kg='20000', containers={'40HQ': 1})), {'CURRENCY_MIX'})
 
 
-class RateModelGapTests(unittest.TestCase):
+class RateModelGapTests(CalculationTestCase):
     """P4-2b: rules found in the real sheets (Pachat #1030), on synthetic cards L7–L10."""
 
     @classmethod
     def setUpClass(cls):
         cls.book = load(BOOK_PATH)
-
-    def calc(self, card, **shipment):
-        return calculate(self.book, card, shipment, DAY)
 
     def amounts(self, result):
         self.assertEqual(result['status'], 'ok', result['blocked'])
@@ -277,6 +280,23 @@ class RateModelGapTests(unittest.TestCase):
                       sku_count='2')
         self.assertEqual(self.codes(r), {'MISSING_RATE'})
 
+    def test_additional_steps_are_plain_integers_including_zero(self):
+        for weight, steps, amount in [('21', '40', '268.00'), ('0.5', '0', '28.00')]:
+            with self.subTest(weight=weight):
+                r = self.calc('L8-COD-SA', destination_country='沙特阿拉伯', category='普货', weight_kg=weight,
+                              city='吉达', cod_amount={'amount': '500', 'currency': 'SAR'})
+                self.assertEqual(self.amounts(r)['freight'], amount)
+                self.assertIn(f'续 {steps} × 0.5', r['lines'][0]['detail'])
+
+    def test_beyond_steps_are_plain_integers(self):
+        book = copy.deepcopy(self.book)
+        card = next(c for c in book['cards'] if c['id'] == 'L10-TRUCK-US-BEYOND')
+        card['charges'][0]['pricing']['beyond']['step'] = '0.5'
+        r = self.calc(card['id'], book=book, destination_country='美国', category='普货', weight_kg='50',
+                      postcode='30301')
+        self.assertEqual(self.amounts(r)['freight'], '101.00')
+        self.assertIn('计 40 步', r['lines'][0]['detail'])
+
     def test_zone_beyond_last_tier_adds_per_step(self):
         for weight, amount in [('8', '22.00'), ('30', '41.00'), ('34.2', '48.50')]:
             with self.subTest(weight=weight):
@@ -285,15 +305,12 @@ class RateModelGapTests(unittest.TestCase):
                 self.assertEqual(self.amounts(r)['freight'], amount)
 
 
-class RateModelClauseTests(unittest.TestCase):
+class RateModelClauseTests(CalculationTestCase):
     """P4-2c: manual clauses, taxes left to a person, and six general rules (Pachat #1044, #1045)."""
 
     @classmethod
     def setUpClass(cls):
         cls.book = load(BOOK_PATH)
-
-    def calc(self, card, **shipment):
-        return calculate(self.book, card, shipment, DAY)
 
     def amounts(self, result):
         self.assertEqual(result['status'], 'ok', result['blocked'])

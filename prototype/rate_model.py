@@ -631,7 +631,7 @@ def price(charge, qty, facts):
             steps = ((qty - last_to) / Decimal(beyond['step'])).to_integral_value(rounding=ROUND_CEILING)
             amount = Decimal(base) + steps * Decimal(step)
             detail = (f'分区 {zone} 末档 {tiers[-1]["from"]}–{tiers[-1]["to"]} 一口价 {base}，'
-                      f'超出 {qty - last_to} {unit}，按每 {beyond["step"]} 加 {step} 计 {steps} 步')
+                      f'超出 {qty - last_to} {unit}，按每 {beyond["step"]} 加 {step} 计 {steps:f} 步')
             source = beyond.get('source', tiers[-1].get('source', source))
         else:
             tier = find_tier(tiers, qty, pricing['bounds'])
@@ -663,7 +663,7 @@ def price(charge, qty, facts):
             raise Blocked('OUT_OF_LIMIT', f'{name}：超过首续重适用上限 {pricing["up_to"]}')
         steps = (max(Decimal(0), qty - first) / step).to_integral_value(rounding=ROUND_CEILING)
         amount = Decimal(pricing['first_amount']) + steps * Decimal(pricing['step_amount'])
-        detail = f'首重 {pricing["first"]} 收 {pricing["first_amount"]}，续 {steps} × {pricing["step"]} 收 {pricing["step_amount"]}'
+        detail = f'首重 {pricing["first"]} 收 {pricing["first_amount"]}，续 {steps:f} × {pricing["step"]} 收 {pricing["step_amount"]}'
     else:  # value_percent
         base = facts.get(pricing['of'])
         label = VALUE_LABELS[pricing['of']]

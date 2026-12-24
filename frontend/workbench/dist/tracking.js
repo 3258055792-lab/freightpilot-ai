@@ -11,6 +11,17 @@ function element(tag, text, className) {
   return node;
 }
 
+function trackingTime(value) {
+  // 只转换带时区的完整时间，保留来源说明和没有时区的本地时间。
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return value;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  // Date 可能会把不存在的日期自动顺延到下个月。
+  const day = value.slice(0, 10);
+  if (new Date(day).toISOString().slice(0, 10) !== day) return value;
+  return date.toLocaleString('zh-CN', {hour12:false});
+}
+
 function orderDetails(order) {
   const details = element('details', undefined, 'card card-body spaced');
   const title = [order.bill, order.vessel, order.voyage, order.equipment].filter(Boolean).join(' · ');
@@ -39,7 +50,7 @@ function orderDetails(order) {
   const body = table.createTBody();
   for (const box of order.containers) {
     const row = body.insertRow();
-    for (const value of [box.number, box.type, box.gateIn, box.departure]) {
+    for (const value of [box.number, box.type, trackingTime(box.gateIn), trackingTime(box.departure)]) {
       row.insertCell().textContent = value || '来源未提供';
     }
   }
@@ -86,7 +97,7 @@ form.addEventListener('submit', async event => {
     if (result.bill !== bill || !Array.isArray(result.orders) || result.orders.some(order => order.bill !== bill)) {
       throw Error('返回提单号与当前查询不符，请重新查询。');
     }
-    const time = new Date(result.checkedAt).toLocaleString('zh-CN', {hour12:false});
+    const time = trackingTime(result.checkedAt);
     let message;
     if (result.orders.length) {
       message = '本页找到 ' + result.orders.length + ' 条同号记录，点开查看详情。';

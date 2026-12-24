@@ -592,6 +592,7 @@ test('a long status wraps inside its box, so the case page never gets wider than
  assert.match(css,/\.case-status>:nth-child\(n\+4\)\{flex-shrink:0\}/);
  const grids=[...css.matchAll(/\.(?:status-grid|case-status)\{(?:display:grid;)?grid-template-columns:([^;}]+)/g)].map(found=>found[1]);
  assert.deepEqual(grids,['repeat(6,minmax(0,1fr))','repeat(4,minmax(0,1fr))','repeat(4,minmax(0,1fr))']);
+ assert.match(css,/@media\(max-width:720px\)\{\.status-grid\{[^}]*\}\.status-grid:not\(\.case-status\)>\.status-box:last-child\{grid-column:1\/-1\}/);
  // 五格的排法只给案例页，订单页只有报价、订单、异常三格
  const app=readFileSync(new URL('../dist/app.js',import.meta.url),'utf8');
  assert.equal(app.split('class="status-grid case-status"').length,2);

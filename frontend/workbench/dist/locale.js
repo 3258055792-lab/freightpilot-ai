@@ -122,16 +122,27 @@
     return text;
   }
 
+  // 状态格保留整句查词，译完才绑定分隔点、计量单位和分类编号。
+  function statusText(value) {
+    return t(value.replaceAll('\u00a0', ' '))
+      .replace(/ ·/g, '\u00a0·')
+      .replace(/(\d) (?=(?:CBM|USD)\b)/g, '$1\u00a0')
+      .replace(/\bclass (?=\d+\b)/g, 'class\u00a0');
+  }
+
   // 页面会异步刷新、重新生成导航。保留每个节点的原文，允许来回切换且不重建表单。
   function render(node, attr) {
     const current = attr ? node.getAttribute(attr) : node.data;
-    if (!current?.trim() || (language === 'zh-CN' && !originals.has(node))) return;
+    if (!current?.trim()) return;
+    const status = !attr && node.parentElement?.matches?.('.status-grid .badge');
+    if (language === 'zh-CN' && !status && !originals.has(node)) return;
     let fields = originals.get(node);
     const previous = fields?.get(attr);
     const source = previous?.display === current ? previous.source : current;
     const value = source.trim();
     const watch = !attr && node.parentElement?.closest?.('#report-list, #watch-list, .ship-monitor');
-    const display = source.replace(value, () => watch ? FPLocale.watchText(value) : t(value));
+    const translate = status ? statusText : watch ? FPLocale.watchText : t;
+    const display = source.replace(value, () => translate(value));
     if (display === current) return;
     if (!fields) originals.set(node, fields = new Map());
     fields.set(attr, {source, display});

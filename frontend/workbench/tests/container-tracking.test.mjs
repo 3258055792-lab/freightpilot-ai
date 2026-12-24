@@ -61,6 +61,11 @@ function createUi(exampleBill) {
     dataset = {};
     handlers = {};
     children = [];
+    child() { const node = new Node(); this.append(node); return node; }
+    createTHead() { return this.child(); }
+    createTBody() { return this.child(); }
+    insertRow() { return this.child(); }
+    insertCell() { return this.child(); }
     addEventListener(event, handler) { this.handlers[event] = handler; }
     replaceChildren(...children) { this.children = children; }
     append(...children) { this.children.push(...children); }
@@ -94,6 +99,26 @@ test('the demo opens with its example bill and a visible synthetic-data notice',
   const configured = createUi();
   assert.equal(configured.modeNotice.hidden, true);
   assert.equal(configured.input.value, undefined);
+});
+
+test('gate-in and departure use local query time only for complete zoned timestamps', async () => {
+  const ui = createUi();
+  const checkedAt = '2026-11-28T13:44:00.000Z';
+  const local = new Date(checkedAt).toLocaleString('zh-CN', {hour12:false});
+  const containers = [
+    {number: checkedAt, type:'20GP', gateIn:checkedAt, departure:'2026-11-28T21:44:00+08:00'},
+    {gateIn:'演示第 1 天', departure:'2026-11-28T13:44:00'},
+    {gateIn:'2026-02-30T13:44:00Z', departure:null},
+  ];
+  const request = ui.submit(bill);
+  ui.pending[0](json({bill, checkedAt, orders:[{bill, milestones:[], containers}]}));
+  await request;
+  assert.ok(ui.status.textContent.endsWith('查询时间 ' + local));
+  const table = ui.results.children[0].children.at(-1).children[0];
+  const rows = table.children[1].children.map(row => row.children.map(cell => cell.textContent));
+  assert.deepEqual(rows[0], [checkedAt, '20GP', local, local]);
+  assert.deepEqual(rows[1].slice(2), ['演示第 1 天', '2026-11-28T13:44:00']);
+  assert.deepEqual(rows[2].slice(2), ['2026-02-30T13:44:00Z', '来源未提供']);
 });
 
 test('changing bills removes old results and ignores delayed replies, including late errors', async () => {
