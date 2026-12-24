@@ -32,6 +32,8 @@ export function element(tag, text, className) {
   return node;
 }
 
+// 时间写法和其他页面一致：2026/12/24 09:56:20
+const when = at => Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString('zh-CN', {hour12: false}) : at ?? '';
 // 费项名、文件名、工作表、人名和备注来自原表或用户，切换语言时保持原样
 function chargeName(tag, text) {
   const node = element(tag, text);
@@ -171,7 +173,7 @@ function cardRow(card) {
   if (card.import?.rows) flags.append(element('span', '原表第 ' + card.import.rows + ' 行', 'tiny reveal'));
   const state = element('div', undefined, 'crow-state');
   if (card.review.state !== 'pending') state.append(element('span', STATE_TEXT[card.review.state], 'badge ' + STATE_BADGE[card.review.state]));
-  const who = [card.review.by && card.review.by + ' · ' + card.review.at, card.review.note].filter(Boolean).join(' · ');
+  const who = [card.review.by && card.review.by + ' · ' + when(card.review.at), card.review.note].filter(Boolean).join(' · ');
   if (who) {
     const line = element('div', who, 'tiny' + (card.review.state === 'returned' ? '' : ' reveal'));
     line.translate = false;
@@ -261,7 +263,7 @@ function renderBook(data) {
     ? table(['时间', '操作', '运价卡', '核对人', '备注'], data.events.map(e => {
       // 导入记录由程序写入，确认和退回的备注由核对人填写
       const said = e.action === 'import' ? text => text || '' : asIs;
-      return [e.at, {import: '导入', confirm: '确认', return: '退回'}[e.action] || e.action, e.card_id || '整簿', said(e.by), said(e.note)];
+      return [when(e.at), {import: '导入', confirm: '确认', return: '退回'}[e.action] || e.action, e.card_id || '整簿', said(e.by), said(e.note)];
     }))
     : element('p', '还没有操作。', 'empty'));
 }
@@ -310,7 +312,7 @@ async function loadBooks() {
         const open = element('button', '打开', 'link-button');
         open.type = 'button';
         open.addEventListener('click', () => openBook(b.number));
-        return [b.number, asIs(b.file), asIs(b.template), b.imported_at, b.counts.pending, b.counts.confirmed, b.counts.returned,
+        return [b.number, asIs(b.file), asIs(b.template), when(b.imported_at), b.counts.pending, b.counts.confirmed, b.counts.returned,
           b.special + b.unpriced_rows, open];
       })));
   } catch (error) {

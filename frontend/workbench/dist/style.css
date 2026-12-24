@@ -99,6 +99,9 @@ h3{font-size:16px;margin:0 0 12px}
 .grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr);gap:24px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:24px;overflow:hidden}
 .card-head{padding:18px 24px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line-soft);gap:12px}
+/* 标题和标签一行放不下时，标签整个换到标题下面，不把标题挤成几行 */
+.card-head:has(>h2+.badge:last-child){flex-wrap:wrap;row-gap:8px}
+.card-head>h2+.badge:last-child{white-space:normal}
 .card-body{padding:24px;overflow-wrap:break-word}
 
 /* Badges */
@@ -147,11 +150,14 @@ textarea{resize:vertical;min-height:120px;line-height:1.75}
 .filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}
 .filters>*{width:auto;min-width:130px;flex:1}
 .filters>#pick-book{flex:0 0 auto;min-width:0;align-self:flex-end;padding:11px 16px}
-/* 「试算」写着算式，比别的格子宽；放不下时在标签里换行，不撑宽页面 */
-.status-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,2.5fr) minmax(0,.93fr) repeat(2,minmax(0,.87fr));gap:10px;margin-bottom:24px}
-.status-box{border:1px solid var(--line);padding:13px 14px;background:var(--surface);border-radius:9px}
-.status-box .tiny{margin-bottom:8px}
-.status-box .badge{white-space:normal;overflow-wrap:anywhere}
+/* 状态格按内容分宽，放得下就不换行 */
+.status-grid{display:flex;gap:10px;margin-bottom:24px}
+.status-box{flex:1 .8 auto;border:1px solid var(--line);padding:13px 14px;background:var(--surface);border-radius:9px}
+.status-box .tiny{margin-bottom:8px;white-space:nowrap}
+.status-box .badge{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:break-word;text-wrap:balance}
+/* 案例页有五格：放不下时「试算」让得最多，「订单」「异常」只有几个字，保持一行 */
+.case-status>:nth-child(2){flex-shrink:1;min-width:0;max-width:50%}
+.case-status>:nth-child(n+4){flex-shrink:0}
 
 /* Sources and logs */
 .sources{font-size:13px;line-height:1.8;overflow-wrap:anywhere}
@@ -210,8 +216,13 @@ pre{font-size:12px;white-space:pre-wrap;word-break:break-word;color:var(--text);
 
 /* Responsive */
 @media(min-width:1500px){.content{padding-top:48px}.hero{padding:36px 40px}.stat{padding:24px}}
-@media(max-width:1100px){.shell{grid-template-columns:200px 1fr}.sidebar{padding:24px 10px}.content{padding:28px}.topbar{padding:0 28px}.grid{grid-template-columns:minmax(0,1fr)}.status-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.brand strong{font-size:19px}.stats{gap:10px}}
-@media(max-width:720px){.shell{display:block}.sidebar{position:static;height:auto;padding:14px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 14px}.sidebar-foot{display:none}.nav{margin:0 -14px}.topbar{height:56px;padding:0 18px}.topbar .pill{display:none}.content{padding:24px 16px}.heading{align-items:flex-start;flex-direction:column}h1{font-size:26px}.hero{padding:22px;align-items:flex-start;flex-direction:column}.hero h2{font-size:20px}.stats{grid-template-columns:1fr 1fr}.form-grid{grid-template-columns:1fr 1fr}.status-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:dense}.status-box:nth-child(2){grid-column:1/-1}.card-body{padding:18px}.demo-layout{display:block}.demo-side{display:flex;overflow:auto;margin-bottom:20px;gap:6px}.demo-side button{min-width:125px}.traces{grid-template-columns:1fr}.top-actions>span{display:none}.footer{flex-direction:column}.form-grid .full{grid-column:1/-1}}
+/* 状态格每行三格。案例页的「试算」占两格宽，排成两行（分类、试算 / 报价、订单、异常），平板竖屏和手机上单独一行。
+   手机上每行两格 */
+@media(max-width:1240px){.status-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}.status-box{grid-column:span 2}.case-status>:nth-child(2){grid-column:span 4;max-width:none}}
+@media(max-width:900px){.case-status{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-flow:dense}.case-status>:nth-child(2){grid-column:1/-1}}
+@media(max-width:720px){.status-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:1100px){.shell{grid-template-columns:200px 1fr}.sidebar{padding:24px 10px}.content{padding:28px}.topbar{padding:0 28px}.grid{grid-template-columns:minmax(0,1fr)}.brand strong{font-size:19px}.stats{gap:10px}}
+@media(max-width:720px){.shell{display:block}.sidebar{position:static;height:auto;padding:14px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 14px}.sidebar-foot{display:none}.nav{margin:0 -14px}.topbar{height:56px;padding:0 18px}.topbar .pill{display:none}.content{padding:24px 16px}.heading{align-items:flex-start;flex-direction:column}h1{font-size:26px}.hero{padding:22px;align-items:flex-start;flex-direction:column}.hero h2{font-size:20px}.stats{grid-template-columns:1fr 1fr}.form-grid{grid-template-columns:1fr 1fr}.card-body{padding:18px}.demo-layout{display:block}.demo-side{display:flex;overflow:auto;margin-bottom:20px;gap:6px}.demo-side button{min-width:125px}.traces{grid-template-columns:1fr}.top-actions>span{display:none}.footer{flex-direction:column}.form-grid .full{grid-column:1/-1}}
 @media print{.sidebar,.topbar,button,.filters,.file-label,.footer{display:none!important}.shell{display:block}.content{padding:0}.card{break-inside:avoid}.grid{display:block}body{background:white}}
 
 /* Spacing inside cards, disabled primary, standalone pages */
@@ -223,6 +234,16 @@ pre{font-size:12px;white-space:pre-wrap;word-break:break-word;color:var(--text);
 .heading .actions>a:hover{background:var(--panel)}
 td .link-button,td button{white-space:nowrap}
 td .badge{width:max-content;max-width:150px;white-space:normal}
+/* 案例和运价簿两张列表列数多，左右留白收窄，1280 宽的英文界面不用横向滚动。
+   窗口再窄时，运价簿的「打开」固定在右侧，不滚动也能点到 */
+:is(#books,.case-list) :is(th,td){padding-inline:14px}
+#books td:nth-child(2){min-width:120px;overflow-wrap:anywhere}
+#books td:nth-child(3){min-width:96px;overflow-wrap:anywhere}
+/* 固定列是纯色，卡片顶部的渐变收在标题栏内，右上角才没有色块 */
+#books-section{background-size:100% 150px;background-repeat:no-repeat}
+#books tr>:last-child{--edge:var(--surface);position:sticky;right:0;background:var(--edge);background-clip:padding-box}
+#books tbody tr:hover>:last-child{--edge:var(--row)}
+#books tr>:last-child::before{content:'';position:absolute;inset:0 100% 0 -14px;background:linear-gradient(90deg,transparent,var(--edge));pointer-events:none}
 details.sha{margin-top:4px;font-size:12px;color:var(--faint)}
 details.sha summary{color:var(--faint);list-style:none}
 details.sha summary::-webkit-details-marker{display:none}
