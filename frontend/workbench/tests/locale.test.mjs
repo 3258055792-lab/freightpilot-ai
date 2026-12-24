@@ -124,6 +124,28 @@ test('only complete UI templates are translated, values and literal special char
   }
 });
 
+test('status badges bind units, separators and class numbers after full sentence translation', () => {
+  const {root, change} = page('en');
+  const badge = {...root, matches: selector => selector === '.status-grid .badge', childNodes: []};
+  const category = {nodeType: 3, data: '已确认 · 普货一类', parentElement: badge};
+  const trial = {nodeType: 3, data: '基础运费已生成 · 3 CBM × 820 USD/CBM = 2460.00 USD', parentElement: badge};
+  const plain = {...trial, parentElement: root};
+  badge.childNodes.push(category, trial);
+  root.childNodes.push(badge, plain);
+  const formula = '3\u00a0CBM × 820\u00a0USD/CBM = 2460.00\u00a0USD';
+  for (const [lang, label, prefix] of [
+    ['zh-CN', '已确认\u00a0· 普货一类', '基础运费已生成'],
+    ['zh-TW', '已確認\u00a0· 普貨一類', '基礎運費已生成'],
+    ['en', 'Confirmed\u00a0· General cargo class\u00a01', 'Base freight calculated'],
+    ['zh-CN', '已确认\u00a0· 普货一类', '基础运费已生成'],
+  ]) {
+    change(lang);
+    assert.equal(category.data, label);
+    assert.equal(trial.data, prefix + '\u00a0· ' + formula);
+    assert.equal(plain.data, trial.data.replaceAll('\u00a0', ' '));
+  }
+});
+
 test('repeated display changes preserve implicit option values and skip raw content', () => {
   const {root, change} = page('zh-CN');
   const option = {...root, tagName: 'OPTION', childNodes: [], setAttribute(attr, value) { this[attr] = value; }};
