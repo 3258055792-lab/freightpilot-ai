@@ -154,7 +154,7 @@ textarea{resize:vertical;min-height:120px;line-height:1.75}
 .status-grid{display:flex;gap:10px;margin-bottom:24px}
 .status-box{flex:1 .8 auto;border:1px solid var(--line);padding:13px 14px;background:var(--surface);border-radius:9px}
 .status-box .tiny{margin-bottom:8px;white-space:nowrap}
-.status-box .badge{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:break-word;text-wrap:balance}
+.status-box .badge{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:break-word;text-wrap:pretty}
 /* 案例页有五格：放不下时「试算」让得最多，「订单」「异常」只有几个字，保持一行 */
 .case-status>:nth-child(2){flex-shrink:1;min-width:0;max-width:50%}
 .case-status>:nth-child(n+4){flex-shrink:0}
