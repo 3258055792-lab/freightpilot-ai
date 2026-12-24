@@ -482,6 +482,9 @@ test('the approval text and the receipt are translated line by line, names and a
   assert.deepEqual(t(receipt).split('\n').slice(0, 3), ['Chargeable weight: 400.00 kg',
     '海运费: Tier 0–5: 3 m3 × 120 = 360.00 USD · Source: 合成-体积档!E5', '文件费: 35.00 CNY · Source: page 3']);
   assert.match(t(receipt), /\nTo check: 燃油附加费 \([^\n]+\) · Source: 表1!H5\nTotal: 35\.00 CNY, 360\.00 USD$/);
+  assert.equal(t('运费：取较高者。按计费重量：0–5 档：3 kg × 40 = 120.00；按三边之和：0–90 档一口价 150 = 150.00 = 150.00 CNY · 依据 第 2 页'),
+    '运费: The higher amount applies. Chargeable weight: Tier 0–5: 3 kg × 40 = 120.00; Sum of dimensions: Tier 0–90: flat rate 150 = 150.00 = 150.00 CNY · Source: page 2');
+  assert.equal(t('操作费：2 件符合条件，整票只收一次 = 200.00 CNY'), '操作费: Qualifying pieces: 2. Charged once per shipment = 200.00 CNY');
   change('zh-TW');
   assert.deepEqual(t(receipt).split('\n').slice(0, 3), ['計費重：400.00 kg',
     '海运费：0–5 檔：3 m3 × 120 = 360.00 USD · 依據 合成-体积档!E5', '文件费：35.00 CNY · 依據 第 3 頁']);
@@ -500,16 +503,103 @@ test('messages from the local service leave no Chinese behind in English', () =>
     ...quoted(service('container-tracking.mjs'), /'([^']+。)'/g),
   ];
   assert.ok(messages.length >= 50, String(messages.length));
+  // 「请补充…」「无法确定唯一的…」由缺的几项拼成，单独一项和几项一起都要能译
+  const list = items => new Intl.ListFormat('zh-CN').format(items);
+  const missing = [...new Set(quoted(service('rate-inquiry.mjs'), /ask\.push\('([^']+)'\)/g))];
+  assert.ok(missing.length >= 7, String(missing));
+  for (const items of [...missing.map(item => [item]), missing.slice(0, 2), missing]) messages.push('本次未试算。请补充' + list(items) + '。');
+  for (const items of [['整票总毛重'], ['整票总体积', '件数'], ['整票总毛重', '整票总体积', '件数']]) {
+    messages.push('本次未试算。原文中无法确定唯一的' + list(items) + '。整票件数须为明确的正整数。请用公斤（kg）写明最新实测总毛重。' +
+      '核对后请在询价原文中保留确认的整票数值，再点「开始询价」。');
+  }
   for (const message of messages) assert.doesNotMatch(t(message), /\p{Script=Han}/u, message);
+});
+
+test('every sentence the calculation and the importer write has a translation', () => {
+  const {locale: {t}} = page('en');
+  const python = file => readFileSync(new URL('../../../prototype/' + file, import.meta.url), 'utf8');
+  const chinese = /[\p{Script=Han}，。：；（）「」、]/u;
+  const leaves = text => chinese.test(t(text));
+  // 从计价源码取出句子模板，占位符换成数字；分成几行写的句子先接起来
+  const calculation = python('rate_model.py').split('\ndef holds(')[1].split('\ndef main(')[0]
+    .replaceAll('{TIER_STATES["manual"]}', '单询，金额待人工核定').replaceAll('{span}', '2.5–10').replace(/'\s*\n\s*f?'/g, '');
+  const sentences = [...calculation.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map(found => found[1])
+    .filter(text => /\p{Script=Han}/u.test(text)).map(text => text.replace(/\{[^{}]*\}/g, '7'));
+  assert.ok(sentences.length >= 60, String(sentences.length));
+  sentences.forEach((text, i) => {
+    // 「，低于最低收费按 …」「，场景「…」」这类后半句跟在别的句子后面，「分区 … …」写在档位前面
+    const whole = [text, '2.0 kg × 45' + text, sentences[i - 1] + text, text + ' 档：2.0 kg × 45'];
+    assert.ok(whole.some(sentence => !leaves(sentence)), text + '  =>  ' + t(text));
+  });
+  const importer = python('import_rates.py');
+  const notes = [/note_special\([^\n]*, f?'([^'\n]+)'\)/g, /'note': f?'([^'\n]+)'/g, /'(?:manual|refused)': '([^'\n]+)'/g]
+    .flatMap(pattern => [...importer.matchAll(pattern)].map(found => found[1].replace(/\{[^{}]*\}/g, '7')));
+  assert.ok(notes.length >= 8, String(notes.length));
+  for (const note of notes) assert.doesNotMatch(t(note), chinese, note);
+  const modes = python('rate_store.py').match(/^MODES = \{(.+)\}$/m)[1];
+  for (const [, mode] of modes.matchAll(/: '([^']+)'/g)) assert.doesNotMatch(t(mode), chinese, mode);
+
+  // 档位、分区和状态可以任意组合
+  for (const span of ['0–2', '100–以上', '分区 Z2 2.5–10', '分区 Z2 100–以上']) {
+    for (const text of [`${span} 档：12.0 kg × 3.5`, `${span} 档一口价 8`, `FEE：${span} 档不承运（原表 D3 写「ASK」）`,
+      `${span} 档单询，金额待人工核定（原表 D3 写「ASK」）`]) assert.doesNotMatch(t(text), chinese, text + '  =>  ' + t(text));
+  }
+  for (const [text, english] of [
+    ['运费：分区 Z2 2.5–10 档不承运（原表 C5 写「拒运」）', '运费: cargo not accepted in zone Z2, tier 2.5–10 (source sheet C5: “拒运”)'],
+    ['分区 Z2 超出末档 档单询，金额待人工核定（原表 C5 写「单询」）',
+      'Zone Z2 above the last tier is priced on request. Set the amount manually (source sheet C5: “单询”)'],
+    ['申报货值 4000.00 × 2%，超过封顶按 60', 'Declared value 4000.00 × 2%, capped at 60'],
+    ['2 件符合条件，逐件计收，超过封顶按 75', 'Qualifying pieces: 2. Charged per piece, capped at 75'],
+    ['取较高者。按计费重量：不足最低计费量 1 kg，按最低量计；0–5 档：1 kg × 40 = 40.00；按三边之和：0–90 档一口价 150 = 150.00',
+      'The higher amount applies. Chargeable weight: Below the minimum billable quantity of 1 kg. Minimum applied. Tier 0–5: 1 kg × 40 = 40.00; ' +
+      'Sum of dimensions: Tier 0–90: flat rate 150 = 150.00'],
+    ['海运费：需要40HQ 柜数', '海运费: required: Container count (40HQ)'],
+    ['关税：门槛按 EUR 写，申报货值是 USD，不做汇率换算', '关税: the threshold is in EUR but “Declared value” is in USD. No currency conversion is applied.'],
+    ['单询（待核）：原表 D4 写「单询」', 'On request (check). Source sheet D4: “单询”'], ['这一档燃油附加费', '燃油附加费 for this tier'],
+    ['7-10 个工作日', '7-10 working days'], ['1 个工作日', '1 working day'],
+    ['rate-A.xlsx / 巴西海运双清包税!F5：5-10CBM 档未列单价，请人工询价。 请向运价负责人核实本票档位单价，或选用覆盖该档的运价来源后重新审批。',
+      'rate-A.xlsx / 巴西海运双清包税!F5: No unit rate listed for tier 5-10CBM. Request a rate manually. ' +
+      'Confirm the unit rate for this tier with the rate manager or choose a source covering the tier and request approval again.'],
+    ['rate-B.xlsx / 巴西海运双清包税!H5：实际密度超过300KG/CBM；表内未明确超限换算，不能推测重量/300作为计费方数。 ' +
+      '请核对整票总毛重及总体积。资料有误时更正并重新审批。资料无误时请运价负责人核定超限计费。',
+      'rate-B.xlsx / 巴西海运双清包税!H5: Density exceeds 300 kg/CBM. The sheet provides no conversion rule above this limit. ' +
+      'Do not infer billable volume by dividing weight by 300. ' + t('请核对整票总毛重及总体积。资料有误时更正并重新审批。资料无误时请运价负责人核定超限计费。')],
+    ['demo.xlsx / 巴西海运双清包税!B23：熏蒸商检费用原文未匹配已支持的单价和单位，请人工核对。',
+      'demo.xlsx / 巴西海运双清包税!B23: The source fee for Fumigation and inspection does not match the supported rate and unit. Check manually.'],
+    ['2026-12-01 至 2026-12-31', '2026-12-01 to 2026-12-31'], ['，', ', ']]) assert.equal(t(text), english);
 });
 
 test('every port name the globe can draw has a translation', () => {
   const list = read('globe-geo.js').split('const PORT_LIST = [')[1].split('\n];')[0];
-  const names = [...list.matchAll(/\[\['([^']+)'/g)].map(found => found[1]);
-  assert.ok(names.length > 60, String(names.length));
+  // 别名也算：旁边的列表直接显示船司给的港名，例如「盐田」
+  const names = [...list.matchAll(/'([^']*\p{Script=Han}[^']*)'/gu)].map(found => found[1]);
+  assert.ok(names.length >= 90, String(names.length));
   const {locale} = page('en');
   for (const name of names) assert.doesNotMatch(locale.t(name), /\p{Script=Han}/u, name);
   assert.match(read('home-globe.js'), /text: FPLocale\.t\(p\.name\)/);
+});
+
+test('every place, ship and step the tracking sources name has a translation', async () => {
+  const {shipmentDemoSource} = await import('../../../prototype/agent/shipment-demo-source.mjs');
+  const shown = new Set();
+  const collect = value => {
+    if (typeof value === 'string') { if (/\p{Script=Han}/u.test(value)) shown.add(value); }
+    else if (value && typeof value === 'object') Object.values(value).forEach(collect);
+  };
+  // 把每条演示航程从头走到尾
+  let now = Date.parse('2026-12-24T00:00:00Z');
+  const source = shipmentDemoSource({stepSeconds: 20, clock: () => now});
+  for (let step = 0; step < 14; step++, now += 20000) {
+    for (const bill of [...source.watchBills, source.exampleBill, 'DEMO-BR-0123456789']) collect(await source.searchByBill(bill));
+  }
+  assert.ok(shown.size >= 40, String(shown.size));
+  // 港口数据源的节点名，页面上写成「放舱 · 已标记」
+  const port = readFileSync(new URL('fixtures/nbtos-tracking-source.mjs', import.meta.url), 'utf8');
+  const stages = [...port.matchAll(/\['\w+', '([^']+)'\]/g)].map(found => found[1]);
+  assert.equal(stages.length, 11);
+  for (const stage of stages) shown.add(stage + ' · 已标记');
+  const {t} = page('en').locale;
+  for (const text of shown) assert.doesNotMatch(t(text), /\p{Script=Han}/u, text);
 });
 
 test('pending changes can be translated at once, before a page restores its scroll position', () => {

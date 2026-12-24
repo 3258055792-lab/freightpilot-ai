@@ -376,7 +376,7 @@ async function decide(action) {
 function money(lines) {
   return table(['费项', '金额', '币种', '说明', '计价依据'], lines.map(l => [
     chargeName('span', l.name), l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '',
-    cell(l.source) || (l.source?.page ? '第 '+l.source.page+' 页' : l.source?.note || '待核'),
+    cell(l.source) || (l.source?.page ? '第 '+l.source.page+' 页' : asIs(l.source?.note) || '待核'),
   ]));
 }
 

@@ -8,9 +8,9 @@
   const labels = new Map();
   const formats = [];
   // 运输时效可为小数或区间（45-55 天），不能把整句当作数量。
-  const quantity = /^\d+(?:\.\d+)?(?:\s*[-–~]\s*\d+(?:\.\d+)?)? [条个本张项天处件月]$/;
+  const quantity = /^\d+(?:\.\d+)?(?:\s*[-–~]\s*\d+(?:\.\d+)?)? (?:[条个本张项天处件月]|个工作日)$/;
   // 英文里数量是 1 时用单数
-  const plural = /(\{\d+\}) ((?:rate |manual |excluded )?)(card|case|rule|record|book|item|day|place|shipment|tier|check|month|hour|second|container|entrie)s\b/g;
+  const plural = /(\{\d+\}) ((?:rate |manual |excluded |working )?)(card|case|rule|record|book|item|day|place|shipment|tier|check|month|hour|second|container|entrie)s\b/g;
   const originals = new WeakMap();
   const attrs = ['aria-label', 'title', 'placeholder', 'alt', 'content'];
   const exclude = 'script,style,pre:not([data-fp-status]),code,[translate="no"],[contenteditable="true"]';
@@ -55,17 +55,24 @@
           return t(prefix).replace(/[:：]$/, '') + (language === 'en' ? ': ' : '：') + fields.map(field => t(field)).join(language === 'en' ? ', ' : '、');
       }
     }
+    // 试算回执的算式行：说明里也可能有等号，金额在最后一个等号后面。
+    const sum = text.match(/^([^：]+)：(.+) = ([\d.]+ [A-Z]{3})(?: · (依据 .+))?$/);
+    if (sum) return sum[1] + (column ? ': ' : '：') + t(sum[2]).replace(/\.$/, '') + ' = ' + sum[3] + (sum[4] ? ' · ' + t(sum[4]) : '');
+    // 「文件 / 工作表!单元格：原因」的出处照抄，只翻译原因。
+    const place = text.match(/^([^：]+ \/ [^：]+![A-Z]+\d+)：(.+)$/);
+    if (place) return place[1] + (column ? ': ' : '：') + t(place[2]);
     // 外层错误先拆开，避免内层“件数应为正整数”等句式把前缀当成字段名。
     const message = text.match(/^(货物信息有误：|体积重：|确认后的运价簿没有通过校验：|这次试算没有通过，不能出报价单：|本机存档读不出来：|存档写入失败，本机存档仍是上一版：|取较高者。)(.+)$/);
     if (message) {
       const [, prefix, detail] = message;
       const multiple = ['确认后的运价簿没有通过校验：', '这次试算没有通过，不能出报价单：', '取较高者。'].includes(prefix);
-      const reasons = multiple ? detail.split('；') : [detail];
+      // 每种算法以「按」开头，算法自己的说明里也可能有分号
+      const reasons = prefix === '取较高者。' ? detail.split(/；(?=按)/) : multiple ? detail.split('；') : [detail];
       return t(prefix) + (column ? ' ' : '') + reasons.map(reason => t(reason)).join(column ? '; ' : '；');
     }
     // 计价说明可在档位公式后再附加最低或封顶金额。
     const limit = text.match(/^(.+)，(低于最低收费按|超过封顶按) ([0-9.]+)$/);
-    if (limit) return t(limit[1]) + (language === 'en' ? ', ' : '，') + t(limit[2] + ' ' + limit[3]);
+    if (limit) return t(limit[1]).replace(/\.$/, '') + (language === 'en' ? ', ' : '，') + t(limit[2] + ' ' + limit[3]);
     for (const {parts, slots, pair, count} of formats) {
       if (parts[1] === '月' && !/^\d+月\d+日 /.test(text)) continue;
       if (!text.startsWith(parts[0]) || !text.endsWith(parts.at(-1))) continue;
@@ -93,7 +100,16 @@
     }
     // 整段没有词条时先逐句、再按「 · 」「 / 」「 → 」逐段翻译。段里的客户资料由页面标成不翻译。
     const sentences = text.split(/(?<=。)\s*(?=\S)/);
-    if (sentences.length > 1) return sentences.map(sentence => t(sentence, formatValue)).join(column ? ' ' : '');
+    if (sentences.length > 1) {
+      const shown = [];
+      while (sentences.length) {
+        // 连着的几句若有整段词条，就用整段
+        let run = sentences.length;
+        while (run > 1 && !labels.has(sentences.slice(0, run).join(''))) run--;
+        shown.push(t(sentences.splice(0, run).join(''), formatValue));
+      }
+      return shown.join(column ? ' ' : '');
+    }
     const pieces = text.split(/( · | \/ | → | [→↗]$)/);
     if (pieces.length > 1) return pieces.map((piece, i) => {
       if (i % 2) return piece;
