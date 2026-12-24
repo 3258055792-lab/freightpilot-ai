@@ -16,7 +16,7 @@ function render(data) {
   perms = data.perms || perms;
   $('#count').textContent = data.operators.length + ' 个';
   $('#operators').innerHTML = data.operators.length ? data.operators.map(o =>
-    `<tr><td><b>${esc(o.name)}</b>${o.owned ? '' : '<small>终端里建的，没有归属</small>'}</td>` +
+    `<tr><td><b translate="no">${esc(o.name)}</b>${o.owned ? '' : '<small>终端里建的，没有归属</small>'}</td>` +
     `<td class="perm-cell">${Object.entries(perms).map(([k, v]) =>
       `<label class="perm"><input type="checkbox" data-user="${esc(o.name)}" value="${k}"${o.perms.includes(k) ? ' checked' : ''}> ${v}</label>`).join('')}` +
     `${o.perms.length ? '' : '<small>只能查看</small>'}</td>` +
@@ -54,7 +54,7 @@ $('#operators').addEventListener('change', event => {
 });
 $('#operators').addEventListener('click', event => {
   const name = event.target.dataset.remove;
-  if (name && confirm(`注销操作员「${name}」？对方会马上被退出登录，账号删除后不能恢复，要重新发邀请码才能再注册。`)) run(() => call('/accounts/remove', {user: name}), `已注销 ${name}。`);
+  if (name && confirm((globalThis.FPLocale?.t || (v => v))(`注销操作员「${name}」？对方会马上被退出登录，账号删除后不能恢复，要重新发邀请码才能再注册。`))) run(() => call('/accounts/remove', {user: name}), `已注销 ${name}。`);
 });
 $('#invites').addEventListener('click', event => {
   const id = event.target.dataset.revoke;

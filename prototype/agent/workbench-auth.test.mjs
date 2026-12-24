@@ -180,10 +180,16 @@ test('without a session pages redirect to the login page and data routes answer 
   const back = await w.request('/shipments.html?id=' + ticket + '&extra=not-forwarded');
   assert.equal(back.headers.get('location'), '/login#shipment=' + ticket);
   assert.equal((await w.request('/shipments.html?id=not-a-ticket')).headers.get('location'), '/login');
-  for (const path of ['/rate-books', '/model-settings', '/app.js', '/nav.js', '/shipments', '/shipments/' + ticket]) {
+  for (const path of ['/rate-books', '/model-settings', '/app.js', '/nav.js', '/messages.js', '/shipments', '/shipments/' + ticket]) {
     assert.equal((await w.request(path)).status, 401, path);
   }
   assert.equal((await w.request('/inquiries', {method: 'POST', body: {prompt: 'x'}})).status, 401);
+  for (const [asset, type] of [['/locale.js', 'text/javascript'], ['/preferences.css', 'text/css']]) {
+    const res = await w.request(asset);
+    assert.equal(res.status, 200);
+    assert.ok(res.headers.get('content-type').startsWith(type));
+    assert.equal((await w.request(asset, {method: 'POST', body: {}})).status, 401);
+  }
   const page = await w.request('/login');
   assert.equal(page.status, 200);
   assert.match(await page.text(), /输入你的账号/);

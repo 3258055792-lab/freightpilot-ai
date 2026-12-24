@@ -572,6 +572,45 @@ test('P2-1 approved states read as OK, the list shows a short workbook hash, det
  assert.match(view('caseDetail()'),/分类状态<\/div><span class="badge bad">已拒绝/);
 });
 
+test('names and customer wording keep their original language, reminders from the program do not',()=>{
+ const {context}=harness(), view=code=>vm.runInContext(code,context), raw=words=>'<bdi translate="no">'+words+'</bdi>';
+ assert.equal(view("evidenceHtml('2方，或者3方')"),'原文：'+raw('2方，或者3方'));
+ assert.equal(view("evidenceHtml('多处数值或描述，需要人工确认：2方，或者3方')"),'原文：<span>多处数值或描述，需要人工确认：</span>'+raw('2方，或者3方'));
+ assert.equal(view("evidenceHtml('巴西 · 请确认本票的目的国。')"),'原文：'+raw('巴西')+'<span> · 请确认本票的目的国。</span>');
+ assert.equal(view("evidenceHtml('<b>海运</b>')"),'原文：'+raw('&lt;b&gt;海运&lt;/b&gt;'));
+ const c=context.getCase();c.name='海运 · 巴西';
+ assert.match(view('caseTable(state.cases)'),/<button class="link-button" translate="no" data-open="[^"]+">海运 · 巴西<\/button>/);
+ c.text=text+'，运输方式：海运';
+ assert.match(view('customerNotes(current())'),/<ul translate="no"><li>[^<]*海运/);
+});
+
+test('a long status wraps inside its box, so the case page never gets wider than the window',()=>{
+ const css=readFileSync(new URL('../dist/style.css',import.meta.url),'utf8');
+ // 宽屏按内容分宽。写死比例时，Mac 的字母更宽，算式末尾的 USD 会被挤到第二行
+ assert.match(css,/\.status-grid\{display:flex;/);
+ assert.match(css,/\.status-box\{flex:1 \.8 auto;/);
+ assert.match(css,/\.case-status>:nth-child\(n\+4\)\{flex-shrink:0\}/);
+ const grids=[...css.matchAll(/\.(?:status-grid|case-status)\{(?:display:grid;)?grid-template-columns:([^;}]+)/g)].map(found=>found[1]);
+ assert.deepEqual(grids,['repeat(6,minmax(0,1fr))','repeat(4,minmax(0,1fr))','repeat(4,minmax(0,1fr))']);
+ // 五格的排法只给案例页，订单页只有报价、订单、异常三格
+ const app=readFileSync(new URL('../dist/app.js',import.meta.url),'utf8');
+ assert.equal(app.split('class="status-grid case-status"').length,2);
+ assert.match(app,/class="spaced status-grid">\$\{\[\['报价',/);
+ assert.match(css,/\.status-box \.badge\{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:break-word;/);
+ // 手机上英文标题和标签一行放不下时，标签换到标题下面，不被卡片裁掉
+ assert.match(css,/\.card-head:has\(>h2\+\.badge:last-child\)\{flex-wrap:wrap;/);
+});
+
+test('the rate book list keeps its open button in reach and shows times like the other pages',()=>{
+ const css=readFileSync(new URL('../dist/style.css',import.meta.url),'utf8'), source=readFileSync(new URL('../dist/rates.js',import.meta.url),'utf8');
+ assert.match(css,/#books tr>:last-child\{--edge:var\(--surface\);position:sticky;right:0;background:var\(--edge\);background-clip:padding-box\}/);
+ const when=vm.runInNewContext(/^const when = (.+);$/m.exec(source)[1]);
+ assert.match(when('2026-12-24T09:56:20+08:00'),/^2026\/12\/2[34] \d{2}:\d{2}:20$/);
+ assert.equal(when('时间待补'),'时间待补');assert.equal(when(undefined),'');
+ assert.equal(source.match(/when\((?:b\.imported_at|e\.at|card\.review\.at)\)/g).length,3);
+ assert.doesNotMatch(source.replace(/when\([\w.]+\)/g,''),/\b(?:imported_at|e\.at|review\.at)\b/);
+});
+
 test('P2-1b switching only the rate table or transport mode still saves the backend draft',async()=>{
  const {context,nodes}=harness(),c=context.getCase();
  const sea='中国海运到巴西，塑料收纳盒30箱，总体积3CBM，总毛重400kg。';
@@ -666,6 +705,7 @@ test('returning from a case holds the space of late blocks before restoring the 
  const context=vm.createContext({...core,document:{querySelector:s=>s==='#shipment-summary'?slot:s==='.stats'?stats:null},innerWidth:402,
   localStorage:{getItem:()=>stored,setItem(k,v){stored=v;}},window:{setTimeout:()=>0},setTimeout:()=>0,clearTimeout(){},
   fetch:()=>new Promise(resolve=>{answer=items=>resolve({ok:!!items,json:async()=>({items})});}),
+  FPLocale:{flush:()=>calls.push('translated')},
   scrollTo:(x,y)=>{calls.push([y,slot&&!slot.hidden?slot.style.minHeight:'']);page.scrollY=y;}});
  Object.defineProperty(context,'scrollY',{get:()=>page.scrollY});
  context.newSlot=()=>{stats={style:{},offsetHeight:292};slot={hidden:true,innerHTML:'',style:{},isConnected:true,offsetHeight:174};};
@@ -675,6 +715,8 @@ test('returning from a case holds the space of late blocks before restoring the 
  context.go('cases');
  leaveAndReturn();
  assert.deepEqual(calls.at(-1),[892,''],'nothing is held when the summary was not on screen');
+ assert.equal(calls.at(-2),'translated','the list is translated before its position is restored');
+ assert.equal(calls.filter(x=>x==='translated').length,1,'opening a page at the top does not need it');
  answer(items);await context.loading;
  assert.equal(slot.hidden,false);
  leaveAndReturn();

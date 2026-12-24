@@ -15,6 +15,7 @@ function el(tag,text,cls){
   if(cls)node.className=cls;
   return node;
 }
+function raw(node){node.translate=false;return node;}
 function group(cls,...children){
   const div=el('div',null,cls);
   div.append(...children.filter(Boolean));
@@ -29,6 +30,12 @@ const tiny=text=>el('p',text,'ship-note');
 const badge=(text,tone='')=>el('span',text,'ship-pill '+tone);
 const date=value=>value?new Date(value).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'待更新';
 const join=values=>values.filter(Boolean).join(' · ');
+// 人名、客户名、文件名按原样显示。它们和界面文字同在一行时各占一个节点，切换语言只翻译界面文字。
+const asIs=text=>text&&raw(el('span',text));
+function fill(node,...parts){
+  parts.filter(Boolean).forEach((part,i)=>{if(i)node.append(' · ');node.append(part);});
+  return node;
+}
 const totals=q=>Object.entries(q.totals).map(([currency,n])=>currency+' '+n).join('  ·  ');
 const cargo=c=>join([c.pieces&&c.pieces+' 件',c.volume_m3&&c.volume_m3+' m³',c.weight_kg&&c.weight_kg+' kg']);
 const route=r=>r?join([r.country,r.mode,r.transit]):'待确认线路';
@@ -55,7 +62,7 @@ function list(data){
     const matches=data.items.filter(i=>[i.id,i.number,i.customer,i.tracking?.bill,i.route?.country].some(v=>v?.toLowerCase().includes(needle)));
     items.replaceChildren(...matches.map(i=>{
       const a=link('', 'shipments.html?id='+encodeURIComponent(i.id),'ship-row');
-      a.append(group('',el('strong',i.customer||'询价第 '+i.revision+' 版'),el('span',i.id,'ship-code')),
+      a.append(group('',i.customer?raw(el('strong',i.customer)):el('strong','询价第 '+i.revision+' 版'),el('span',i.id,'ship-code')),
         group('',el('span',route(i.route)),tiny(join([i.number,i.tracking?.bill])||date(i.opened))),
         badge(stage(i),i.decision==='reject'?'warn':i.ordered?'ok':''),el('span','→'));
       return a;
@@ -90,13 +97,13 @@ function quoteSummary(q){
   const source=q.source;
   const card=group('ship-block',group('ship-line',el('h2','客户报价'),badge(decision[q.decision]||'待审核',q.decision==='approve'?'ok':'warn')),
     el('strong',totals(q),'ship-amount'),tiny(join([q.number,'有效至 '+q.validUntil,q.notice])));
-  for(const line of q.lines)card.append(group('ship-line ship-fee',el('span',line.name),el('b',line.currency+' '+line.amount)));
-  if(q.pending.length)card.append(tiny('待核费用 · '+q.pending.map(p=>p.name).join('、')));
+  for(const line of q.lines)card.append(group('ship-line ship-fee',raw(el('span',line.name)),el('b',line.currency+' '+line.amount)));
+  if(q.pending.length)card.append(fill(tiny(),'待核费用',asIs(q.pending.map(p=>p.name).join('、'))));
   const details=el('details');
   details.append(el('summary','查看运价依据与条款'),tiny('运价簿 '+source.book+' · '+source.card),
-    tiny(join([source.file,...source.cells.map(c=>c.sheet+'!'+c.cell)])),tiny(provenance(source)),...q.terms.map(tiny));
+    raw(tiny(join([source.file,...source.cells.map(c=>c.sheet+'!'+c.cell)]))),tiny(provenance(source)),...q.terms.map(term=>raw(tiny(term))));
   card.append(details);
-  if(q.reviewedAt)card.append(tiny(join([q.reviewedBy,date(q.reviewedAt),decision[q.decision]])));
+  if(q.reviewedAt)card.append(fill(tiny(),asIs(q.reviewedBy),date(q.reviewedAt),decision[q.decision]));
   return card;
 }
 
@@ -168,7 +175,7 @@ function nextAction(data,q){
   }
   const o=data.order;
   box.append(group('ship-line',el('h2','订单已创建'),badge('已锁定','ok')),
-    tiny('客户确认凭据 · '+o.confirmation),tiny(join([o.by,date(o.at),o.number])));
+    fill(tiny(),'客户确认凭据',asIs(o.confirmation)),fill(tiny(),asIs(o.by),date(o.at),o.number));
   if(data.unavailable)box.append(tiny(data.unavailable));
   else if(!data.watch){
     const field=inputField('提单号','bill','已在箱货跟踪中监控的提单号',64);
@@ -199,7 +206,7 @@ function monitoring(data){
     const block=group('ship-alert',el('b',(current?'异常预警 · ':'历史预警 · ')+alert.title),el('p',alert.detail));
     if(current){
       for(const action of alert.actions)block.append(tiny(action));
-      if(alert.customerDraft)block.append(el('strong','给客户的说明草稿 · 未发送'),el('p',alert.customerDraft));
+      if(alert.customerDraft)block.append(el('strong','给客户的说明草稿 · 未发送'),raw(el('p',alert.customerDraft)));
     }
     section.append(block);
   }
@@ -222,8 +229,8 @@ function audit(data){
       {approved:'试算已确认',rejected:'试算被拒绝',expired:'确认到期',none:'未批准试算'}[a.decision],f.category,cargo(f)])));
     else event.append(tiny('暂无试算回执'));
     for(const q of data.quotes.filter(q=>q.revision===i.revision)){
-      const text=join([q.number,q.customer,totals(q),decision[q.decision]||'未审核',q.number===data.number?'当前版':'历史版']);
-      event.append(el('p',text),tiny(join([q.source.card,provenance(q.source),q.source.file,...q.source.cells.map(c=>c.cell),q.reviewedBy,q.reviewedAt&&date(q.reviewedAt)])));
+      event.append(fill(el('p'),q.number,asIs(q.customer),totals(q),decision[q.decision]||'未审核',q.number===data.number?'当前版':'历史版'),
+        fill(tiny(),asIs(q.source.card),provenance(q.source),asIs(join([q.source.file,...q.source.cells.map(c=>c.cell)])),asIs(q.reviewedBy),q.reviewedAt&&date(q.reviewedAt)));
     }
     details.append(event);
   }
@@ -235,7 +242,7 @@ function detail(data){
   const facts=data.inquiries[0].facts;
   const restore=[...root.querySelectorAll('details')].map(d=>d.open);
   root.replaceChildren(group('ship-line',el('span',data.id,'ship-code'),badge('询价第 '+data.revision+' 版')),
-    el('h1',q?.customer||'同票跟进'),tiny(join([q?route(q.route):facts.destination_country,facts.category,cargo(q?.cargo||facts)])),
+    q?.customer?raw(el('h1',q.customer)):el('h1','同票跟进'),tiny(join([q?route(q.route):facts.destination_country,facts.category,cargo(q?.cargo||facts)])),
     steps(data,q),group('ship-grid',q?quoteSummary(q):group('ship-block',el('h2','模型询价'),tiny(join([date(data.opened),facts.card]))),nextAction(data,q)));
   if(data.watch)root.append(monitoring(data));
   root.append(audit(data));
@@ -260,7 +267,7 @@ async function load(action,payload,error){
     if([401,403].includes(reply.status)&&action!=='watch')return clear();
     const data=await reply.json();
     if(ended)return;
-    if(!reply.ok)throw Error(data.error||'读取失败，请刷新核对。');
+    if(!reply.ok)throw Error(data.error||'读取失败。');
     status.textContent='';
     if(JSON.stringify(last)!==JSON.stringify(data)||!id){
       if(id)detail(data);else list(data);

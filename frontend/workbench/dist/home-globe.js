@@ -96,8 +96,9 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     return {night, clay: v('--clay') || '#c6613f', red: v('--red') || '#a8443b', ink: v('--ink') || '#1f1e1b', muted: v('--muted') || '#77756d',
       line: v('--line') || '#e6e3d9', paper: v('--paper') || '#faf9f5', surface: v('--surface') || '#fff'};
   }
+  // 换主题重取颜色，换语言重画港名
   const themeWatch = new MutationObserver(() => { colors = readColors(); dirty = true; });
-  themeWatch.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+  themeWatch.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme', 'lang']});
 
   function resize() {
     const box = stage.getBoundingClientRect();
@@ -235,7 +236,7 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
         if (z <= 0) return;
         ctx.fillStyle = c.night ? '#1b1511' : c.surface; ctx.strokeStyle = hexA(base, .9); ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(x, y, i === 0 || i === it.route.stops.length - 1 ? 4 : 3, 0, 7); ctx.fill(); ctx.stroke();
-        if (picked || items.length <= 4) portMarks.push({x, y, z, text: p.name, key: p.name, important: picked || i === 0 || i === it.route.stops.length - 1});
+        if (picked || items.length <= 4) portMarks.push({x, y, z, text: FPLocale.t(p.name), key: p.name, important: picked || i === 0 || i === it.route.stops.length - 1});
       });
     }
     // 货箱位置：脉冲圆点。货箱编号先排，港名避开货箱和编号，排不下的港名不画
@@ -266,14 +267,14 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     setFont(12, true); for (const b of boxMarks) b.w = ctx.measureText(b.text).width;
     setFont(11, false); for (const p of portMarks) p.w = ctx.measureText(p.text).width;
     const spots = placeLabels(boxMarks, portMarks, W);
-    portMarks.forEach((p, i) => { const at = spots.port[i]; if (at) label(p.text, at.x, at.y, hexA(c.night ? '#f1ebe0' : c.ink, .8 * Math.min(1, p.z * 3)), 11); });
+    portMarks.forEach((p, i) => { const at = spots.port[i]; if (at) label(p.text, at.x, at.y, hexA(c.night ? '#f1ebe0' : c.ink, .8), 11, false, p.z); });
     boxMarks.forEach((b, i) => {
       const at = spots.box[i];
       if (at.leader) {
         const ex = at.x > b.x ? at.x - 1 : at.x + b.w + 1;
         ctx.strokeStyle = hexA(b.base, .5); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(b.x + (at.x > b.x ? 5 : -5), b.y); ctx.lineTo(ex, at.y - 4); ctx.stroke();
       }
-      label(b.text, at.x, at.y, hexA(c.night ? '#fff6ec' : c.ink, .95 * Math.min(1, b.z * 3)), 12, true);
+      label(b.text, at.x, at.y, hexA(c.night ? '#fff6ec' : c.ink, .95), 12, true, b.z);
     });
     orbit(time, true);
   }
@@ -322,10 +323,11 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
     ctx.stroke();
   }
   function setFont(size, bold) { ctx.font = `${bold ? 600 : 400} ${size}px ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif`; }
-  function label(text, x, y, color, size, bold) {
-    setFont(size, bold);
+  // 转到地球边缘时，文字和描边一起淡出
+  function label(text, x, y, color, size, bold, z) {
+    setFont(size, bold); ctx.globalAlpha = Math.min(1, z * 3);
     ctx.lineWidth = 3; ctx.strokeStyle = colors.night ? 'rgba(17,13,10,.8)' : 'rgba(250,249,245,.85)';
-    ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y);
+    ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y); ctx.globalAlpha = 1;
   }
 
   function frame(time) {
@@ -411,7 +413,11 @@ export function mountGlobe(root, {load = loadWatches, now = () => Date.now()} = 
       ['开船', w.atd ? fmtDay(w.atd) + '（实际）' : fmtDay(w.etd)], ['到港', w.ata ? fmtDay(w.ata) + '（实际）' : fmtDay(w.eta) + '（预计）']];
     if (w.customer) rows.unshift(['客户', w.customer]);
     const dl = el('dl');
-    for (const [k, v] of rows) dl.append(el('dt', '', k), el('dd', '', v));
+    for (const [k, v] of rows) {
+      const detail = el('dd', '', v);
+      if (k === '客户') detail.translate = false;
+      dl.append(el('dt', '', k), detail);
+    }
     tip.append(dl);
     if (it.route) tip.append(el('div', 'globe-progress', it.progress === null ? '位置待核：缺开船或预计到港时间，地球上没有画货箱点' : `航程约 ${Math.round(it.progress * 100)}%`));
     const a = el('a', 'link-button', '打开监控详情 →'); a.href = 'tracking.html';

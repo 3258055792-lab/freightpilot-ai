@@ -32,6 +32,16 @@ export function element(tag, text, className) {
   return node;
 }
 
+// 时间写法和其他页面一致：2026/12/24 09:56:20
+const when = at => Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString('zh-CN', {hour12: false}) : at ?? '';
+// 费项名、文件名、工作表、人名和备注来自原表或用户，切换语言时保持原样
+function chargeName(tag, text) {
+  const node = element(tag, text);
+  node.translate = false;
+  return node;
+}
+const asIs = text => text ? chargeName('span', text) : '';
+
 function table(headers, rows) {
   const wrap = element('div', undefined, 'table-wrap');
   const t = element('table');
@@ -49,7 +59,7 @@ function table(headers, rows) {
   return wrap;
 }
 
-const cell = source => source ? [source.sheet, source.cell || source.range].filter(Boolean).join(' ') : '';
+const cell = source => source ? asIs([source.sheet, source.cell || source.range].filter(Boolean).join(' ')) : '';
 const band = tier => (tier.from ?? '') + ' – ' + (tier.to ?? '以上');
 const STATE_WORD = {manual: '单询（待核）', refused: '拒运（不承运）'};
 const stateText = state => STATE_WORD[state.state] + '：' + state.note;
@@ -98,12 +108,16 @@ function cardDetails(card) {
   details.append(facts);
   for (const charge of card.charges) {
     const block = element('div', undefined, 'spaced');
-    block.append(element('h3', charge.name + '（' + (charge.currency || '') + '）'));
+    block.append(chargeName('h3', charge.name + '（' + (charge.currency || '') + '）'));
     const extras = [];
     if (charge.rounding) extras.push('计费量按 ' + charge.rounding.step + ' 进位');
     if (charge.minimum) extras.push('最低 ' + charge.minimum);
     if (charge.maximum) extras.push('最高 ' + charge.maximum);
-    if (extras.length) block.append(element('p', extras.join('；'), 'tiny'));
+    if (extras.length) {
+      const summary = element('p', undefined, 'tiny');
+      extras.forEach((text, i) => summary.append(i ? ' · ' : '', element('span', text)));
+      block.append(summary);
+    }
     block.append(describePricing(charge.pricing, charge.unit));
     details.append(block);
   }
@@ -152,14 +166,19 @@ function cardRow(card) {
   box.setAttribute('aria-label', '选择 ' + card.id);
   box.addEventListener('change', () => { box.checked ? selected.add(card.id) : selected.delete(card.id); updateSelection(); });
   const name = element('div', undefined, 'crow-name');
+  name.translate = false;
   name.append(element('b', card.id), element('span', card.name, 'tiny'));
   const flags = element('div', undefined, 'crow-flags');
   for (const text of issues(card)) flags.append(element('span', text, text.includes('拒运') ? 'flag bad' : 'flag'));
   if (card.import?.rows) flags.append(element('span', '原表第 ' + card.import.rows + ' 行', 'tiny reveal'));
   const state = element('div', undefined, 'crow-state');
   if (card.review.state !== 'pending') state.append(element('span', STATE_TEXT[card.review.state], 'badge ' + STATE_BADGE[card.review.state]));
-  const who = [card.review.by && card.review.by + ' · ' + card.review.at, card.review.note].filter(Boolean).join(' · ');
-  if (who) state.append(element('div', who, 'tiny' + (card.review.state === 'returned' ? '' : ' reveal')));
+  const who = [card.review.by && card.review.by + ' · ' + when(card.review.at), card.review.note].filter(Boolean).join(' · ');
+  if (who) {
+    const line = element('div', who, 'tiny' + (card.review.state === 'returned' ? '' : ' reveal'));
+    line.translate = false;
+    state.append(line);
+  }
   row.append(box, name, flags, state, cardDetails(card));
   row.addEventListener('click', event => {
     const hit = event.target.closest('input,button,a,details,summary,label');
@@ -187,7 +206,9 @@ function renderSheets() {
     section.addEventListener('toggle', () => { section.open ? closedSheets.delete(sheet) : closedSheets.add(sheet); updateSelection(); });
     const head = element('summary');
     const pendingIds = cards.filter(c => c.review.state !== 'confirmed').map(c => c.id);
-    head.append(element('h2', sheet), element('span', cards.length + ' 张' + (pendingIds.length ? ' · ' + pendingIds.length + ' 张未确认' : ' · 全部已确认'), 'fold-meta'));
+    const title = element('h2', sheet);
+    if (sheet !== '未注明工作表') title.translate = false;
+    head.append(title, element('span', cards.length + ' 张' + (pendingIds.length ? ' · ' + pendingIds.length + ' 张未确认' : ' · 全部已确认'), 'fold-meta'));
     const all = element('button', '选中本表未确认', 'quiet pick-all');
     all.type = 'button';
     all.disabled = !pendingIds.length;
@@ -219,24 +240,31 @@ function renderBook(data) {
   document.querySelector('#books-meta').textContent = '当前：运价簿 ' + data.number;
   const sheets = [...new Set(data.cards.map(c => c.import?.sheet).filter(Boolean))];
   const keep = sheetFilter.value;
-  sheetFilter.replaceChildren(element('option', '全部'), ...sheets.map(s => element('option', s)));
+  sheetFilter.replaceChildren(element('option', '全部'), ...sheets.map(s => {
+    const item = element('option', s);
+    item.translate = false;
+    return item;
+  }));
   sheetFilter.options[0].value = '';
   sheetFilter.value = sheets.includes(keep) ? keep : '';
   renderSheets();
   const specials = [
-    ...data.special.map(s => [s.sheet + ' ' + s.cell, s.outcome, s.text, s.what || '']),
-    ...data.unpriced_rows.map(r => [r.sheet + ' ' + (r.cells || ''), r.note || '整行无价，待人工核实', '', r.key || ''])];
+    ...data.special.map(s => [asIs(s.sheet + ' ' + s.cell), s.outcome, asIs(s.text), s.what || '']),
+    ...data.unpriced_rows.map(r => [asIs(r.sheet + ' ' + (r.cells || '')), r.note || '整行无价，待人工核实', '', asIs(r.key)])];
   document.querySelector('#specials-meta').textContent = specials.length ? specials.length + ' 处' : '没有';
   document.querySelector('#specials').replaceChildren(specials.length
     ? table(['位置', '处理', '原文', '内容'], specials) : element('p', '没有。', 'empty'));
   const select = quoteForm.elements.card;
   const confirmed = data.cards.filter(c => c.review.state === 'confirmed');
-  select.replaceChildren(...confirmed.map(c => { const o = element('option', c.id + ' · ' + c.name); o.value = c.id; return o; }));
+  select.replaceChildren(...confirmed.map(c => { const o = element('option', c.id + ' · ' + c.name); o.translate = false; o.value = c.id; return o; }));
   quoteForm.querySelector('button').disabled = !confirmed.length;
   document.querySelector('#events-meta').textContent = data.events.length + ' 条';
   document.querySelector('#events').replaceChildren(data.events.length
-    ? table(['时间', '操作', '运价卡', '核对人', '备注'], data.events.map(e =>
-      [e.at, {import: '导入', confirm: '确认', return: '退回'}[e.action] || e.action, e.card_id || '整簿', e.by, e.note || '']))
+    ? table(['时间', '操作', '运价卡', '核对人', '备注'], data.events.map(e => {
+      // 导入记录由程序写入，确认和退回的备注由核对人填写
+      const said = e.action === 'import' ? text => text || '' : asIs;
+      return [when(e.at), {import: '导入', confirm: '确认', return: '退回'}[e.action] || e.action, e.card_id || '整簿', said(e.by), said(e.note)];
+    }))
     : element('p', '还没有操作。', 'empty'));
 }
 
@@ -284,7 +312,7 @@ async function loadBooks() {
         const open = element('button', '打开', 'link-button');
         open.type = 'button';
         open.addEventListener('click', () => openBook(b.number));
-        return [b.number, b.file, b.template, b.imported_at, b.counts.pending, b.counts.confirmed, b.counts.returned,
+        return [b.number, asIs(b.file), asIs(b.template), when(b.imported_at), b.counts.pending, b.counts.confirmed, b.counts.returned,
           b.special + b.unpriced_rows, open];
       })));
   } catch (error) {
@@ -349,8 +377,8 @@ async function decide(action) {
 
 function money(lines) {
   return table(['费项', '金额', '币种', '说明', '计价依据'], lines.map(l => [
-    l.name, l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '',
-    cell(l.source) || (l.source?.page ? '第 '+l.source.page+' 页' : l.source?.note || '待核'),
+    chargeName('span', l.name), l.amount ?? '', l.currency ?? '', l.detail ?? l.note ?? '',
+    cell(l.source) || (l.source?.page ? '第 '+l.source.page+' 页' : asIs(l.source?.note) || '待核'),
   ]));
 }
 
@@ -388,8 +416,17 @@ const trial = createTrial({
       parts.push(element('p', (result.complete ? '合计 ' : '已计部分合计 ') + totals, 'price'));
     }
     if (result.lines?.length) parts.push(money(result.lines));
-    for (const line of result.pending_lines || []) parts.push(element('p', '待核：' + line.name + (line.note ? '，' + line.note : ''), 'notice'));
-    for (const block of result.blocked || []) parts.push(element('p', '未能计算：' + block.message, 'notice'));
+    for (const line of result.pending_lines || []) {
+      const notice = element('p', '待核：', 'notice');
+      notice.append(chargeName('span', line.name));
+      if (line.note) notice.append('，', element('span', line.note));
+      parts.push(notice);
+    }
+    for (const block of result.blocked || []) {
+      const notice = element('p', '未能计算： ', 'notice');
+      notice.append(element('span', block.message));
+      parts.push(notice);
+    }
     for (const warning of result.warnings || []) parts.push(element('p', warning, 'tiny'));
     quoteResult.replaceChildren(...parts);
   },

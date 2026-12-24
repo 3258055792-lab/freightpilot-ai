@@ -43,10 +43,10 @@ small,.mini,footer{font-size:13px;color:var(--muted)}
 .grid{display:grid;grid-template-columns:1.17fr 1fr;align-items:start;gap:14px;margin:3px 0 14px}
 .card{border-radius:16px;background:white;border:1px solid var(--edge);padding:18px 21px;min-width:0}
 ol{margin:12px 0 4px;padding:0;list-style:none}
-li{display:grid;grid-template-columns:14px 95px minmax(74px,1fr) 1fr 42px;align-items:center;gap:6px;min-height:42px;font-size:14px;overflow-wrap:anywhere;position:relative}
+li{display:grid;grid-template-columns:14px 95px minmax(74px,1fr) 1fr var(--state,42px);align-items:center;gap:6px;min-height:42px;font-size:14px;overflow-wrap:anywhere;position:relative}
 li:not(:last-child):before{content:'';position:absolute;top:50%;height:100%;left:4px;border-left:1px solid #a8c9b9}
 li i{position:relative;width:10px;height:10px;border-radius:50%;background:#197750;border:2px solid #197750}
-li time{font-size:13px;color:var(--muted)}li small{text-align:right;color:var(--green)}
+li:lang(en){--state:62px}li time{font-size:13px;color:var(--muted)}li small{text-align:right;color:var(--green)}
 li.planned,li.planned small{color:#637a71}li.planned i{background:white;border-color:#93ac9e}
 li.latest{background:#f1f8e6;border-radius:5px}
 #reason{padding:11px 13px;border-radius:10px;margin:12px 0 5px;background:#edf6ef}
@@ -56,13 +56,16 @@ li.latest{background:#f1f8e6;border-radius:5px}
 details{font-size:14px}summary{cursor:pointer;font-weight:600}details p{margin:10px 0}
 footer{margin:14px 0 28px}.screen{padding:22px 0} [hidden]{display:none!important}
 @media(max-width:840px){.grid{grid-template-columns:1fr}.hero{padding:17px}.facts b{font-size:16px}}
-@media(max-width:560px){.card{padding:14px}h1{font-size:23px}.port b{font-size:17px}.port small{font-size:11px}.controls button{font-size:12px}.bar{padding:10px 0}.brand{font-size:18px}.top{margin-top:13px}li{grid-template-columns:11px 77px 1fr .95fr 37px;gap:3px;font-size:12px}li time,li small{font-size:11px}.facts b{font-size:14px}.facts small{font-size:12px}.hero strong{font-size:18px}.tools{gap:7px}button{font-size:14px;padding:7px 10px}.route{margin:20px 0}.facts{gap:6px}.hero{padding:14px}body{font-size:14px}}
+@media(max-width:560px){.card{padding:14px}h1{font-size:23px}.port b{font-size:17px}.port small{font-size:11px}.controls button{font-size:12px}.bar{padding:10px 0}.brand{font-size:18px}.top{margin-top:13px}li{grid-template-columns:11px 77px 1fr .95fr var(--state,37px);gap:3px;font-size:12px}li time,li small{font-size:11px}.facts b{font-size:14px}.facts small{font-size:12px}.hero strong{font-size:18px}.tools{gap:7px}button{font-size:14px;padding:7px 10px}.route{margin:20px 0}.facts{gap:6px}.hero{padding:14px}body{font-size:14px}}
 </style>
+  <link rel="stylesheet" href="preferences.css">
+  <script src="locale.js"></script>
+  <script src="messages.js"></script>
 </head>
 <body>
 <header><div class="wrap bar">
   <div class="tools"><b class="logo">↗</b><b class="brand">FreightPilot</b><span class="tag">海运跟踪</span></div>
-  <div class="tools"><a id="back" href="tracking.html" hidden>返回箱货工作台</a><span class="tag warn" id="mode">本地合成回放</span></div>
+  <div class="tools"><span id="page-language"></span><a id="back" href="tracking.html" hidden>返回箱货工作台</a><span class="tag warn" id="mode">本地合成回放</span></div>
 </div></header>
 <main class="wrap">
   <div class="row top">
@@ -91,7 +94,7 @@ footer{margin:14px 0 28px}.screen{padding:22px 0} [hidden]{display:none!importan
       <section class="card"><div class="row"><h2>异常核查</h2><span id="risk" class="tag"></span></div>
         <p id="reason"></p><p id="actions"></p>
         <div class="row"><h2>客户通知草稿</h2><button id="copy">复制草稿</button></div>
-        <p id="draft"></p><small>按规则生成，仅供人工审核。系统不会发送消息。</small>
+        <p id="draft" translate="no"></p><small>按规则生成，仅供人工审核。系统不会发送消息。</small>
       </section>
     </div>
   </div>

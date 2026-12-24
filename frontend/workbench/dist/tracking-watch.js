@@ -50,6 +50,7 @@ function watchCard(w, onStop) {
   const head = el('div', undefined, 'watch-head');
   card.id = 'watch-' + w.id;
   const title = el('h3', w.bill);
+  title.translate = false;
   if (w.customer) title.append(el('small', ' · ' + w.customer));
   head.append(title, el('span', STATUS[w.status] || w.status, 'badge ' + (w.status === 'active' ? 'ok' : 'neutral')));
   if (w.alerts) head.append(el('span', w.alerts + ' 条突发情况未读', 'badge warn'));
@@ -121,7 +122,9 @@ function reportItem(r, onRead) {
     const box = el('details', undefined, 'report-draft');
     box.dataset.report = r.id;
     box.open = r.open;
-    box.append(el('summary', '给客户的说明草稿（核对后自己发送，系统不会自动发）'), el('p', r.customerDraft));
+    const draft = el('p', r.customerDraft);
+    draft.translate = false;
+    box.append(el('summary', '给客户的说明草稿（核对后自己发送，系统不会自动发）'), draft);
     const copy = el('button', '复制草稿');
     copy.type = 'button';
     copy.onclick = async () => { try { await navigator.clipboard.writeText(r.customerDraft); copy.textContent = '已复制'; } catch { copy.textContent = '复制失败，请手动选中'; } };
@@ -169,14 +172,15 @@ if (typeof document !== 'undefined' && document.querySelector('meta[name="shipme
   };
   const markRead = async ids => { try { render(await send('/reports/read', ids === 'all' ? {all: true} : {ids})); } catch (e) { status.textContent = e.message; } };
   const stop = async w => {
-    if (!confirm('停止监控 ' + w.bill + '？停止后不再查询和汇报。')) return;
+    if (!confirm((globalThis.FPLocale?.t || (v => v))('停止监控 ' + w.bill + '？停止后不再查询和汇报。'))) return;
     try { render(await send('/watches/' + w.id + '/stop')); } catch (e) { status.textContent = e.message; }
   };
   function notify(data) {
     const ids = new Set(data.reports.map(r => r.id));
     if (seen && 'Notification' in window && Notification.permission === 'granted') {
       for (const r of data.reports.filter(r => !r.read && !r.superseded && !seen.has(r.id)).slice(0, 5).reverse()) {
-        new Notification((LEVEL[r.level] || '') + '｜' + r.title, {body: r.detail, tag: r.id});
+        const display = globalThis.FPLocale?.watchText || (text => text);
+        new Notification(display(LEVEL[r.level] || '') + '｜' + display(r.title), {body: display(r.detail), tag: r.id});
       }
     }
     seen = ids;
@@ -201,7 +205,7 @@ if (typeof document !== 'undefined' && document.querySelector('meta[name="shipme
     }
     const paused = '箱货跟踪尚未接入数据来源，监控暂停。';
     if (data.enabled === false) status.textContent = paused;
-    else if (data.enabled && status.textContent === paused) status.textContent = '';
+    else if (data.enabled && status.textContent === (globalThis.FPLocale?.t(paused) ?? paused)) status.textContent = '';
   }
   async function refresh() {
     const previous = last;
